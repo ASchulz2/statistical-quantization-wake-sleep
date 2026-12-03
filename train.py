@@ -21,9 +21,13 @@ from statistical_wake_sleep.data import (
 from statistical_wake_sleep.evaluation import (
     ValidationMetrics,
     evaluate_model,
+    plot_codebook_gaussians,
     plot_component_generations,
+    plot_component_mean_decodings,
+    plot_component_probability_generations,
     plot_experiment_history,
     plot_generations,
+    plot_prior_generation_comparison,
     plot_reconstructions,
 )
 from statistical_wake_sleep.models import WakeSleepModel
@@ -653,9 +657,51 @@ def main() -> None:
         checkpoint_label=best_label,
     )
 
+    prior_comparison_path = plot_prior_generation_comparison(
+        best_model,
+        plots_dir / f"prior_generation_comparison_best_epoch_{best_epoch:02d}.png",
+        num_images=16,
+        columns=8,
+        seed=seed + 5,
+        device=trainer.device,
+        image_shape=(1, 28, 28),
+        checkpoint_label=best_label,
+    )
+
+    component_mean_path = plot_component_mean_decodings(
+        best_model,
+        plots_dir / f"component_mean_decodings_best_epoch_{best_epoch:02d}.png",
+        columns=8,
+        device=trainer.device,
+        image_shape=(1, 28, 28),
+        checkpoint_label=best_label,
+    )
+
+    component_probability_path = plot_component_probability_generations(
+        best_model,
+        plots_dir / f"component_probabilities_best_epoch_{best_epoch:02d}.png",
+        samples_per_component=2,
+        columns=8,
+        seed=seed + 6,
+        device=trainer.device,
+        image_shape=(1, 28, 28),
+        checkpoint_label=best_label,
+    )
+
+    codebook_path = plot_codebook_gaussians(
+        best_model,
+        plots_dir / f"codebook_gaussians_best_epoch_{best_epoch:02d}.png",
+        device=trainer.device,
+        checkpoint_label=best_label,
+    )
+
     plot_paths["reconstructions"] = reconstruction_path
     plot_paths["prior_generations"] = prior_generation_path
     plot_paths["component_generations"] = component_generation_path
+    plot_paths["prior_generation_comparison"] = prior_comparison_path
+    plot_paths["component_mean_decodings"] = component_mean_path
+    plot_paths["component_probability_generations"] = component_probability_path
+    plot_paths["codebook_gaussians"] = codebook_path
 
     print("\nExperiment plots")
     for name, path in plot_paths.items():
