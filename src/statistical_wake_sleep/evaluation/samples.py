@@ -802,7 +802,7 @@ def plot_codebook_gaussians(
     import matplotlib.pyplot as plt
     from matplotlib.patches import Ellipse
 
-    target_device = _resolve_device(model, device)
+    _resolve_device(model, device)
 
     if model.latent_dim != 2:
         raise ValueError(
