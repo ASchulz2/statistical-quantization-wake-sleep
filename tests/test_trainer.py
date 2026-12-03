@@ -1,0 +1,154 @@
+
+import pytest
+import torch
+
+from statistical_wake_sleep.config import TrainingConfig
+from statistical_wake_sleep.models import WakeSleepModel
+from statistical_wake_sleep.training import WakeSleepTrainer
+
+
+@pytest.fixture
+def model() -> WakeSleepModel:
+    torch.manual_seed(123)
+
+    return WakeSleepModel(
+        num_components=4,
+        latent_dim=2,
+        observation_dim=12,
+        decoder_hidden_dims=(8,),
+        recognition_hidden_dims=(8,),
+    )
+
+
+@pytest.fixture
+def observations() -> torch.Tensor:
+    torch.manual_seed(456)
+    return torch.randint(0, 2, (5, 12)).float()
+
+
+@pytest.fixture
+def trainer(model) -> WakeSleepTrainer:
+    config = TrainingConfig(
+        epochs=2,
+        learning_rate=1e-3,
+        seed=42,
+        device="cpu",
+    )
+    return WakeSleepTrainer(model, config)
+
+
+def test_train_step_updates_both_parameter_groups(
+    trainer,
+    observations,
+):
+    generative_before = [
+        parameter.detach().clone()
+        for parameter in trainer.model.generative_parameters()
+    ]
+    recognition_before = [
+        parameter.detach().clone()
+        for parameter in trainer.model.recognition_parameters()
+    ]
+
+    metrics = trainer.train_step(observations)
+
+    generative_after = list(trainer.model.generative_parameters())
+    recognition_after = list(trainer.model.recognition_parameters())
+
+    assert metrics.batch_size == 5
+    assert torch.isfinite(torch.tensor(metrics.wake_loss))
+    assert torch.isfinite(torch.tensor(metrics.sleep_loss))
+
+    assert any(
+        not torch.equal(before, after)
+        for before, after in zip(generative_before, generative_after, strict=True)
+    )
+    assert any(
+        not torch.equal(before, after)
+        for before, after in zip(recognition_before, recognition_after, strict=True)
+    )
+
+    assert all(parameter.grad is None for parameter in trainer.model.parameters())
+
+
+def test_train_step_accepts_image_batches_with_labels(trainer, observations):
+    images = observations.reshape(5, 1, 3, 4)
+    labels = torch.arange(5)
+
+    metrics = trainer.train_step((images, labels))
+
+    assert metrics.batch_size == 5
+
+
+def test_fit_trains_for_configured_number_of_epochs(
+    trainer,
+    observations,
+):
+    labels = torch.arange(5)
+
+    train_loader = [
+        (observations[:3], labels[:3]),
+        (observations[3:], labels[3:]),
+    ]
+
+    history = trainer.fit(train_loader)
+
+    assert len(history) == 2
+    assert len(trainer.history) == 2
+
+    for epoch, metrics in enumerate(history, start=1):
+        assert metrics.epoch == epoch
+        assert metrics.num_samples == 5
+        assert metrics.num_batches == 2
+        assert torch.isfinite(torch.tensor(metrics.wake_loss))
+        assert torch.isfinite(torch.tensor(metrics.sleep_loss))
+
+
+def test_fit_accepts_epoch_override(trainer, observations):
+    history = trainer.fit([observations], epochs=1)
+
+    assert len(history) == 1
+    assert history[0].epoch == 1
+
+
+def test_fit_rejects_empty_data_loader(trainer):
+    with pytest.raises(ValueError, match="produced no batches"):
+        trainer.fit([])
+
+
+def test_fit_rejects_one_shot_iterator_for_multiple_epochs(
+    trainer,
+    observations,
+):
+    train_iterator = iter([observations])
+
+    with pytest.raises(TypeError, match="must be re-iterable"):
+        trainer.fit(train_iterator, epochs=2)
+
+
+def test_trainer_rejects_wrong_observation_dimension(model):
+    trainer = WakeSleepTrainer(
+        model,
+        TrainingConfig(device="cpu"),
+    )
+    invalid_observations = torch.zeros(5, 10)
+
+    with pytest.raises(ValueError, match="Expected observation dimension 12"):
+        trainer.train_step(invalid_observations)
+
+
+@pytest.mark.parametrize("epochs", [0, -1, 1.5, True])
+def test_training_config_rejects_invalid_epochs(epochs):
+    with pytest.raises(ValueError, match="epochs must be a positive integer"):
+        TrainingConfig(epochs=epochs)
+
+
+@pytest.mark.parametrize("learning_rate", [0, -1.0, float("inf"), float("nan")])
+def test_training_config_rejects_invalid_learning_rate(learning_rate):
+    with pytest.raises(ValueError, match="learning_rate must be a positive finite"):
+        TrainingConfig(learning_rate=learning_rate)
+
+
+def test_training_config_rejects_invalid_seed():
+    with pytest.raises(TypeError, match="seed must be an integer"):
+        TrainingConfig(seed=1.5)

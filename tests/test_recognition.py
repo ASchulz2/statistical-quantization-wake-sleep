@@ -1,0 +1,241 @@
+import math
+
+import pytest
+import torch
+
+from statistical_wake_sleep.models import RecognitionModel
+
+
+@pytest.fixture
+def model() -> RecognitionModel:
+    torch.manual_seed(42)
+    return RecognitionModel(
+        observation_dim=12,
+        num_components=4,
+        latent_dim=2,
+        hidden_dims=(16, 8),
+    )
+
+
+@pytest.fixture
+def batch() -> torch.Tensor:
+    torch.manual_seed(123)
+    return torch.rand(5, 12)
+
+
+def test_forward_shapes(model, batch):
+    logits, means, variances = model(batch)
+
+    assert logits.shape == (5, 4)
+    assert means.shape == (5, 4, 2)
+    assert variances.shape == (5, 4, 2)
+
+
+def test_single_observation_shapes(model):
+    x = torch.rand(12)
+
+    logits, means, variances = model(x)
+
+    assert logits.shape == (4,)
+    assert means.shape == (4, 2)
+    assert variances.shape == (4, 2)
+
+
+def test_component_probabilities_are_normalized(model, batch):
+    probabilities = model.component_probs(batch)
+
+    assert probabilities.shape == (5, 4)
+    torch.testing.assert_close(
+        probabilities.sum(dim=-1),
+        torch.ones(5),
+    )
+
+
+def test_variances_are_positive_and_initialized_correctly(model, batch):
+    _, _, variances = model(batch)
+
+    assert torch.all(variances > model.variance_floor)
+    torch.testing.assert_close(
+        variances,
+        torch.ones_like(variances),
+    )
+
+
+def test_categorical_log_prob_matches_log_softmax(model, batch):
+    logits, _, _ = model(batch)
+    indices = torch.tensor([0, 1, 2, 3, 1])
+
+    actual = model.log_prob_component(batch, indices)
+    expected = torch.log_softmax(logits, dim=-1).gather(
+        -1,
+        indices.unsqueeze(-1),
+    ).squeeze(-1)
+
+    torch.testing.assert_close(actual, expected)
+
+
+def test_categorical_log_prob_supports_scalar_index(model, batch):
+    actual = model.log_prob_component(batch, 2)
+
+    assert actual.shape == (5,)
+
+
+def test_sample_components_has_correct_shape_and_range(model, batch):
+    indices = model.sample_components(batch)
+
+    assert indices.shape == (5,)
+    assert indices.dtype == torch.long
+    assert torch.all((indices >= 0) & (indices < 4))
+
+
+def test_sample_given_components_has_correct_shape(model, batch):
+    indices = torch.tensor([0, 1, 2, 3, 1])
+
+    latent = model.sample_given_components(batch, indices)
+
+    assert latent.shape == (5, 2)
+
+
+def test_sample_returns_expected_shapes(model, batch):
+    indices, latent = model.sample(batch)
+
+    assert indices.shape == (5,)
+    assert latent.shape == (5, 2)
+
+
+def test_sampling_is_reproducible_with_generator(model, batch):
+    generator_a = torch.Generator().manual_seed(42)
+    generator_b = torch.Generator().manual_seed(42)
+
+    indices_a, latent_a = model.sample(batch, generator=generator_a)
+    indices_b, latent_b = model.sample(batch, generator=generator_b)
+
+    torch.testing.assert_close(indices_a, indices_b)
+    torch.testing.assert_close(latent_a, latent_b)
+
+
+def test_component_log_probs_match_diagonal_gaussian_formula(model, batch):
+    _, means, variances = model(batch)
+    latent = torch.randn(5, 2)
+
+    actual = model.component_log_probs(batch, latent)
+
+    difference = latent.unsqueeze(-2) - means
+    expected = -0.5 * (
+        math.log(2.0 * math.pi)
+        + torch.log(variances)
+        + difference.square() / variances
+    ).sum(dim=-1)
+
+    assert actual.shape == (5, 4)
+    torch.testing.assert_close(actual, expected)
+
+
+def test_selected_component_log_prob_matches_full_density(model, batch):
+    indices = torch.tensor([0, 1, 2, 3, 1])
+    latent = torch.randn(5, 2)
+
+    all_log_probs = model.component_log_probs(batch, latent)
+    selected = model.log_prob_given_component(batch, latent, indices)
+
+    expected = all_log_probs.gather(
+        -1,
+        indices.unsqueeze(-1),
+    ).squeeze(-1)
+
+    torch.testing.assert_close(selected, expected)
+
+
+def test_scalar_component_index_broadcasts(model, batch):
+    latent = torch.randn(5, 2)
+
+    selected = model.log_prob_given_component(batch, latent, 2)
+    expected = model.component_log_probs(batch, latent)[:, 2]
+
+    torch.testing.assert_close(selected, expected)
+
+
+def test_reparameterized_sampling_supports_gradients(model, batch):
+    indices = torch.tensor([0, 1, 2, 3, 1])
+
+    latent = model.sample_given_components(batch, indices)
+    loss = latent.square().mean()
+    loss.backward()
+
+    assert model.mean_head.weight.grad is not None
+    assert model.raw_variance_head.weight.grad is not None
+    assert torch.isfinite(model.mean_head.weight.grad).all()
+    assert torch.isfinite(model.raw_variance_head.weight.grad).all()
+
+
+def test_selected_component_density_only_updates_selected_head_outputs(
+    model,
+    batch,
+):
+    indices = torch.tensor([1, 1, 1, 1, 1])
+    latent = torch.randn(5, 2)
+
+    loss = -model.log_prob_given_component(batch, latent, indices).mean()
+    loss.backward()
+
+    mean_bias_grad = model.mean_head.bias.grad.reshape(4, 2)
+    variance_bias_grad = model.raw_variance_head.bias.grad.reshape(4, 2)
+
+    assert torch.count_nonzero(mean_bias_grad[1]) > 0
+    assert torch.count_nonzero(variance_bias_grad[1]) > 0
+
+    for component in (0, 2, 3):
+        torch.testing.assert_close(
+            mean_bias_grad[component],
+            torch.zeros(2),
+        )
+        torch.testing.assert_close(
+            variance_bias_grad[component],
+            torch.zeros(2),
+        )
+
+
+def test_invalid_observation_dimension_is_rejected(model):
+    with pytest.raises(ValueError, match="final dimension"):
+        model(torch.rand(5, 10))
+
+
+def test_invalid_latent_shape_is_rejected(model, batch):
+    with pytest.raises(ValueError, match="Expected latent shape"):
+        model.component_log_probs(batch, torch.rand(5, 3))
+
+
+def test_out_of_range_component_is_rejected(model, batch):
+    with pytest.raises(ValueError, match="out of range"):
+        model.sample_given_components(batch, torch.full((5,), 4))
+
+    with pytest.raises(ValueError, match="out of range"):
+        model.log_prob_component(batch, 4)
+
+
+def test_incompatible_component_indices_are_rejected(model, batch):
+    with pytest.raises(ValueError, match="broadcastable"):
+        model.sample_given_components(batch, torch.tensor([0, 1]))
+
+    with pytest.raises(ValueError, match="broadcastable"):
+        model.log_prob_component(batch, torch.tensor([0, 1]))
+
+
+def test_invalid_dimensions_are_rejected():
+    with pytest.raises(ValueError):
+        RecognitionModel(observation_dim=0)
+
+    with pytest.raises(ValueError):
+        RecognitionModel(num_components=0)
+
+    with pytest.raises(ValueError):
+        RecognitionModel(latent_dim=0)
+
+    with pytest.raises(ValueError):
+        RecognitionModel(hidden_dims=())
+
+    with pytest.raises(ValueError):
+        RecognitionModel(variance_floor=0.0)
+
+    with pytest.raises(ValueError):
+        RecognitionModel(variance_floor=0.1, initial_variance=0.1)

@@ -1,0 +1,140 @@
+
+import json
+
+import pytest
+
+from statistical_wake_sleep.evaluation import plot_experiment_history
+
+
+def make_history():
+    epochs = []
+
+    for epoch in range(1, 3):
+        epochs.append(
+            {
+                "training": {
+                    "epoch": epoch,
+                    "wake_loss": 200.0 - 5.0 * epoch,
+                    "sleep_loss": 5.0 - 0.5 * epoch,
+                    "num_samples": 100,
+                    "num_batches": 2,
+                },
+                "validation": {
+                    "num_samples": 20,
+                    "num_batches": 1,
+                    "posterior_samples_per_observation": 2,
+                    "validation_wake_loss": 195.0 - 3.0 * epoch,
+                    "reconstruction_nll": 190.0 - 2.0 * epoch,
+                    "mean_posterior_entropy_nats": 1.0,
+                    "aggregate_posterior_entropy_nats": 1.0,
+                    "aggregate_posterior_perplexity": 2.7,
+                    "hard_components_used": 2,
+                    "hard_component_utilization": 2.0 / 3.0,
+                    "hard_component_counts": [15, 5, 0],
+                    "aggregate_posterior_probs": [0.6, 0.3, 0.1],
+                    "prior_entropy_nats": 1.0,
+                    "prior_perplexity": 2.7,
+                    "prior_probs": [0.4, 0.4, 0.2],
+                    "codebook_variance_min": 0.8 + 0.1 * epoch,
+                    "codebook_variance_mean": 1.0 + 0.1 * epoch,
+                    "codebook_variance_max": 1.2 + 0.1 * epoch,
+                },
+            }
+        )
+
+    return {
+        "experiment_config": {"dataset": "test"},
+        "completed_epochs": 2,
+        "best_epoch": 1,
+        "best_validation_wake_loss": 192.0,
+        "epochs": epochs,
+    }
+
+
+def test_plot_experiment_history_creates_all_figures(tmp_path):
+    history_path = tmp_path / "history.json"
+
+    history_path.write_text(
+        json.dumps(make_history()),
+        encoding="utf-8",
+    )
+
+    output_dir = tmp_path / "plots"
+
+    paths = plot_experiment_history(
+        history_path,
+        output_dir,
+    )
+
+    expected_names = {
+        "training_losses",
+        "validation_metrics",
+        "categorical_diagnostics",
+        "codebook_variances",
+        "component_assignments",
+        "component_usage_heatmaps",
+    }
+
+    assert set(paths) == expected_names
+
+    for path in paths.values():
+        assert path.is_file()
+        assert path.stat().st_size > 0
+        assert path.suffix == ".png"
+
+
+def test_plot_experiment_history_defaults_to_plots_directory(tmp_path):
+    history_path = tmp_path / "history.json"
+
+    history_path.write_text(
+        json.dumps(make_history()),
+        encoding="utf-8",
+    )
+
+    paths = plot_experiment_history(history_path)
+
+    assert all(path.parent.name == "plots" for path in paths.values())
+
+
+def test_plot_experiment_history_rejects_empty_history(tmp_path):
+    history_path = tmp_path / "history.json"
+    history_path.write_text(
+        json.dumps({"epochs": []}),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ValueError, match="no epoch records"):
+        plot_experiment_history(history_path)
+
+
+def test_plot_experiment_history_rejects_inconsistent_components(tmp_path):
+    history = make_history()
+    history["epochs"][1]["validation"]["prior_probs"] = [0.5, 0.5]
+
+    history_path = tmp_path / "history.json"
+    history_path.write_text(
+        json.dumps(history),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ValueError, match="Component vector lengths differ"):
+        plot_experiment_history(history_path)
+
+
+def test_plot_experiment_history_rejects_invalid_probabilities(tmp_path):
+    history = make_history()
+    history["epochs"][0]["validation"]["prior_probs"] = [0.2, 0.2, 0.2]
+
+    history_path = tmp_path / "history.json"
+    history_path.write_text(
+        json.dumps(history),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ValueError, match="do not sum to one"):
+        plot_experiment_history(history_path)
+
+
+def test_plot_experiment_history_rejects_missing_file(tmp_path):
+    with pytest.raises(FileNotFoundError, match="History file not found"):
+        plot_experiment_history(tmp_path / "missing.json")

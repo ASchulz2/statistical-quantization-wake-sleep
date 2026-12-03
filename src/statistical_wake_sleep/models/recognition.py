@@ -1,0 +1,340 @@
+"""Recognition model for hybrid discrete-continuous latent variables."""
+
+from __future__ import annotations
+
+import math
+
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+
+
+class RecognitionModel(nn.Module):
+    """Approximate posterior q_phi(k, z | x).
+
+    The model factorizes as
+
+        q_phi(k, z | x) = q_phi(k | x) q_phi(z | x, k).
+
+    A shared MLP encoder produces features from which the model predicts:
+
+        - categorical logits with shape (..., M),
+        - Gaussian means with shape (..., M, d),
+        - diagonal Gaussian variances with shape (..., M, d).
+
+    Args:
+        observation_dim: Dimension of the flattened observation.
+        num_components: Number of categorical components M.
+        latent_dim: Dimension d of the continuous latent variable.
+        hidden_dims: Hidden dimensions of the shared encoder.
+        variance_floor: Strictly positive lower bound for variances.
+        initial_variance: Initial value of every conditional variance.
+    """
+
+    def __init__(
+        self,
+        observation_dim: int = 784,
+        num_components: int = 32,
+        latent_dim: int = 2,
+        hidden_dims: tuple[int, ...] = (512, 256),
+        variance_floor: float = 1e-4,
+        initial_variance: float = 1.0,
+    ) -> None:
+        super().__init__()
+
+        if observation_dim <= 0:
+            raise ValueError("observation_dim must be positive.")
+        if num_components <= 0:
+            raise ValueError("num_components must be positive.")
+        if latent_dim <= 0:
+            raise ValueError("latent_dim must be positive.")
+        if not hidden_dims or any(dim <= 0 for dim in hidden_dims):
+            raise ValueError("hidden_dims must contain positive dimensions.")
+        if variance_floor <= 0:
+            raise ValueError("variance_floor must be positive.")
+        if initial_variance <= variance_floor:
+            raise ValueError("initial_variance must exceed variance_floor.")
+
+        self.observation_dim = observation_dim
+        self.num_components = num_components
+        self.latent_dim = latent_dim
+        self.variance_floor = float(variance_floor)
+
+        # Shared observation encoder.
+        dimensions = (observation_dim, *hidden_dims)
+        layers: list[nn.Module] = []
+
+        for in_features, out_features in zip(
+            dimensions[:-1],
+            dimensions[1:],
+            strict=True,
+        ):
+            layers.append(nn.Linear(in_features, out_features))
+            layers.append(nn.ReLU())
+
+        self.encoder = nn.Sequential(*layers)
+        feature_dim = hidden_dims[-1]
+
+        # Categorical posterior q_phi(k | x).
+        self.component_head = nn.Linear(feature_dim, num_components)
+
+        # Conditional Gaussian posterior q_phi(z | x, k).
+        self.mean_head = nn.Linear(feature_dim, num_components * latent_dim)
+        self.raw_variance_head = nn.Linear(
+            feature_dim,
+            num_components * latent_dim,
+        )
+
+        # Initialize the variance head such that the effective initial
+        # variance equals initial_variance.
+        target = initial_variance - variance_floor
+        raw_initial = target + math.log(-math.expm1(-target))
+
+        nn.init.zeros_(self.raw_variance_head.weight)
+        nn.init.constant_(self.raw_variance_head.bias, raw_initial)
+
+    def forward(
+        self,
+        x: torch.Tensor,
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        """Return posterior logits, means, and variances.
+
+        Args:
+            x: Observations with shape (..., observation_dim).
+
+        Returns:
+            A tuple containing:
+                logits: (..., M)
+                means: (..., M, d)
+                variances: (..., M, d)
+        """
+        if x.ndim < 1 or x.shape[-1] != self.observation_dim:
+            raise ValueError(
+                f"Expected observations with final dimension "
+                f"{self.observation_dim}; received shape {tuple(x.shape)}."
+            )
+
+        features = self.encoder(x)
+
+        logits = self.component_head(features)
+        means = self.mean_head(features).reshape(
+            *x.shape[:-1],
+            self.num_components,
+            self.latent_dim,
+        )
+        raw_variances = self.raw_variance_head(features).reshape(
+            *x.shape[:-1],
+            self.num_components,
+            self.latent_dim,
+        )
+
+        variances = self.variance_floor + F.softplus(raw_variances)
+
+        return logits, means, variances
+
+    def component_probs(self, x: torch.Tensor) -> torch.Tensor:
+        """Return q_phi(k | x), with shape (..., M)."""
+        logits, _, _ = self.forward(x)
+        return F.softmax(logits, dim=-1)
+
+    def log_prob_component(
+        self,
+        x: torch.Tensor,
+        component_indices: torch.Tensor | int,
+    ) -> torch.Tensor:
+        """Evaluate log q_phi(k | x) for selected components."""
+        logits, _, _ = self.forward(x)
+
+        indices = torch.as_tensor(
+            component_indices,
+            dtype=torch.long,
+            device=logits.device,
+        )
+
+        try:
+            indices = torch.broadcast_to(indices, logits.shape[:-1])
+        except RuntimeError as exc:
+            raise ValueError(
+                "Component indices must be broadcastable to the "
+                "leading dimensions of the observations."
+            ) from exc
+
+        if torch.any((indices < 0) | (indices >= self.num_components)):
+            raise ValueError("Component indices are out of range.")
+
+        return torch.gather(
+            F.log_softmax(logits, dim=-1),
+            dim=-1,
+            index=indices.unsqueeze(-1),
+        ).squeeze(-1)
+
+    @staticmethod
+    def _select_components(
+        values: torch.Tensor,
+        component_indices: torch.Tensor,
+        leading_shape: torch.Size,
+    ) -> torch.Tensor:
+        """Select one component along the component dimension."""
+        indices = torch.as_tensor(
+            component_indices,
+            dtype=torch.long,
+            device=values.device,
+        )
+
+        try:
+            indices = torch.broadcast_to(indices, leading_shape)
+        except RuntimeError as exc:
+            raise ValueError(
+                "Component indices must be broadcastable to the "
+                "leading dimensions of the observations."
+            ) from exc
+
+        if torch.any((indices < 0) | (indices >= values.shape[-2])):
+            raise ValueError("Component indices are out of range.")
+
+        expanded_indices = indices.unsqueeze(-1).unsqueeze(-1).expand(
+            *leading_shape,
+            1,
+            values.shape[-1],
+        )
+
+        return torch.gather(
+            values,
+            dim=-2,
+            index=expanded_indices,
+        ).squeeze(-2)
+
+    def sample_components(
+        self,
+        x: torch.Tensor,
+        *,
+        generator: torch.Generator | None = None,
+    ) -> torch.Tensor:
+        """Sample component indices from q_phi(k | x)."""
+        probabilities = self.component_probs(x)
+        leading_shape = probabilities.shape[:-1]
+
+        flat_probabilities = probabilities.reshape(-1, self.num_components)
+
+        indices = torch.multinomial(
+            flat_probabilities,
+            num_samples=1,
+            replacement=True,
+            generator=generator,
+        )
+
+        return indices.reshape(leading_shape)
+
+    def sample_given_components(
+        self,
+        x: torch.Tensor,
+        component_indices: torch.Tensor,
+        *,
+        generator: torch.Generator | None = None,
+    ) -> torch.Tensor:
+        """Draw reparameterized samples from q_phi(z | x, k)."""
+        _, means, variances = self.forward(x)
+
+        selected_means = self._select_components(
+            means,
+            component_indices,
+            x.shape[:-1],
+        )
+        selected_variances = self._select_components(
+            variances,
+            component_indices,
+            x.shape[:-1],
+        )
+
+        noise = torch.randn(
+            selected_means.shape,
+            dtype=selected_means.dtype,
+            device=selected_means.device,
+            generator=generator,
+        )
+
+        return selected_means + torch.sqrt(selected_variances) * noise
+
+    def sample(
+        self,
+        x: torch.Tensor,
+        *,
+        generator: torch.Generator | None = None,
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """Sample (k, z) from q_phi(k, z | x)."""
+        component_indices = self.sample_components(
+            x,
+            generator=generator,
+        )
+        latent_vectors = self.sample_given_components(
+            x,
+            component_indices,
+            generator=generator,
+        )
+
+        return component_indices, latent_vectors
+
+    def component_log_probs(
+        self,
+        x: torch.Tensor,
+        z: torch.Tensor,
+    ) -> torch.Tensor:
+        """Evaluate log q_phi(z | x, k) for all components.
+
+        Args:
+            x: Observations with shape (..., observation_dim).
+            z: Latent vectors with shape (..., latent_dim).
+
+        Returns:
+            Log densities with shape (..., M).
+        """
+        _, means, variances = self.forward(x)
+
+        expected_shape = (*x.shape[:-1], self.latent_dim)
+        if z.shape != expected_shape:
+            raise ValueError(
+                f"Expected latent shape {expected_shape}; "
+                f"received {tuple(z.shape)}."
+            )
+
+        difference = z.unsqueeze(-2) - means
+
+        log_density = -0.5 * (
+            math.log(2.0 * math.pi)
+            + torch.log(variances)
+            + difference.square() / variances
+        )
+
+        return log_density.sum(dim=-1)
+
+    def log_prob_given_component(
+        self,
+        x: torch.Tensor,
+        z: torch.Tensor,
+        component_indices: torch.Tensor,
+    ) -> torch.Tensor:
+        """Evaluate log q_phi(z | x, k) for selected components."""
+        all_log_probs = self.component_log_probs(x, z)
+
+        indices = torch.as_tensor(
+            component_indices,
+            dtype=torch.long,
+            device=all_log_probs.device,
+        )
+
+        try:
+            indices = torch.broadcast_to(indices, all_log_probs.shape[:-1])
+        except RuntimeError as exc:
+            raise ValueError(
+                "Component indices must be broadcastable to the "
+                "leading dimensions of the observations."
+            ) from exc
+
+        if torch.any((indices < 0) | (indices >= self.num_components)):
+            raise ValueError("Component indices are out of range.")
+
+        return torch.gather(
+            all_log_probs,
+            dim=-1,
+            index=indices.unsqueeze(-1),
+        ).squeeze(-1)

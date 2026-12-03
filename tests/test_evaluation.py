@@ -1,0 +1,217 @@
+
+import pytest
+import torch
+
+from statistical_wake_sleep.evaluation import evaluate_model
+from statistical_wake_sleep.models import WakeSleepModel
+
+
+@pytest.fixture
+def model() -> WakeSleepModel:
+    torch.manual_seed(123)
+
+    return WakeSleepModel(
+        num_components=4,
+        latent_dim=2,
+        observation_dim=12,
+        decoder_hidden_dims=(8,),
+        recognition_hidden_dims=(8,),
+    )
+
+
+@pytest.fixture
+def observations() -> torch.Tensor:
+    torch.manual_seed(456)
+    return torch.randint(0, 2, (5, 12)).float()
+
+
+def test_validation_metrics_have_expected_shapes_and_ranges(
+    model,
+    observations,
+):
+    labels = torch.arange(5)
+    loader = [
+        (observations[:3], labels[:3]),
+        (observations[3:], labels[3:]),
+    ]
+
+    metrics = evaluate_model(model, loader, device="cpu", seed=17)
+
+    assert metrics.num_samples == 5
+    assert metrics.num_batches == 2
+    assert metrics.posterior_samples_per_observation == 1
+
+    assert torch.isfinite(torch.tensor(metrics.validation_wake_loss))
+    assert torch.isfinite(torch.tensor(metrics.reconstruction_nll))
+
+    assert metrics.reconstruction_nll >= 0.0
+
+    assert metrics.mean_posterior_entropy_nats >= 0.0
+    assert metrics.aggregate_posterior_entropy_nats >= 0.0
+    assert 1.0 <= metrics.aggregate_posterior_perplexity <= 4.0
+
+    assert 0 < metrics.hard_components_used <= 4
+    assert 0.0 < metrics.hard_component_utilization <= 1.0
+    assert sum(metrics.hard_component_counts) == 5
+
+    assert len(metrics.aggregate_posterior_probs) == 4
+    assert sum(metrics.aggregate_posterior_probs) == pytest.approx(1.0)
+
+    assert metrics.prior_entropy_nats >= 0.0
+    assert 1.0 <= metrics.prior_perplexity <= 4.0
+    assert sum(metrics.prior_probs) == pytest.approx(1.0)
+
+    assert metrics.codebook_variance_min > 0.0
+    assert metrics.codebook_variance_min <= metrics.codebook_variance_mean
+    assert metrics.codebook_variance_mean <= metrics.codebook_variance_max
+
+
+def test_validation_metrics_match_manual_calculation(model, observations):
+    seed = 17
+    generator = torch.Generator(device="cpu").manual_seed(seed)
+
+    with torch.no_grad():
+        probabilities = model.recognition.component_probs(observations)
+
+        tiny = torch.finfo(probabilities.dtype).tiny
+        posterior_entropy = -(
+            probabilities * probabilities.clamp_min(tiny).log()
+        ).sum(dim=-1).mean()
+
+        aggregate_posterior = probabilities.mean(dim=0)
+        aggregate_entropy = -(
+            aggregate_posterior
+            * aggregate_posterior.clamp_min(tiny).log()
+        ).sum()
+
+        expected_counts = torch.bincount(
+            probabilities.argmax(dim=-1),
+            minlength=4,
+        )
+
+        wake_loss_sum = 0.0
+        reconstruction_nll_sum = 0.0
+
+        for _ in range(2):
+            indices, latent = model.sample_posterior(
+                observations,
+                generator=generator,
+            )
+
+            wake_loss_sum += (
+                -model.log_joint(observations, latent, indices).sum().item()
+            )
+            reconstruction_nll_sum += (
+                -model.generative.decoder.log_prob(
+                    observations,
+                    latent,
+                ).sum().item()
+            )
+
+    metrics = evaluate_model(
+        model,
+        [observations],
+        device="cpu",
+        seed=seed,
+        num_posterior_samples=2,
+    )
+
+    torch.testing.assert_close(
+        torch.tensor(metrics.validation_wake_loss),
+        torch.tensor(wake_loss_sum / 10),
+    )
+    torch.testing.assert_close(
+        torch.tensor(metrics.reconstruction_nll),
+        torch.tensor(reconstruction_nll_sum / 10),
+    )
+    torch.testing.assert_close(
+        torch.tensor(metrics.mean_posterior_entropy_nats),
+        posterior_entropy,
+    )
+    torch.testing.assert_close(
+        torch.tensor(metrics.aggregate_posterior_entropy_nats),
+        aggregate_entropy,
+    )
+    assert metrics.hard_component_counts == tuple(expected_counts.tolist())
+
+
+def test_validation_is_reproducible(model, observations):
+    first = evaluate_model(
+        model,
+        [observations],
+        device="cpu",
+        seed=123,
+        num_posterior_samples=3,
+    )
+    second = evaluate_model(
+        model,
+        [observations],
+        device="cpu",
+        seed=123,
+        num_posterior_samples=3,
+    )
+
+    assert first == second
+
+
+@pytest.mark.parametrize("initial_training_mode", [True, False])
+def test_evaluation_restores_original_model_mode(
+    model,
+    observations,
+    initial_training_mode,
+):
+    model.train(initial_training_mode)
+
+    evaluate_model(model, [observations], device="cpu")
+
+    assert model.training is initial_training_mode
+
+
+def test_evaluation_accepts_tensor_batches(model, observations):
+    metrics = evaluate_model(
+        model,
+        [observations[:2], observations[2:]],
+        device="cpu",
+    )
+
+    assert metrics.num_samples == 5
+    assert metrics.num_batches == 2
+
+
+def test_evaluation_does_not_create_parameter_gradients(model, observations):
+    evaluate_model(model, [observations], device="cpu")
+
+    assert all(parameter.grad is None for parameter in model.parameters())
+
+
+def test_evaluation_rejects_empty_loader(model):
+    with pytest.raises(ValueError, match="data_loader produced no batches"):
+        evaluate_model(model, [], device="cpu")
+
+
+def test_evaluation_rejects_wrong_observation_dimension(model):
+    invalid_observations = torch.zeros(5, 10)
+
+    with pytest.raises(ValueError, match="Expected observation dimension 12"):
+        evaluate_model(model, [invalid_observations], device="cpu")
+
+
+@pytest.mark.parametrize("seed", [-1, True, 1.5])
+def test_evaluation_rejects_invalid_seed(model, observations, seed):
+    with pytest.raises((TypeError, ValueError), match="seed"):
+        evaluate_model(model, [observations], device="cpu", seed=seed)
+
+
+@pytest.mark.parametrize("num_samples", [0, -1, 1.5, True])
+def test_evaluation_rejects_invalid_posterior_sample_count(
+    model,
+    observations,
+    num_samples,
+):
+    with pytest.raises(ValueError, match="num_posterior_samples"):
+        evaluate_model(
+            model,
+            [observations],
+            device="cpu",
+            num_posterior_samples=num_samples,
+        )

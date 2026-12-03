@@ -1,0 +1,579 @@
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+from dataclasses import asdict
+from pathlib import Path
+
+import torch
+
+from statistical_wake_sleep.checkpointing import (
+    load_checkpoint,
+    save_checkpoint,
+)
+from statistical_wake_sleep.config import TrainingConfig
+from statistical_wake_sleep.data import (
+    MNISTConfig,
+    create_mnist_dataloaders,
+)
+from statistical_wake_sleep.evaluation import (
+    ValidationMetrics,
+    evaluate_model,
+    plot_experiment_history,
+)
+from statistical_wake_sleep.models import WakeSleepModel
+from statistical_wake_sleep.reproducibility import seed_everything
+from statistical_wake_sleep.training import (
+    EpochMetrics,
+    WakeSleepTrainer,
+)
+
+
+
+def positive_int(value: str) -> int:
+    """Parse a positive integer command-line argument."""
+    try:
+        result = int(value)
+    except ValueError as error:
+        raise argparse.ArgumentTypeError(
+            "Value must be an integer."
+        ) from error
+
+    if result <= 0:
+        raise argparse.ArgumentTypeError("Value must be positive.")
+
+    return result
+
+
+def parse_arguments() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description="Train the statistical Wake-Sleep MNIST model."
+    )
+
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
+        "--resume",
+        action="store_true",
+        help="Resume from the latest completed epoch.",
+    )
+    mode.add_argument(
+        "--restart",
+        action="store_true",
+        help="Start a fresh experiment and replace existing checkpoints.",
+    )
+
+    parser.add_argument(
+        "--epochs",
+        type=positive_int,
+        default=10,
+        help="Total target number of epochs (default: 10).",
+    )
+
+    return parser.parse_args()
+
+
+def check_finite_values(
+    model: WakeSleepModel,
+    training_metrics: EpochMetrics,
+    validation_metrics: ValidationMetrics,
+) -> None:
+    """Check training metrics and model parameters for numerical stability."""
+    metrics = {
+        "Training Wake loss": training_metrics.wake_loss,
+        "Training Sleep loss": training_metrics.sleep_loss,
+        "Validation Wake loss": validation_metrics.validation_wake_loss,
+        "Reconstruction NLL": validation_metrics.reconstruction_nll,
+    }
+
+    for name, value in metrics.items():
+        if not math.isfinite(value):
+            raise FloatingPointError(f"{name} is not finite: {value}")
+
+    for name, parameter in model.named_parameters():
+        if not torch.isfinite(parameter).all():
+            raise FloatingPointError(
+                f"Model parameter '{name}' contains non-finite values."
+            )
+
+
+def print_epoch_metrics(
+    training_metrics: EpochMetrics,
+    validation_metrics: ValidationMetrics,
+) -> None:
+    """Print training and validation metrics for one epoch."""
+    print(f"\n{'=' * 65}")
+    print(f"Epoch {training_metrics.epoch}")
+
+    print("\nTraining")
+    print(f"  Wake loss:                 {training_metrics.wake_loss:.6f}")
+    print(f"  Sleep loss:                {training_metrics.sleep_loss:.6f}")
+    print(f"  Samples:                   {training_metrics.num_samples}")
+    print(f"  Batches:                   {training_metrics.num_batches}")
+
+    print("\nValidation")
+    print(
+        "  Wake loss:                 "
+        f"{validation_metrics.validation_wake_loss:.6f}"
+    )
+    print(
+        "  Reconstruction NLL:       "
+        f"{validation_metrics.reconstruction_nll:.6f}"
+    )
+    print(
+        "  Reconstruction NLL/pixel: "
+        f"{validation_metrics.reconstruction_nll / 784:.6f}"
+    )
+
+    print("\nCategorical posterior")
+    print(
+        "  Mean entropy:              "
+        f"{validation_metrics.mean_posterior_entropy_nats:.4f} nats"
+    )
+    print(
+        "  Aggregate entropy:         "
+        f"{validation_metrics.aggregate_posterior_entropy_nats:.4f} nats"
+    )
+    print(
+        "  Aggregate perplexity:      "
+        f"{validation_metrics.aggregate_posterior_perplexity:.2f}"
+    )
+    print(
+        "  Hard component utilization:"
+        f" {validation_metrics.hard_components_used}/32"
+    )
+
+    print("\nCategorical prior")
+    print(
+        "  Prior entropy:             "
+        f"{validation_metrics.prior_entropy_nats:.4f} nats"
+    )
+    print(
+        "  Prior perplexity:          "
+        f"{validation_metrics.prior_perplexity:.2f}"
+    )
+
+    print("\nStatistical codebook")
+    print(
+        "  Variance min/mean/max:      "
+        f"{validation_metrics.codebook_variance_min:.4f} / "
+        f"{validation_metrics.codebook_variance_mean:.4f} / "
+        f"{validation_metrics.codebook_variance_max:.4f}"
+    )
+
+
+def print_component_diagnostics(
+    validation_metrics: ValidationMetrics,
+) -> None:
+    """Print hard assignments and aggregate posterior probabilities."""
+    print(f"\n{'=' * 65}")
+    print("Final component assignment diagnostics")
+
+    print("\nHard assignment counts:")
+    for component, count in enumerate(
+        validation_metrics.hard_component_counts
+    ):
+        print(f"  Component {component:2d}: {count:5d}")
+
+    print("\nAggregate posterior probabilities:")
+    for component, probability in enumerate(
+        validation_metrics.aggregate_posterior_probs
+    ):
+        print(f"  Component {component:2d}: {probability:.6f}")
+
+    print("\nPrior probabilities:")
+    for component, probability in enumerate(validation_metrics.prior_probs):
+        print(f"  Component {component:2d}: {probability:.6f}")
+
+
+def save_history_json(
+    path: Path,
+    experiment_config: dict,
+    trainer: WakeSleepTrainer,
+    validation_history: list[dict],
+    best_validation_wake_loss: float,
+    best_epoch: int,
+) -> None:
+    """Atomically write human-readable training and validation history."""
+    if len(trainer.history) != len(validation_history):
+        raise ValueError(
+            "Training and validation histories have different lengths."
+        )
+
+    epoch_records = [
+        {
+            "training": asdict(training_metrics),
+            "validation": validation_metrics,
+        }
+        for training_metrics, validation_metrics in zip(
+            trainer.history,
+            validation_history,
+            strict=True,
+        )
+    ]
+
+    payload = {
+        "experiment_config": experiment_config,
+        "completed_epochs": len(trainer.history),
+        "best_epoch": best_epoch,
+        "best_validation_wake_loss": best_validation_wake_loss,
+        "epochs": epoch_records,
+    }
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary_path = path.with_name(path.name + ".tmp")
+
+    try:
+        with temporary_path.open("w", encoding="utf-8") as file:
+            json.dump(
+                payload,
+                file,
+                indent=2,
+                allow_nan=False,
+            )
+            file.write("\n")
+
+        temporary_path.replace(path)
+
+    except Exception:
+        if temporary_path.exists():
+            temporary_path.unlink()
+        raise
+
+
+def main() -> None:
+    args = parse_arguments()
+
+    seed = 42
+    batch_size = 128
+    validation_fraction = 0.2
+    num_workers = 0
+
+    num_components = 32
+    latent_dim = 2
+    learning_rate = 1e-3
+    num_posterior_samples = 2
+
+    checkpoint_dir = Path("checkpoints") / "mnist_ws_seed42"
+
+    latest_path = checkpoint_dir / "latest.pt"
+    best_path = checkpoint_dir / "best.pt"
+    history_path = checkpoint_dir / "history.json"
+
+    checkpoint_files = [
+        latest_path,
+        best_path,
+        history_path,
+        latest_path.with_name(latest_path.name + ".tmp"),
+        best_path.with_name(best_path.name + ".tmp"),
+        history_path.with_name(history_path.name + ".tmp"),
+    ]
+
+    # ---------------------------------------------------------
+    # Experiment start / resume / restart
+    # ---------------------------------------------------------
+    if args.resume and not latest_path.is_file():
+        raise FileNotFoundError(
+            f"Cannot resume: latest checkpoint not found at {latest_path}"
+        )
+
+    if args.restart:
+        for path in checkpoint_files:
+            if path.exists():
+                path.unlink()
+
+    elif not args.resume:
+        existing_files = [path for path in checkpoint_files if path.exists()]
+
+        if existing_files:
+            raise FileExistsError(
+                "An experiment already exists. Use --resume to continue "
+                "or --restart to begin a new experiment."
+            )
+
+    # ---------------------------------------------------------
+    # Reproducibility and data
+    # ---------------------------------------------------------
+    seed_everything(seed)
+
+    data = create_mnist_dataloaders(
+        MNISTConfig(
+            data_dir="data",
+            batch_size=batch_size,
+            validation_fraction=validation_fraction,
+            seed=seed,
+            num_workers=num_workers,
+            download=True,
+        )
+    )
+
+    # ---------------------------------------------------------
+    # Model and trainer
+    # ---------------------------------------------------------
+    model = WakeSleepModel(
+        num_components=num_components,
+        latent_dim=latent_dim,
+        observation_dim=784,
+        decoder_hidden_dims=(256, 512),
+        recognition_hidden_dims=(512, 256),
+    )
+
+    trainer = WakeSleepTrainer(
+        model,
+        TrainingConfig(
+            epochs=args.epochs,
+            learning_rate=learning_rate,
+            seed=seed,
+            device="auto",
+        ),
+    )
+
+    # These settings are checked when resuming. The total target
+    # epoch count is intentionally excluded so it can be increased.
+    experiment_config = {
+        "dataset": "MNIST",
+        "seed": seed,
+        "batch_size": batch_size,
+        "validation_fraction": validation_fraction,
+        "num_workers": num_workers,
+        "num_components": num_components,
+        "latent_dim": latent_dim,
+        "observation_dim": 784,
+        "learning_rate": learning_rate,
+        "decoder_hidden_dims": [256, 512],
+        "recognition_hidden_dims": [512, 256],
+        "num_posterior_samples": num_posterior_samples,
+        "device": str(trainer.device),
+    }
+
+    validation_history: list[dict] = []
+    best_validation_wake_loss = math.inf
+    best_epoch = 0
+    start_epoch = 0
+
+    # ---------------------------------------------------------
+    # Restore checkpoint if requested
+    # ---------------------------------------------------------
+    if args.resume:
+        print(f"Loading checkpoint: {latest_path}")
+
+        checkpoint_info = load_checkpoint(
+            latest_path,
+            trainer,
+            train_loader=data.train,
+        )
+
+        saved_extra_state = checkpoint_info["extra_state"]
+
+        if saved_extra_state.get("experiment_config") != experiment_config:
+            raise ValueError(
+                "The current experiment configuration differs from the "
+                "checkpoint. Restore the original configuration before resuming."
+            )
+
+        validation_history = saved_extra_state["validation_history"]
+        best_validation_wake_loss = float(
+            saved_extra_state["best_validation_wake_loss"]
+        )
+        best_epoch = int(saved_extra_state["best_epoch"])
+        start_epoch = checkpoint_info["epoch"]
+
+        if len(validation_history) != start_epoch:
+            raise ValueError(
+                "Validation history length does not match the checkpoint epoch."
+            )
+
+        print(f"Resumed after epoch {start_epoch}.")
+
+        # Recover best.pt if the process was interrupted after latest.pt
+        # was written but before the corresponding best.pt was updated.
+        if best_epoch == start_epoch:
+            best_extra_state = {
+                "experiment_config": experiment_config,
+                "validation_history": validation_history,
+                "best_validation_wake_loss": best_validation_wake_loss,
+                "best_epoch": best_epoch,
+            }
+
+            save_checkpoint(
+                best_path,
+                trainer,
+                train_loader=data.train,
+                extra_state=best_extra_state,
+            )
+
+    if start_epoch > args.epochs:
+        raise ValueError(
+            f"Checkpoint already contains {start_epoch} epochs, "
+            f"which exceeds the requested target of {args.epochs}."
+        )
+
+    # ---------------------------------------------------------
+    # Experiment configuration
+    # ---------------------------------------------------------
+    print("\nDevice:", trainer.device)
+
+    if trainer.device.type == "cuda":
+        print("GPU:", torch.cuda.get_device_name(trainer.device))
+
+    print("\nExperiment configuration")
+    print("  Dataset:            MNIST")
+    print(f"  Training samples:   {len(data.train.dataset)}")
+    print(f"  Validation samples: {len(data.validation.dataset)}")
+    print(f"  Test samples:       {len(data.test.dataset)}")
+    print(f"  Batch size:         {batch_size}")
+    print(f"  Batches per epoch:  {len(data.train)}")
+    print(f"  Target epochs:      {args.epochs}")
+    print(f"  Completed epochs:   {start_epoch}")
+    print(f"  Components:         {num_components}")
+    print(f"  Latent dimension:   {latent_dim}")
+    print(f"  Learning rate:      {learning_rate}")
+    print(f"  Random seed:        {seed}")
+    print(f"  Checkpoint folder:  {checkpoint_dir}")
+
+    if start_epoch == args.epochs:
+        print("\nRequested training target has already been reached.")
+
+    # ---------------------------------------------------------
+    # Training and validation
+    # ---------------------------------------------------------
+    for _ in range(start_epoch, args.epochs):
+        training_metrics = trainer.fit(
+            data.train,
+            epochs=1,
+        )[0]
+
+        validation_metrics = evaluate_model(
+            model,
+            data.validation,
+            device=trainer.device,
+            seed=seed + 1,
+            num_posterior_samples=num_posterior_samples,
+        )
+
+        check_finite_values(
+            model,
+            training_metrics,
+            validation_metrics,
+        )
+
+        print_epoch_metrics(
+            training_metrics,
+            validation_metrics,
+        )
+
+        validation_history.append(asdict(validation_metrics))
+
+        is_best = (
+            validation_metrics.validation_wake_loss
+            < best_validation_wake_loss
+        )
+
+        if is_best:
+            best_validation_wake_loss = (
+                validation_metrics.validation_wake_loss
+            )
+            best_epoch = training_metrics.epoch
+
+        extra_state = {
+            "experiment_config": experiment_config,
+            "validation_history": validation_history,
+            "best_validation_wake_loss": best_validation_wake_loss,
+            "best_epoch": best_epoch,
+        }
+
+        # Save the latest complete epoch.
+        save_checkpoint(
+            latest_path,
+            trainer,
+            train_loader=data.train,
+            extra_state=extra_state,
+        )
+
+        # Save a separate checkpoint whenever validation Wake loss improves.
+        if is_best:
+            save_checkpoint(
+                best_path,
+                trainer,
+                train_loader=data.train,
+                extra_state=extra_state,
+            )
+            print(
+                f"\nNew best checkpoint: epoch {best_epoch}, "
+                f"validation Wake loss {best_validation_wake_loss:.6f}"
+            )
+
+        save_history_json(
+            history_path,
+            experiment_config,
+            trainer,
+            validation_history,
+            best_validation_wake_loss,
+            best_epoch,
+        )
+
+        print(f"\nLatest checkpoint saved: {latest_path}")
+
+    # ---------------------------------------------------------
+    # Final diagnostics and persistent summary
+    # ---------------------------------------------------------
+    if not validation_history:
+        raise RuntimeError("No validation history is available.")
+
+    final_validation = ValidationMetrics(**validation_history[-1])
+
+    print_component_diagnostics(final_validation)
+
+    codebook = model.generative.codebook
+
+    print(f"\n{'=' * 65}")
+    print("Experiment summary")
+    print("  Completed epochs:", len(trainer.history))
+    print("  Best epoch:", best_epoch)
+    print(
+        "  Best validation Wake loss:",
+        f"{best_validation_wake_loss:.6f}",
+    )
+    print(
+        "  Final validation Wake loss:",
+        f"{final_validation.validation_wake_loss:.6f}",
+    )
+    print(
+        "  Final reconstruction NLL:",
+        f"{final_validation.reconstruction_nll:.6f}",
+    )
+    print(
+        "  Final aggregate posterior perplexity:",
+        f"{final_validation.aggregate_posterior_perplexity:.2f}",
+    )
+    print(
+        "  Final hard component utilization:",
+        f"{final_validation.hard_components_used}/{num_components}",
+    )
+    print(
+        "  Codebook variance min/mean/max:",
+        f"{codebook.variances.min().item():.6f} / "
+        f"{codebook.variances.mean().item():.6f} / "
+        f"{codebook.variances.max().item():.6f}",
+    )
+
+    print("\nPersistent experiment files")
+    print("  Latest:", latest_path)
+    print("  Best:  ", best_path)
+    print("  History:", history_path)
+
+    # ---------------------------------------------------------
+    # Persistent experiment plots
+    # ---------------------------------------------------------
+    plot_paths = plot_experiment_history(history_path)
+
+    print("\nExperiment plots")
+    for name, path in plot_paths.items():
+        print(f"  {name}: {path}")
+
+    print("\nExperiment completed successfully.")
+
+
+if __name__ == "__main__":
+    main()
