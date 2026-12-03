@@ -149,7 +149,9 @@
         ],
         "codebook_variance_min": 0.9687579274177551,
         "codebook_variance_mean": 1.021928310394287,
-        "codebook_variance_max": 1.065942645072937
+        "codebook_variance_max": 1.065942645072937,
+        "mutual_information_x_k_nats": 0.006068767547607212,
+        "aggregate_posterior_prior_kl_nats": 0.007134124991279101
       }
     },
     {
@@ -277,7 +279,9 @@
         ],
         "codebook_variance_min": 0.9565622210502625,
         "codebook_variance_mean": 1.129873514175415,
-        "codebook_variance_max": 1.3076469898223877
+        "codebook_variance_max": 1.3076469898223877,
+        "mutual_information_x_k_nats": 0.010274826049804897,
+        "aggregate_posterior_prior_kl_nats": 0.013949885199270259
       }
     },
     {
@@ -405,7 +409,9 @@
         ],
         "codebook_variance_min": 0.9556728601455688,
         "codebook_variance_mean": 1.3079146146774292,
-        "codebook_variance_max": 1.8147406578063965
+        "codebook_variance_max": 1.8147406578063965,
+        "mutual_information_x_k_nats": 0.0587583204905191,
+        "aggregate_posterior_prior_kl_nats": 0.08647523824032996
       }
     },
     {
@@ -533,7 +539,9 @@
         ],
         "codebook_variance_min": 0.9645636081695557,
         "codebook_variance_mean": 1.4535648822784424,
-        "codebook_variance_max": 2.5753140449523926
+        "codebook_variance_max": 2.5753140449523926,
+        "mutual_information_x_k_nats": 0.18888114802042644,
+        "aggregate_posterior_prior_kl_nats": 0.5908767436162384
       }
     },
     {
@@ -661,7 +669,9 @@
         ],
         "codebook_variance_min": 0.9691797494888306,
         "codebook_variance_mean": 1.5062655210494995,
-        "codebook_variance_max": 3.30049467086792
+        "codebook_variance_max": 3.30049467086792,
+        "mutual_information_x_k_nats": 0.13563020420074468,
+        "aggregate_posterior_prior_kl_nats": 0.5881011770348691
       }
     },
     {
@@ -789,7 +799,9 @@
         ],
         "codebook_variance_min": 0.9701244831085205,
         "codebook_variance_mean": 1.5242433547973633,
-        "codebook_variance_max": 3.9162724018096924
+        "codebook_variance_max": 3.9162724018096924,
+        "mutual_information_x_k_nats": 0.09863221327463784,
+        "aggregate_posterior_prior_kl_nats": 0.458617939771355
       }
     },
     {
@@ -917,7 +929,9 @@
         ],
         "codebook_variance_min": 0.980559229850769,
         "codebook_variance_mean": 1.5379629135131836,
-        "codebook_variance_max": 4.117401123046875
+        "codebook_variance_max": 4.117401123046875,
+        "mutual_information_x_k_nats": 0.23230535093943283,
+        "aggregate_posterior_prior_kl_nats": 0.16197624932449034
       }
     },
     {
@@ -1045,7 +1059,9 @@
         ],
         "codebook_variance_min": 1.0182807445526123,
         "codebook_variance_mean": 1.5695858001708984,
-        "codebook_variance_max": 4.215283393859863
+        "codebook_variance_max": 4.215283393859863,
+        "mutual_information_x_k_nats": 0.17516547346115113,
+        "aggregate_posterior_prior_kl_nats": 0.1426062567706959
       }
     },
     {
@@ -1173,7 +1189,9 @@
         ],
         "codebook_variance_min": 1.0326335430145264,
         "codebook_variance_mean": 1.5934152603149414,
-        "codebook_variance_max": 4.49303674697876
+        "codebook_variance_max": 4.49303674697876,
+        "mutual_information_x_k_nats": 0.1178779645760854,
+        "aggregate_posterior_prior_kl_nats": 0.1422782095687533
       }
     },
     {
@@ -1301,7 +1319,9 @@
         ],
         "codebook_variance_min": 1.0427398681640625,
         "codebook_variance_mean": 1.6157091856002808,
-        "codebook_variance_max": 4.888665676116943
+        "codebook_variance_max": 4.888665676116943,
+        "mutual_information_x_k_nats": 0.09300551629066467,
+        "aggregate_posterior_prior_kl_nats": 0.10203160418168239
       }
     }
   ]

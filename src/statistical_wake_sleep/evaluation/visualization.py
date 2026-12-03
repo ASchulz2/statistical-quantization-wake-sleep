@@ -163,6 +163,66 @@ def _load_history(history_path: str | Path) -> dict[str, Any]:
     return payload
 
 
+def _mutual_information_from_history(validation: dict) -> float:
+    """Read or derive I_q(X; K) from a validation record."""
+    if "mutual_information_x_k_nats" in validation:
+        return _finite_number(
+            validation,
+            "mutual_information_x_k_nats",
+            "validation",
+        )
+
+    return max(
+        0.0,
+        _finite_number(
+            validation,
+            "aggregate_posterior_entropy_nats",
+            "validation",
+        )
+        - _finite_number(
+            validation,
+            "mean_posterior_entropy_nats",
+            "validation",
+        ),
+    )
+
+
+def _aggregate_prior_kl_from_history(validation: dict) -> float:
+    """Read or derive KL(q_bar(K) || p_pi(K)) from a validation record."""
+    if "aggregate_posterior_prior_kl_nats" in validation:
+        return _finite_number(
+            validation,
+            "aggregate_posterior_prior_kl_nats",
+            "validation",
+        )
+
+    posterior = _numeric_vector(
+        validation,
+        "aggregate_posterior_probs",
+        "validation",
+    )
+    prior = _numeric_vector(
+        validation,
+        "prior_probs",
+        "validation",
+    )
+
+    divergence = 0.0
+    for q_value, p_value in zip(posterior, prior, strict=True):
+        if q_value <= 0.0:
+            continue
+        if p_value <= 0.0:
+            raise ValueError(
+                "Prior probabilities must be positive when aggregate "
+                "posterior probabilities are positive."
+            )
+
+        divergence += q_value * math.log(q_value / p_value)
+
+    return max(0.0, divergence)
+
+
+
 def plot_experiment_history(
     history_path: str | Path,
     output_dir: str | Path | None = None,
@@ -171,6 +231,10 @@ def plot_experiment_history(
 
     Returns a dictionary mapping figure names to their output paths.
     """
+    import matplotlib
+
+    matplotlib.use("Agg", force=True)
+
     import matplotlib.pyplot as plt
     import numpy as np
 
@@ -213,6 +277,15 @@ def plot_experiment_history(
     ]
     prior_perplexity = [
         float(record["validation"]["prior_perplexity"])
+        for record in records
+    ]
+    mutual_information = [
+        _mutual_information_from_history(record["validation"])
+        for record in records
+    ]
+
+    aggregate_prior_kl = [
+        _aggregate_prior_kl_from_history(record["validation"])
         for record in records
     ]
     hard_utilization = [
@@ -342,13 +415,14 @@ def plot_experiment_history(
         "validation_metrics.png",
     )
 
+    
     # ---------------------------------------------------------
-    # 3. Categorical diagnostics
+    # 3. Categorical and information-theoretic diagnostics
     # ---------------------------------------------------------
     figure, axes = plt.subplots(
-        2,
+        3,
         1,
-        figsize=(9, 7),
+        figsize=(9, 10),
         sharex=True,
     )
 
@@ -377,7 +451,6 @@ def plot_experiment_history(
         marker="o",
         label="Hard component utilization",
     )
-    axes[1].set_xlabel("Epoch")
     axes[1].set_ylabel("Number of used components")
     axes[1].set_ylim(0, num_components + 1)
     axes[1].set_title("Hard component utilization")
@@ -385,8 +458,28 @@ def plot_experiment_history(
     mark_best_epoch(axes[1])
     axes[1].legend()
 
+    axes[2].plot(
+        epochs,
+        mutual_information,
+        marker="o",
+        label=r"$I_q(X;K)$",
+    )
+    axes[2].plot(
+        epochs,
+        aggregate_prior_kl,
+        marker="s",
+        label=r"$D_{\mathrm{KL}}(\bar q(K)\Vert p_\pi(K))$",
+    )
+    axes[2].set_xlabel("Epoch")
+    axes[2].set_ylabel("Nats")
+    axes[2].set_title("Categorical information and prior mismatch")
+    axes[2].grid(True, alpha=0.3)
+    mark_best_epoch(axes[2])
+    axes[2].legend()
+
     figure.suptitle("Categorical latent diagnostics")
     figure.tight_layout()
+
 
     output_files["categorical_diagnostics"] = save_figure(
         figure,
@@ -436,6 +529,7 @@ def plot_experiment_history(
 
     axes[0].bar(components, hard_counts)
     axes[0].set_ylabel("Observations")
+    axes[0].set_yscale("symlog", linthresh=1)
     axes[0].set_title("Final hard component assignments")
     axes[0].grid(True, axis="y", alpha=0.3)
 
@@ -524,3 +618,5 @@ def plot_experiment_history(
     )
 
     return output_files
+
+    

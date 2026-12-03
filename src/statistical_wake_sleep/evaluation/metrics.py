@@ -1,6 +1,7 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Iterable
 from dataclasses import dataclass
 
@@ -38,6 +39,46 @@ class ValidationMetrics:
     codebook_variance_min: float
     codebook_variance_mean: float
     codebook_variance_max: float
+
+    mutual_information_x_k_nats: float | None = None
+    aggregate_posterior_prior_kl_nats: float | None = None
+
+    def __post_init__(self) -> None:
+        """Derive new diagnostics when loading older validation histories."""
+        if self.mutual_information_x_k_nats is None:
+            mutual_information = max(
+                0.0,
+                self.aggregate_posterior_entropy_nats
+                - self.mean_posterior_entropy_nats,
+            )
+            object.__setattr__(
+                self,
+                "mutual_information_x_k_nats",
+                mutual_information,
+            )
+
+        if self.aggregate_posterior_prior_kl_nats is None:
+            kl_divergence = 0.0
+
+            for posterior, prior in zip(
+                self.aggregate_posterior_probs,
+                self.prior_probs,
+                strict=True,
+            ):
+                if posterior <= 0.0:
+                    continue
+
+                if prior <= 0.0:
+                    kl_divergence = math.inf
+                    break
+
+                kl_divergence += posterior * math.log(posterior / prior)
+
+            object.__setattr__(
+                self,
+                "aggregate_posterior_prior_kl_nats",
+                max(0.0, kl_divergence),
+            )
 
 
 def _prepare_observations(batch: object, observation_dim: int, device: torch.device) -> Tensor:
@@ -170,7 +211,7 @@ def evaluate_model(
 
                 component_probabilities = model.recognition.component_probs(
                     observations
-                )
+                ).to(dtype=torch.float64)
 
                 posterior_probability_sum += component_probabilities.sum(
                     dim=0
@@ -218,12 +259,33 @@ def evaluate_model(
 
     aggregate_posterior = (
         posterior_probability_sum / num_samples
-    ).to(dtype=torch.float32)
+    ).to(dtype=torch.float64)
 
-    prior_probabilities = model.generative.codebook.prior_probs.detach()
+    prior_logits = model.generative.codebook.logits.detach().to(
+        dtype=torch.float64
+    )
+    prior_probabilities = torch.softmax(prior_logits, dim=0)
 
     aggregate_entropy = _entropy(aggregate_posterior)
     prior_entropy = _entropy(prior_probabilities)
+
+    mean_posterior_entropy = total_posterior_entropy / num_samples
+
+    # I_q(X; K) = H(q_bar(K)) - E_x[H(q(K | x))]
+    mutual_information = (
+        aggregate_entropy - mean_posterior_entropy
+    ).clamp_min(0.0)
+
+    # D_KL(q_bar(K) || p_pi(K))
+    tiny = torch.finfo(torch.float64).tiny
+
+    aggregate_posterior_prior_kl = (
+        aggregate_posterior
+        * (
+            torch.log(aggregate_posterior.clamp_min(tiny))
+            - torch.log(prior_probabilities.clamp_min(tiny))
+        )
+    ).sum().clamp_min(0.0)
 
     hard_components_used = int(
         (hard_component_counts > 0).sum().item()
@@ -262,4 +324,8 @@ def evaluate_model(
         codebook_variance_min=variances.min().item(),
         codebook_variance_mean=variances.mean().item(),
         codebook_variance_max=variances.max().item(),
+        mutual_information_x_k_nats=mutual_information.item(),
+        aggregate_posterior_prior_kl_nats=(
+            aggregate_posterior_prior_kl.item()
+        ),
     )

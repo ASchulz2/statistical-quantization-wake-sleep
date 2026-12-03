@@ -1,7 +1,10 @@
 
+from dataclasses import asdict
+
 import pytest
 import torch
 
+import statistical_wake_sleep.evaluation.metrics as evaluation_metrics
 from statistical_wake_sleep.evaluation import evaluate_model
 from statistical_wake_sleep.models import WakeSleepModel
 
@@ -215,3 +218,73 @@ def test_evaluation_rejects_invalid_posterior_sample_count(
             device="cpu",
             num_posterior_samples=num_samples,
         )
+
+
+def test_information_metrics_match_manual_calculation(model, observations):
+    with torch.no_grad():
+        probabilities = model.recognition.component_probs(observations).double()
+        aggregate = probabilities.mean(dim=0)
+
+        prior = torch.softmax(
+            model.generative.codebook.logits.detach().double(),
+            dim=0,
+        )
+
+        tiny = torch.finfo(torch.float64).tiny
+
+        aggregate_entropy = -(
+            aggregate * aggregate.clamp_min(tiny).log()
+        ).sum()
+
+        conditional_entropy = -(
+            probabilities
+            * probabilities.clamp_min(tiny).log()
+        ).sum(dim=-1).mean()
+
+        expected_mutual_information = (
+            aggregate_entropy - conditional_entropy
+        ).clamp_min(0.0)
+
+        expected_kl = (
+            aggregate
+            * (
+                aggregate.clamp_min(tiny).log()
+                - prior.clamp_min(tiny).log()
+            )
+        ).sum().clamp_min(0.0)
+
+    metrics = evaluate_model(
+        model,
+        [observations],
+        device="cpu",
+    )
+
+    assert metrics.mutual_information_x_k_nats == pytest.approx(
+        expected_mutual_information.item(),
+        abs=1e-7,
+    )
+    assert metrics.aggregate_posterior_prior_kl_nats == pytest.approx(
+        expected_kl.item(),
+        abs=1e-7,
+    )
+    assert metrics.mutual_information_x_k_nats >= 0.0
+    assert metrics.aggregate_posterior_prior_kl_nats >= 0.0
+
+
+def test_old_validation_metrics_can_be_loaded(model, observations):
+    """Old checkpoints without the new fields remain compatible."""
+    metrics = evaluate_model(model, [observations], device="cpu")
+
+    old_payload = asdict(metrics)
+    old_payload.pop("mutual_information_x_k_nats")
+    old_payload.pop("aggregate_posterior_prior_kl_nats")
+
+    restored = evaluation_metrics.ValidationMetrics(**old_payload)
+
+    assert restored.mutual_information_x_k_nats == pytest.approx(
+        metrics.aggregate_posterior_entropy_nats
+        - metrics.mean_posterior_entropy_nats,
+    )
+    assert restored.aggregate_posterior_prior_kl_nats == pytest.approx(
+        metrics.aggregate_posterior_prior_kl_nats,
+    )

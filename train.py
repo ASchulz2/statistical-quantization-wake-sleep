@@ -21,7 +21,10 @@ from statistical_wake_sleep.data import (
 from statistical_wake_sleep.evaluation import (
     ValidationMetrics,
     evaluate_model,
+    plot_component_generations,
     plot_experiment_history,
+    plot_generations,
+    plot_reconstructions,
 )
 from statistical_wake_sleep.models import WakeSleepModel
 from statistical_wake_sleep.reproducibility import seed_everything
@@ -160,6 +163,15 @@ def print_epoch_metrics(
         f"{validation_metrics.codebook_variance_min:.4f} / "
         f"{validation_metrics.codebook_variance_mean:.4f} / "
         f"{validation_metrics.codebook_variance_max:.4f}"
+    )
+
+    print(
+        "  Mutual information I_q(X;K): "
+        f"{validation_metrics.mutual_information_x_k_nats:.4f} nats"
+    )
+    print(
+        "  KL(q_bar(K) || p_pi(K)):    "
+        f"{validation_metrics.aggregate_posterior_prior_kl_nats:.4f} nats"
     )
 
 
@@ -403,6 +415,13 @@ def main() -> None:
                 extra_state=best_extra_state,
             )
 
+    # Enrich older checkpoint histories with newly introduced diagnostics.
+    # This allows us to update history.json without repeating training.
+    validation_history = [
+        asdict(ValidationMetrics(**record))
+        for record in validation_history
+    ]
+
     if start_epoch > args.epochs:
         raise ValueError(
             f"Checkpoint already contains {start_epoch} epochs, "
@@ -563,16 +582,87 @@ def main() -> None:
     print("  Best:  ", best_path)
     print("  History:", history_path)
 
+    # Persist the enriched history, including derived diagnostics.
+    save_history_json(
+        history_path,
+        experiment_config,
+        trainer,
+        validation_history,
+        best_validation_wake_loss,
+        best_epoch,
+    )
+
+    
     # ---------------------------------------------------------
     # Persistent experiment plots
     # ---------------------------------------------------------
+    plots_dir = history_path.parent / "plots"
+
     plot_paths = plot_experiment_history(history_path)
+
+    # Load the model selected by validation Wake loss.
+    best_checkpoint = torch.load(
+        best_path,
+        map_location="cpu",
+        weights_only=True,
+    )
+
+    best_model = WakeSleepModel(
+        num_components=num_components,
+        latent_dim=latent_dim,
+        observation_dim=784,
+        decoder_hidden_dims=(256, 512),
+        recognition_hidden_dims=(512, 256),
+    )
+
+    best_model.load_state_dict(best_checkpoint["model_state_dict"])
+    best_model.to(trainer.device)
+
+    best_label = f"Best validation-Wake checkpoint, epoch {best_epoch:02d}"
+
+    reconstruction_path = plot_reconstructions(
+        best_model,
+        data.validation,
+        plots_dir / f"reconstructions_best_epoch_{best_epoch:02d}.png",
+        num_images=8,
+        seed=seed + 2,
+        device=trainer.device,
+        image_shape=(1, 28, 28),
+        checkpoint_label=best_label,
+    )
+
+    prior_generation_path = plot_generations(
+        best_model,
+        plots_dir / f"generations_prior_best_epoch_{best_epoch:02d}.png",
+        num_images=32,
+        columns=8,
+        seed=seed + 3,
+        device=trainer.device,
+        image_shape=(1, 28, 28),
+        checkpoint_label=best_label,
+    )
+
+    component_generation_path = plot_component_generations(
+        best_model,
+        plots_dir / f"generations_componentwise_best_epoch_{best_epoch:02d}.png",
+        samples_per_component=2,
+        columns=8,
+        seed=seed + 4,
+        device=trainer.device,
+        image_shape=(1, 28, 28),
+        checkpoint_label=best_label,
+    )
+
+    plot_paths["reconstructions"] = reconstruction_path
+    plot_paths["prior_generations"] = prior_generation_path
+    plot_paths["component_generations"] = component_generation_path
 
     print("\nExperiment plots")
     for name, path in plot_paths.items():
         print(f"  {name}: {path}")
 
     print("\nExperiment completed successfully.")
+
 
 
 if __name__ == "__main__":
