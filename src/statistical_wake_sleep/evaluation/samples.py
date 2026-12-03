@@ -236,11 +236,12 @@ def plot_reconstructions(
     if isinstance(seed, bool) or not isinstance(seed, int) or seed < 0:
         raise ValueError("seed must be a nonnegative integer.")
 
-    target_device = _resolve_device(model, device)
     normalized_shape = _normalize_image_shape(
         image_shape,
         model.observation_dim,
     )
+
+    target_device = _resolve_device(model, device)
 
     generator = torch.Generator(device=target_device)
     generator.manual_seed(seed)
@@ -300,7 +301,7 @@ def plot_reconstructions(
     axes[1, 0].set_ylabel("Decoder probabilities")
 
     figure.suptitle(
-        f"Posterior-sampled reconstructions — {checkpoint_label}\n"
+        f"Posterior-sampled reconstructions â€” {checkpoint_label}\n"
         f"Sampling seed: {seed}"
     )
     figure.tight_layout()
@@ -332,11 +333,12 @@ def plot_generations(
     if isinstance(seed, bool) or not isinstance(seed, int) or seed < 0:
         raise ValueError("seed must be a nonnegative integer.")
 
-    target_device = _resolve_device(model, device)
     normalized_shape = _normalize_image_shape(
         image_shape,
         model.observation_dim,
     )
+
+    target_device = _resolve_device(model, device)
 
     generator = torch.Generator(device=target_device)
     generator.manual_seed(seed)
@@ -383,7 +385,7 @@ def plot_generations(
         axes[row, column].axis("off")
 
     figure.suptitle(
-        f"Generations from learned prior — {checkpoint_label}\n"
+        f"Generations from learned prior â€” {checkpoint_label}\n"
         f"Sampling seed: {seed}"
     )
     figure.tight_layout()
@@ -418,12 +420,13 @@ def plot_component_generations(
         samples_per_component,
         "samples_per_component",
     )
+
+    target_device = _resolve_device(model, device)
     _validate_positive_integer(columns, "columns")
 
     if isinstance(seed, bool) or not isinstance(seed, int) or seed < 0:
         raise ValueError("seed must be a nonnegative integer.")
 
-    target_device = _resolve_device(model, device)
     normalized_shape = _normalize_image_shape(
         image_shape,
         model.observation_dim,
@@ -487,8 +490,437 @@ def plot_component_generations(
         axes[row, column].axis("off")
 
     figure.suptitle(
-        f"Component-conditioned generations — {checkpoint_label}\n"
+        f"Component-conditioned generations â€” {checkpoint_label}\n"
         "Equal sample count per component; categorical prior bypassed"
+    )
+    figure.tight_layout()
+
+    return _save_figure(figure, output_path)
+
+
+def plot_prior_generation_comparison(
+    model: WakeSleepModel,
+    output_path: str | Path,
+    *,
+    num_images: int = 16,
+    columns: int = 8,
+    seed: int = 46,
+    device: torch.device | str | None = None,
+    image_shape: tuple[int, ...] = (1, 28, 28),
+    checkpoint_label: str = "Model",
+) -> Path:
+    """Compare Bernoulli prior draws with decoder probabilities for the same z.
+
+    Each pair of images uses the same component index and latent vector.
+    The upper grid contains x ~ p_theta(x | z); the lower grid contains
+    the corresponding conditional means E[x | z] = p_theta(x_j = 1 | z).
+    """
+    import matplotlib
+
+    matplotlib.use("Agg", force=True)
+
+    import matplotlib.pyplot as plt
+
+    _validate_positive_integer(num_images, "num_images")
+    _validate_positive_integer(columns, "columns")
+
+    if isinstance(seed, bool) or not isinstance(seed, int) or seed < 0:
+        raise ValueError("seed must be a nonnegative integer.")
+
+    normalized_shape = _normalize_image_shape(
+        image_shape,
+        model.observation_dim,
+    )
+
+    target_device = _resolve_device(model, device)
+
+    generator = torch.Generator(device=target_device)
+    generator.manual_seed(seed)
+
+    was_training = model.training
+
+    try:
+        model.eval()
+
+        with torch.no_grad():
+            component_indices, latent_vectors, observations = model.sample_prior(
+                num_images,
+                generator=generator,
+            )
+            probabilities = (
+                model.generative.decoder.distribution(latent_vectors).probs
+            )
+
+    finally:
+        model.train(was_training)
+
+    actual_count = observations.shape[0]
+    rows = math.ceil(actual_count / columns)
+
+    figure, axes = plt.subplots(
+        rows * 2,
+        columns,
+        figsize=(1.8 * columns, 3.5 * rows),
+        squeeze=False,
+    )
+
+    for index in range(actual_count):
+        row, column = divmod(index, columns)
+        component = component_indices[index].item()
+
+        _draw_image(
+            axes[row, column],
+            observations[index],
+            normalized_shape,
+        )
+        _draw_image(
+            axes[rows + row, column],
+            probabilities[index],
+            normalized_shape,
+        )
+
+        axes[row, column].set_title(
+            f"Bernoulli draw\nk={component}"
+        )
+        axes[rows + row, column].set_title(
+            f"Decoder probabilities\nk={component}"
+        )
+
+    for index in range(actual_count, rows * columns):
+        row, column = divmod(index, columns)
+        axes[row, column].axis("off")
+        axes[rows + row, column].axis("off")
+
+    axes[0, 0].set_ylabel("Prior samples")
+    axes[rows, 0].set_ylabel("Conditional means")
+
+    figure.suptitle(
+        f"Prior samples and decoder probabilities â€” {checkpoint_label}\n"
+        f"Matched latent samples; seed: {seed}"
+    )
+    figure.tight_layout()
+
+    return _save_figure(figure, output_path)
+
+
+def plot_component_mean_decodings(
+    model: WakeSleepModel,
+    output_path: str | Path,
+    *,
+    columns: int = 8,
+    device: torch.device | str | None = None,
+    image_shape: tuple[int, ...] = (1, 28, 28),
+    checkpoint_label: str = "Model",
+) -> Path:
+    """Decode every Gaussian component mean as a probability image.
+
+    The figure contains p_theta(x_j = 1 | z = mu_k) for all components.
+    It is a deterministic component-centre diagnostic, not a prior sample.
+    """
+    import matplotlib
+
+    matplotlib.use("Agg", force=True)
+
+    import matplotlib.pyplot as plt
+
+    _validate_positive_integer(columns, "columns")
+
+    normalized_shape = _normalize_image_shape(
+        image_shape,
+        model.observation_dim,
+    )
+
+    was_training = model.training
+
+    try:
+        model.eval()
+
+        with torch.no_grad():
+            codebook = model.generative.codebook
+            means = codebook.means
+            prior_probs = codebook.prior_probs
+            probabilities = model.generative.decoder.distribution(means).probs
+
+    finally:
+        model.train(was_training)
+
+    num_components = probabilities.shape[0]
+    rows = math.ceil(num_components / columns)
+
+    figure, axes = plt.subplots(
+        rows,
+        columns,
+        figsize=(1.8 * columns, 2.0 * rows),
+        squeeze=False,
+    )
+
+    for index in range(num_components):
+        row, column = divmod(index, columns)
+
+        _draw_image(
+            axes[row, column],
+            probabilities[index],
+            normalized_shape,
+        )
+        axes[row, column].set_title(
+            f"k={index} | pi={prior_probs[index].item():.3f}"
+        )
+
+    for index in range(num_components, rows * columns):
+        row, column = divmod(index, columns)
+        axes[row, column].axis("off")
+
+    figure.suptitle(
+        f"Decoder probabilities at component means â€” {checkpoint_label}\n"
+        "Each image is decoded at z = mu_k"
+    )
+    figure.tight_layout()
+
+    return _save_figure(figure, output_path)
+
+
+def plot_component_probability_generations(
+    model: WakeSleepModel,
+    output_path: str | Path,
+    *,
+    samples_per_component: int = 2,
+    columns: int = 8,
+    seed: int = 47,
+    device: torch.device | str | None = None,
+    image_shape: tuple[int, ...] = (1, 28, 28),
+    checkpoint_label: str = "Model",
+) -> Path:
+    """Decode balanced Gaussian samples as probabilities, without Bernoulli noise.
+
+    An equal number of z samples is drawn from each p_eta(z | k), and each
+    image displays p_theta(x_j = 1 | z). The categorical prior is bypassed.
+    """
+    import matplotlib
+
+    matplotlib.use("Agg", force=True)
+
+    import matplotlib.pyplot as plt
+
+    _validate_positive_integer(
+        samples_per_component,
+        "samples_per_component",
+    )
+
+    target_device = _resolve_device(model, device)
+    _validate_positive_integer(columns, "columns")
+
+    if isinstance(seed, bool) or not isinstance(seed, int) or seed < 0:
+        raise ValueError("seed must be a nonnegative integer.")
+
+    normalized_shape = _normalize_image_shape(
+        image_shape,
+        model.observation_dim,
+    )
+
+    generator = torch.Generator(device=target_device)
+    generator.manual_seed(seed)
+
+    num_components = model.generative.num_components
+    component_indices = torch.arange(
+        num_components,
+        device=target_device,
+    ).repeat_interleave(samples_per_component)
+
+    was_training = model.training
+
+    try:
+        model.eval()
+
+        with torch.no_grad():
+            latent_vectors = model.generative.codebook.sample_given_components(
+                component_indices,
+                generator=generator,
+            )
+            probabilities = (
+                model.generative.decoder.distribution(latent_vectors).probs
+            )
+
+    finally:
+        model.train(was_training)
+
+    actual_count = probabilities.shape[0]
+    rows = math.ceil(actual_count / columns)
+
+    figure, axes = plt.subplots(
+        rows,
+        columns,
+        figsize=(1.8 * columns, 2.0 * rows),
+        squeeze=False,
+    )
+
+    sample_numbers = torch.arange(
+        samples_per_component,
+        device=target_device,
+    ).repeat(num_components)
+
+    for index in range(actual_count):
+        row, column = divmod(index, columns)
+
+        _draw_image(
+            axes[row, column],
+            probabilities[index],
+            normalized_shape,
+        )
+        axes[row, column].set_title(
+            f"k={component_indices[index].item()} "
+            f"| draw={sample_numbers[index].item() + 1}"
+        )
+
+    for index in range(actual_count, rows * columns):
+        row, column = divmod(index, columns)
+        axes[row, column].axis("off")
+
+    figure.suptitle(
+        f"Balanced component-conditioned decoder probabilities â€” "
+        f"{checkpoint_label}\n"
+        "Equal sample count per component; categorical prior bypassed; "
+        f"seed: {seed}"
+    )
+    figure.tight_layout()
+
+    return _save_figure(figure, output_path)
+
+
+def plot_codebook_gaussians(
+    model: WakeSleepModel,
+    output_path: str | Path,
+    *,
+    device: torch.device | str | None = None,
+    checkpoint_label: str = "Model",
+) -> Path:
+    """Plot the two-dimensional Gaussian codebook and categorical prior weights.
+
+    Ellipses show the 68.3% probability contour of each diagonal Gaussian.
+    This contour is wider than one coordinate-wise standard deviation:
+    in two dimensions its Mahalanobis radius is sqrt(chi2_2(0.683)).
+    """
+    import matplotlib
+
+    matplotlib.use("Agg", force=True)
+
+    import matplotlib.pyplot as plt
+    from matplotlib.patches import Ellipse
+
+    _resolve_device(model, device)
+
+    if model.latent_dim != 2:
+        raise ValueError(
+            "plot_codebook_gaussians requires a two-dimensional latent space."
+        )
+
+    with torch.no_grad():
+        codebook = model.generative.codebook
+        means = codebook.means.detach().cpu()
+        variances = codebook.variances.detach().cpu()
+        prior_probs = codebook.prior_probs.detach().cpu()
+
+    num_components = model.generative.num_components
+    colors = plt.get_cmap("turbo", num_components)
+    contour_probability = 0.6826894921370859
+    contour_scale = math.sqrt(-2.0 * math.log1p(-contour_probability))
+
+    figure, (latent_axis, prior_axis) = plt.subplots(
+        1,
+        2,
+        figsize=(13.5, 6.5),
+        gridspec_kw={"width_ratios": [1.35, 1.0]},
+    )
+
+    component_colors = [
+        colors(index) for index in range(num_components)
+    ]
+
+    for index in range(num_components):
+        color = component_colors[index]
+        mean = means[index]
+        variance = variances[index]
+
+        ellipse = Ellipse(
+            xy=(mean[0].item(), mean[1].item()),
+            width=(
+                2.0
+                * contour_scale
+                * math.sqrt(variance[0].item())
+            ),
+            height=(
+                2.0
+                * contour_scale
+                * math.sqrt(variance[1].item())
+            ),
+            angle=0.0,
+            facecolor=color,
+            edgecolor=color,
+            alpha=0.16,
+            linewidth=1.2,
+        )
+        latent_axis.add_patch(ellipse)
+
+    latent_axis.scatter(
+        means[:, 0].numpy(),
+        means[:, 1].numpy(),
+        c=component_colors,
+        s=30,
+        edgecolors="black",
+        linewidths=0.45,
+        zorder=3,
+    )
+
+    for index, mean in enumerate(means):
+        latent_axis.annotate(
+            f"k={index}",
+            (mean[0].item(), mean[1].item()),
+            xytext=(3, 3),
+            textcoords="offset points",
+            fontsize=7,
+        )
+
+    latent_axis.set_xlabel("$z_1$")
+    latent_axis.set_ylabel("$z_2$")
+    latent_axis.set_title("Gaussian codebook $p_\\eta(z \\mid k)$")
+    latent_axis.set_aspect("equal", adjustable="datalim")
+    latent_axis.grid(alpha=0.2)
+
+    component_indices = list(range(num_components))
+    prior_values = prior_probs.tolist()
+
+    prior_axis.barh(
+        component_indices,
+        prior_values,
+        color=component_colors,
+        height=0.72,
+    )
+    prior_axis.set_yticks(component_indices)
+    prior_axis.set_yticklabels(
+        [f"k={index}" for index in component_indices],
+        fontsize=7,
+    )
+    prior_axis.invert_yaxis()
+    prior_axis.set_xlabel("Prior probability")
+    prior_axis.set_title("Categorical prior $p_\\pi(k)$")
+    prior_axis.grid(axis="x", alpha=0.2)
+
+    maximum_probability = max(prior_values)
+    label_offset = max(0.005, maximum_probability * 0.015)
+
+    for index, probability in enumerate(prior_values):
+        prior_axis.text(
+            probability + label_offset,
+            index,
+            f"{probability:.3f}",
+            va="center",
+            fontsize=7,
+        )
+
+    prior_axis.set_xlim(0.0, maximum_probability * 1.22 + 1e-6)
+
+    figure.suptitle(
+        f"Statistical codebook diagnostics â€” {checkpoint_label}\n"
+        "Ellipses enclose 68.3% Gaussian mass; bars show learned prior weights"
     )
     figure.tight_layout()
 
