@@ -38,7 +38,6 @@ from statistical_wake_sleep.training import (
 )
 
 
-
 def positive_int(value: str) -> int:
     """Parse a positive integer command-line argument."""
     try:

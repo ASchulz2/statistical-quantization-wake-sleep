@@ -236,11 +236,12 @@ def plot_reconstructions(
     if isinstance(seed, bool) or not isinstance(seed, int) or seed < 0:
         raise ValueError("seed must be a nonnegative integer.")
 
-    target_device = _resolve_device(model, device)
     normalized_shape = _normalize_image_shape(
         image_shape,
         model.observation_dim,
     )
+
+    target_device = _resolve_device(model, device)
 
     generator = torch.Generator(device=target_device)
     generator.manual_seed(seed)
@@ -300,7 +301,7 @@ def plot_reconstructions(
     axes[1, 0].set_ylabel("Decoder probabilities")
 
     figure.suptitle(
-        f"Posterior-sampled reconstructions — {checkpoint_label}\n"
+        f"Posterior-sampled reconstructions â€” {checkpoint_label}\n"
         f"Sampling seed: {seed}"
     )
     figure.tight_layout()
@@ -332,11 +333,12 @@ def plot_generations(
     if isinstance(seed, bool) or not isinstance(seed, int) or seed < 0:
         raise ValueError("seed must be a nonnegative integer.")
 
-    target_device = _resolve_device(model, device)
     normalized_shape = _normalize_image_shape(
         image_shape,
         model.observation_dim,
     )
+
+    target_device = _resolve_device(model, device)
 
     generator = torch.Generator(device=target_device)
     generator.manual_seed(seed)
@@ -383,7 +385,7 @@ def plot_generations(
         axes[row, column].axis("off")
 
     figure.suptitle(
-        f"Generations from learned prior — {checkpoint_label}\n"
+        f"Generations from learned prior â€” {checkpoint_label}\n"
         f"Sampling seed: {seed}"
     )
     figure.tight_layout()
@@ -418,12 +420,13 @@ def plot_component_generations(
         samples_per_component,
         "samples_per_component",
     )
+
+    target_device = _resolve_device(model, device)
     _validate_positive_integer(columns, "columns")
 
     if isinstance(seed, bool) or not isinstance(seed, int) or seed < 0:
         raise ValueError("seed must be a nonnegative integer.")
 
-    target_device = _resolve_device(model, device)
     normalized_shape = _normalize_image_shape(
         image_shape,
         model.observation_dim,
@@ -487,7 +490,7 @@ def plot_component_generations(
         axes[row, column].axis("off")
 
     figure.suptitle(
-        f"Component-conditioned generations — {checkpoint_label}\n"
+        f"Component-conditioned generations â€” {checkpoint_label}\n"
         "Equal sample count per component; categorical prior bypassed"
     )
     figure.tight_layout()
@@ -524,11 +527,12 @@ def plot_prior_generation_comparison(
     if isinstance(seed, bool) or not isinstance(seed, int) or seed < 0:
         raise ValueError("seed must be a nonnegative integer.")
 
-    target_device = _resolve_device(model, device)
     normalized_shape = _normalize_image_shape(
         image_shape,
         model.observation_dim,
     )
+
+    target_device = _resolve_device(model, device)
 
     generator = torch.Generator(device=target_device)
     generator.manual_seed(seed)
@@ -591,7 +595,7 @@ def plot_prior_generation_comparison(
     axes[rows, 0].set_ylabel("Conditional means")
 
     figure.suptitle(
-        f"Prior samples and decoder probabilities — {checkpoint_label}\n"
+        f"Prior samples and decoder probabilities â€” {checkpoint_label}\n"
         f"Matched latent samples; seed: {seed}"
     )
     figure.tight_layout()
@@ -621,7 +625,6 @@ def plot_component_mean_decodings(
 
     _validate_positive_integer(columns, "columns")
 
-    target_device = _resolve_device(model, device)
     normalized_shape = _normalize_image_shape(
         image_shape,
         model.observation_dim,
@@ -668,7 +671,7 @@ def plot_component_mean_decodings(
         axes[row, column].axis("off")
 
     figure.suptitle(
-        f"Decoder probabilities at component means — {checkpoint_label}\n"
+        f"Decoder probabilities at component means â€” {checkpoint_label}\n"
         "Each image is decoded at z = mu_k"
     )
     figure.tight_layout()
@@ -702,12 +705,13 @@ def plot_component_probability_generations(
         samples_per_component,
         "samples_per_component",
     )
+
+    target_device = _resolve_device(model, device)
     _validate_positive_integer(columns, "columns")
 
     if isinstance(seed, bool) or not isinstance(seed, int) or seed < 0:
         raise ValueError("seed must be a nonnegative integer.")
 
-    target_device = _resolve_device(model, device)
     normalized_shape = _normalize_image_shape(
         image_shape,
         model.observation_dim,
@@ -772,7 +776,7 @@ def plot_component_probability_generations(
         axes[row, column].axis("off")
 
     figure.suptitle(
-        f"Balanced component-conditioned decoder probabilities — "
+        f"Balanced component-conditioned decoder probabilities â€” "
         f"{checkpoint_label}\n"
         "Equal sample count per component; categorical prior bypassed; "
         f"seed: {seed}"
@@ -915,7 +919,7 @@ def plot_codebook_gaussians(
     prior_axis.set_xlim(0.0, maximum_probability * 1.22 + 1e-6)
 
     figure.suptitle(
-        f"Statistical codebook diagnostics — {checkpoint_label}\n"
+        f"Statistical codebook diagnostics â€” {checkpoint_label}\n"
         "Ellipses enclose 68.3% Gaussian mass; bars show learned prior weights"
     )
     figure.tight_layout()
