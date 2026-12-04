@@ -208,6 +208,23 @@ def _save_figure(figure, output_path: str | Path) -> Path:
 
     return path
 
+def _finalize_sample_figure(figure, title: str) -> None:
+    """Apply consistent title styling and spacing to sample figures."""
+    figure.suptitle(
+        title,
+        fontsize=15,
+        fontweight="bold",
+        y=0.992,
+        linespacing=1.0,
+    )
+
+    # Reserve a fixed-height header area for the two-line figure title.
+    top = 1.0 - 0.46 / figure.get_figheight()
+
+    # Slightly reduce the grid width and height.
+    figure.tight_layout(
+        rect=(0.015, 0.0, 0.985, top)
+    )
 
 def plot_reconstructions(
     model: WakeSleepModel,
@@ -292,19 +309,21 @@ def plot_reconstructions(
             normalized_shape,
         )
 
-        axes[0, index].set_title(f"Input {index + 1}")
+        axes[0, index].set_title(f"Input {index + 1}", fontsize=7.5, pad=3)
         axes[1, index].set_title(
-            f"Reconstruction\nk={component_indices[index].item()}"
+            f"Reconstruction\nk={component_indices[index].item()}",
+            fontsize=7.5,
+            pad=3,
         )
 
     axes[0, 0].set_ylabel("Validation input")
     axes[1, 0].set_ylabel("Decoder probabilities")
 
-    figure.suptitle(
-        f"Posterior-sampled reconstructions â€” {checkpoint_label}\n"
-        f"Sampling seed: {seed}"
+    _finalize_sample_figure(
+        figure,
+        f"Posterior-sampled reconstructions – {checkpoint_label}\n"
+        f"Sampling seed: {seed}",
     )
-    figure.tight_layout()
 
     return _save_figure(figure, output_path)
 
@@ -377,18 +396,20 @@ def plot_generations(
         )
 
         axes[row, column].set_title(
-            f"Sample {index + 1}\nk={component_indices[index].item()}"
+            f"Sample {index + 1}\nk={component_indices[index].item()}",
+            fontsize=7.5,
+            pad=3,
         )
 
     for index in range(actual_count, rows * columns):
         row, column = divmod(index, columns)
         axes[row, column].axis("off")
 
-    figure.suptitle(
-        f"Generations from learned prior â€” {checkpoint_label}\n"
+    _finalize_sample_figure(
+        figure,
+        f"Generations from learned prior – {checkpoint_label}\n"
         f"Sampling seed: {seed}"
     )
-    figure.tight_layout()
 
     return _save_figure(figure, output_path)
 
@@ -482,18 +503,20 @@ def plot_component_generations(
         )
 
         axes[row, column].set_title(
-            f"Component {component_indices[index].item()}"
+            f"Component {component_indices[index].item()}",
+            fontsize=7.5,
+            pad=3,
         )
 
     for index in range(actual_count, rows * columns):
         row, column = divmod(index, columns)
         axes[row, column].axis("off")
 
-    figure.suptitle(
-        f"Component-conditioned generations â€” {checkpoint_label}\n"
+    _finalize_sample_figure(
+        figure,
+        f"Component-conditioned generations – {checkpoint_label}\n"
         "Equal sample count per component; categorical prior bypassed"
     )
-    figure.tight_layout()
 
     return _save_figure(figure, output_path)
 
@@ -580,10 +603,14 @@ def plot_prior_generation_comparison(
         )
 
         axes[row, column].set_title(
-            f"Bernoulli draw\nk={component}"
+            f"Bernoulli draw\nk={component}",
+            fontsize=7.5,
+            pad=3
         )
         axes[rows + row, column].set_title(
-            f"Decoder probabilities\nk={component}"
+            f"Decoder probabilities\nk={component}",
+            fontsize=7.5,
+            pad=3
         )
 
     for index in range(actual_count, rows * columns):
@@ -594,11 +621,11 @@ def plot_prior_generation_comparison(
     axes[0, 0].set_ylabel("Prior samples")
     axes[rows, 0].set_ylabel("Conditional means")
 
-    figure.suptitle(
-        f"Prior samples and decoder probabilities â€” {checkpoint_label}\n"
+    _finalize_sample_figure(
+        figure,
+        f"Prior samples and decoder probabilities – {checkpoint_label}\n"
         f"Matched latent samples; seed: {seed}"
     )
-    figure.tight_layout()
 
     return _save_figure(figure, output_path)
 
@@ -663,18 +690,20 @@ def plot_component_mean_decodings(
             normalized_shape,
         )
         axes[row, column].set_title(
-            f"k={index} | pi={prior_probs[index].item():.3f}"
+            f"k={index} | pi={prior_probs[index].item():.3f}",
+            fontsize=7.5,
+            pad=3,
         )
 
     for index in range(num_components, rows * columns):
         row, column = divmod(index, columns)
         axes[row, column].axis("off")
 
-    figure.suptitle(
-        f"Decoder probabilities at component means â€” {checkpoint_label}\n"
+    _finalize_sample_figure(
+        figure,
+        f"Decoder probabilities at component means – {checkpoint_label}\n"
         "Each image is decoded at z = mu_k"
     )
-    figure.tight_layout()
 
     return _save_figure(figure, output_path)
 
@@ -768,20 +797,22 @@ def plot_component_probability_generations(
         )
         axes[row, column].set_title(
             f"k={component_indices[index].item()} "
-            f"| draw={sample_numbers[index].item() + 1}"
+            f"| draw={sample_numbers[index].item() + 1}",
+            fontsize=7.5,
+            pad=3
         )
 
     for index in range(actual_count, rows * columns):
         row, column = divmod(index, columns)
         axes[row, column].axis("off")
 
-    figure.suptitle(
-        f"Balanced component-conditioned decoder probabilities â€” "
+    _finalize_sample_figure(
+        figure,
+        f"Balanced component-conditioned decoder probabilities – "
         f"{checkpoint_label}\n"
         "Equal sample count per component; categorical prior bypassed; "
         f"seed: {seed}"
     )
-    figure.tight_layout()
 
     return _save_figure(figure, output_path)
 
@@ -901,7 +932,7 @@ def plot_codebook_gaussians(
     )
     prior_axis.invert_yaxis()
     prior_axis.set_xlabel("Prior probability")
-    prior_axis.set_title("Categorical prior $p_\\pi(k)$")
+    prior_axis.set_title("Categorical prior $p_\\pi(k)$", fontsize=7.5, pad=3)
     prior_axis.grid(axis="x", alpha=0.2)
 
     maximum_probability = max(prior_values)
@@ -919,7 +950,7 @@ def plot_codebook_gaussians(
     prior_axis.set_xlim(0.0, maximum_probability * 1.22 + 1e-6)
 
     figure.suptitle(
-        f"Statistical codebook diagnostics â€” {checkpoint_label}\n"
+        f"Statistical codebook diagnostics – {checkpoint_label}\n"
         "Ellipses enclose 68.3% Gaussian mass; bars show learned prior weights"
     )
     figure.tight_layout()
