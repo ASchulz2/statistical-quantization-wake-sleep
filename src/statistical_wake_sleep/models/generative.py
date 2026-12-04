@@ -21,6 +21,7 @@ class GenerativeModel(nn.Module):
         codebook_variance_floor: float = 1e-4,
         codebook_initial_variance: float = 1.0,
         decoder_hidden_dims: tuple[int, ...] = (256, 512),
+        learnable_prior: bool = True,
     ) -> None:
         super().__init__()
 
@@ -29,6 +30,7 @@ class GenerativeModel(nn.Module):
             latent_dim=latent_dim,
             variance_floor=codebook_variance_floor,
             initial_variance=codebook_initial_variance,
+            learnable_prior=learnable_prior,
         )
 
         self.decoder = BernoulliDecoder(

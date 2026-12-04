@@ -35,6 +35,7 @@ class WakeSleepModel(nn.Module):
         recognition_initial_variance: float = 1.0,
         decoder_hidden_dims: tuple[int, ...] = (256, 512),
         recognition_hidden_dims: tuple[int, ...] = (512, 256),
+        learnable_prior: bool = True,
     ) -> None:
         super().__init__()
 
@@ -45,6 +46,7 @@ class WakeSleepModel(nn.Module):
             codebook_variance_floor=codebook_variance_floor,
             codebook_initial_variance=codebook_initial_variance,
             decoder_hidden_dims=decoder_hidden_dims,
+            learnable_prior=learnable_prior,
         )
 
         self.recognition = RecognitionModel(

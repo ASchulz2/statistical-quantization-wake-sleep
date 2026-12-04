@@ -36,6 +36,7 @@ class StatisticalCodebook(nn.Module):
         variance_floor: float = 1e-4,
         initial_variance: float = 1.0,
         mean_init_std: float = 0.05,
+        learnable_prior: bool = True,
     ) -> None:
         super().__init__()
 
@@ -49,13 +50,20 @@ class StatisticalCodebook(nn.Module):
             raise ValueError("initial_variance must exceed variance_floor.")
         if mean_init_std < 0:
             raise ValueError("mean_init_std cannot be negative.")
+        if not isinstance(learnable_prior, bool):
+            raise TypeError("learnable_prior must be a boolean.")
 
         self.num_components = num_components
         self.latent_dim = latent_dim
         self.variance_floor = float(variance_floor)
-
         # Categorical prior p_pi(k).
-        self.logits = nn.Parameter(torch.zeros(num_components))
+        # Keep the parameter in both modes for checkpoint compatibility.
+        # In uniform mode it is frozen and does not determine the prior.
+        self.learnable_prior = learnable_prior
+        self.logits = nn.Parameter(
+            torch.zeros(num_components),
+            requires_grad=learnable_prior,
+        )
 
         # Component means mu_k.
         self.means = nn.Parameter(torch.empty(num_components, latent_dim))
@@ -76,9 +84,20 @@ class StatisticalCodebook(nn.Module):
         return self.variance_floor + F.softplus(self.raw_variances)
 
     @property
+    def log_prior_probs(self) -> torch.Tensor:
+        """Return log categorical prior probabilities, shape (M,)."""
+        if self.learnable_prior:
+            return F.log_softmax(self.logits, dim=0)
+
+        return torch.full_like(
+            self.logits,
+            -math.log(self.num_components),
+        )
+
+    @property
     def prior_probs(self) -> torch.Tensor:
         """Return categorical prior probabilities, shape (M,)."""
-        return F.softmax(self.logits, dim=0)
+        return self.log_prior_probs.exp()
 
     def log_prior(self, component_indices: torch.Tensor | int) -> torch.Tensor:
         """Evaluate log p_pi(k) for the supplied component indices."""
@@ -87,7 +106,7 @@ class StatisticalCodebook(nn.Module):
             dtype=torch.long,
             device=self.logits.device,
         )
-        return F.log_softmax(self.logits, dim=0)[indices]
+        return self.log_prior_probs[indices]
 
     def component_log_probs(self, z: torch.Tensor) -> torch.Tensor:
         """Evaluate all component log densities.
@@ -152,7 +171,7 @@ class StatisticalCodebook(nn.Module):
         Uses log-sum-exp for numerical stability.
         """
         component_log_probs = self.component_log_probs(z)
-        log_prior_probs = F.log_softmax(self.logits, dim=0)
+        log_prior_probs = self.log_prior_probs
 
         return torch.logsumexp(
             log_prior_probs + component_log_probs,

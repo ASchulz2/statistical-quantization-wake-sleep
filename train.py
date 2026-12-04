@@ -52,6 +52,21 @@ def positive_int(value: str) -> int:
 
     return result
 
+def nonnegative_float(value: str) -> float:
+    """Parse a finite, nonnegative floating-point argument."""
+    try:
+        result = float(value)
+    except ValueError as error:
+        raise argparse.ArgumentTypeError(
+            "Value must be a number."
+        ) from error
+
+    if not math.isfinite(result) or result < 0:
+        raise argparse.ArgumentTypeError(
+            "Value must be finite and nonnegative."
+        )
+
+    return result
 
 def parse_arguments() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
@@ -77,6 +92,23 @@ def parse_arguments() -> argparse.Namespace:
         help="Total target number of epochs (default: 10).",
     )
 
+    parser.add_argument(
+        "--categorical-prior",
+        choices=("learned", "uniform"),
+        default="learned",
+        help="Categorical prior mode (default: learned).",
+    )
+
+    parser.add_argument(
+        "--mutual-information-weight",
+        type=nonnegative_float,
+        default=0.0,
+        help=(
+            "Weight beta in the recognition objective "
+            "L_sleep - beta * I_q(X;K) (default: 0, disabled)."
+        ),
+    )
+
     return parser.parse_args()
 
 
@@ -91,6 +123,7 @@ def check_finite_values(
         "Training Sleep loss": training_metrics.sleep_loss,
         "Validation Wake loss": validation_metrics.validation_wake_loss,
         "Reconstruction NLL": validation_metrics.reconstruction_nll,
+        "Training mutual information": training_metrics.mutual_information,
     }
 
     for name, value in metrics.items():
@@ -115,6 +148,10 @@ def print_epoch_metrics(
     print("\nTraining")
     print(f"  Wake loss:                 {training_metrics.wake_loss:.6f}")
     print(f"  Sleep loss:                {training_metrics.sleep_loss:.6f}")
+    print(
+        "  Mutual information:       "
+        f"{training_metrics.mutual_information:.4f} nats"
+    )
     print(f"  Samples:                   {training_metrics.num_samples}")
     print(f"  Batches:                   {training_metrics.num_batches}")
 
@@ -270,7 +307,20 @@ def main() -> None:
     learning_rate = 1e-3
     num_posterior_samples = 2
 
-    checkpoint_dir = Path("checkpoints") / "mnist_ws_seed42"
+    prior_is_learnable = args.categorical_prior == "learned"
+
+    experiment_name = (
+        "mnist_ws_seed42"
+        if prior_is_learnable
+        else "mnist_ws_seed42_uniform_prior"
+    )
+    if args.mutual_information_weight > 0.0:
+        weight_label = (
+            f"{args.mutual_information_weight:g}".replace(".", "p")
+        )
+        experiment_name += f"_mi_{weight_label}"
+
+    checkpoint_dir = Path("checkpoints") / experiment_name
 
     latest_path = checkpoint_dir / "latest.pt"
     best_path = checkpoint_dir / "best.pt"
@@ -332,6 +382,7 @@ def main() -> None:
         observation_dim=784,
         decoder_hidden_dims=(256, 512),
         recognition_hidden_dims=(512, 256),
+        learnable_prior=prior_is_learnable
     )
 
     trainer = WakeSleepTrainer(
@@ -339,6 +390,7 @@ def main() -> None:
         TrainingConfig(
             epochs=args.epochs,
             learning_rate=learning_rate,
+            mutual_information_weight=args.mutual_information_weight,
             seed=seed,
             device="auto",
         ),
@@ -360,6 +412,8 @@ def main() -> None:
         "recognition_hidden_dims": [512, 256],
         "num_posterior_samples": num_posterior_samples,
         "device": str(trainer.device),
+        "categorical_prior": args.categorical_prior,
+        "mutual_information_weight": args.mutual_information_weight,
     }
 
     validation_history: list[dict] = []
@@ -453,6 +507,7 @@ def main() -> None:
     print(f"  Learning rate:      {learning_rate}")
     print(f"  Random seed:        {seed}")
     print(f"  Checkpoint folder:  {checkpoint_dir}")
+    print(f"  Categorical prior: {args.categorical_prior}")
 
     if start_epoch == args.epochs:
         print("\nRequested training target has already been reached.")
@@ -616,6 +671,7 @@ def main() -> None:
         observation_dim=784,
         decoder_hidden_dims=(256, 512),
         recognition_hidden_dims=(512, 256),
+        learnable_prior=prior_is_learnable,
     )
 
     best_model.load_state_dict(best_checkpoint["model_state_dict"])

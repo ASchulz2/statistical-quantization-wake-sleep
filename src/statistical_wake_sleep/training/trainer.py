@@ -9,7 +9,11 @@ from torch.optim import Adam
 
 from statistical_wake_sleep.config import TrainingConfig
 from statistical_wake_sleep.models import WakeSleepModel
-from statistical_wake_sleep.objectives import sleep_objective, wake_objective
+from statistical_wake_sleep.objectives import (
+    categorical_mutual_information,
+    sleep_objective,
+    wake_objective,
+)
 
 
 @dataclass(frozen=True)
@@ -19,6 +23,7 @@ class StepMetrics:
     wake_loss: float
     sleep_loss: float
     batch_size: int
+    mutual_information: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -30,6 +35,7 @@ class EpochMetrics:
     sleep_loss: float
     num_samples: int
     num_batches: int
+    mutual_information: float = 0.0
 
 
 class WakeSleepTrainer:
@@ -150,7 +156,21 @@ class WakeSleepTrainer:
             batch_size=batch_size,
             generator=self.generator,
         )
-        sleep_loss.backward()
+
+        if self.config.mutual_information_weight > 0.0:
+            mutual_information = categorical_mutual_information(
+                self.model,
+                observations,
+            )
+        else:
+            mutual_information = sleep_loss.new_zeros(())
+
+        recognition_loss = (
+            sleep_loss
+            - self.config.mutual_information_weight * mutual_information
+        )
+
+        recognition_loss.backward()
         self.recognition_optimizer.step()
 
         # Leave no stale gradients between training steps.
@@ -159,6 +179,7 @@ class WakeSleepTrainer:
         return StepMetrics(
             wake_loss=float(wake_loss.detach().item()),
             sleep_loss=float(sleep_loss.detach().item()),
+            mutual_information=float(mutual_information.detach().item()),
             batch_size=batch_size,
         )
 
@@ -188,6 +209,7 @@ class WakeSleepTrainer:
         for _epoch_offset in range(num_epochs):
             total_wake_loss = 0.0
             total_sleep_loss = 0.0
+            total_mutual_information = 0.0
             num_samples = 0
             num_batches = 0
 
@@ -197,6 +219,9 @@ class WakeSleepTrainer:
                 # Weight batch means by their number of observations.
                 total_wake_loss += metrics.wake_loss * metrics.batch_size
                 total_sleep_loss += metrics.sleep_loss * metrics.batch_size
+                total_mutual_information += (
+                    metrics.mutual_information * metrics.batch_size
+                )
 
                 num_samples += metrics.batch_size
                 num_batches += 1
@@ -208,6 +233,7 @@ class WakeSleepTrainer:
                 epoch=len(self.history) + 1,
                 wake_loss=total_wake_loss / num_samples,
                 sleep_loss=total_sleep_loss / num_samples,
+                mutual_information=total_mutual_information / num_samples,
                 num_samples=num_samples,
                 num_batches=num_batches,
             )

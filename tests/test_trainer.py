@@ -152,3 +152,16 @@ def test_training_config_rejects_invalid_learning_rate(learning_rate):
 def test_training_config_rejects_invalid_seed():
     with pytest.raises(TypeError, match="seed must be an integer"):
         TrainingConfig(seed=1.5)
+
+@pytest.mark.parametrize(
+    "weight",
+    [-0.1, float("inf"), float("nan"), True],
+)
+def test_training_config_rejects_invalid_mutual_information_weight(weight):
+    with pytest.raises(ValueError, match="mutual_information_weight"):
+        TrainingConfig(mutual_information_weight=weight)
+
+def test_training_config_accepts_mutual_information_weight():
+    config = TrainingConfig(mutual_information_weight=0.5)
+
+    assert config.mutual_information_weight == 0.5

@@ -98,8 +98,9 @@ def test_generative_parameters_receive_gradients():
     loss.backward()
 
     for parameter in model.parameters():
-        assert parameter.grad is not None
-        assert torch.isfinite(parameter.grad).all()
+        if parameter.requires_grad:
+            assert parameter.grad is not None
+            assert torch.isfinite(parameter.grad).all()
 
 
 def test_sampling_is_reproducible():

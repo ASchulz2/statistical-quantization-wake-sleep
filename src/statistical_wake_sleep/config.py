@@ -11,6 +11,7 @@ class TrainingConfig:
 
     epochs: int = 10
     learning_rate: float = 1e-3
+    mutual_information_weight: float = 0.0
     seed: int = 42
     device: str = "auto"
 
@@ -35,3 +36,13 @@ class TrainingConfig:
 
         if not isinstance(self.device, str) or not self.device.strip():
             raise ValueError("device must be a non-empty string.")
+
+        if (
+            isinstance(self.mutual_information_weight, bool)
+            or not isinstance(self.mutual_information_weight, (int, float))
+            or not math.isfinite(self.mutual_information_weight)
+            or self.mutual_information_weight < 0
+        ):
+            raise ValueError(
+                "mutual_information_weight must be a nonnegative finite number."
+            )
