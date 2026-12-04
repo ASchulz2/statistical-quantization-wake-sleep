@@ -687,12 +687,19 @@ def main() -> None:
         checkpoint_label=best_label,
     )
 
-    codebook_path = plot_codebook_gaussians(
-        best_model,
-        plots_dir / f"codebook_gaussians_best_epoch_{best_epoch:02d}.png",
-        device=trainer.device,
-        checkpoint_label=best_label,
-    )
+    if latent_dim == 2:
+        codebook_path = plot_codebook_gaussians(
+            best_model,
+            plots_dir / f"codebook_gaussians_best_epoch_{best_epoch:02d}.png",
+            device=trainer.device,
+            checkpoint_label=best_label,
+        )
+        plot_paths["codebook_gaussians"] = codebook_path
+    else:
+        print(
+            "\nSkipping codebook Gaussian plot: "
+            f"latent dimension is {latent_dim}, but the plot requires d=2."
+        )
 
     plot_paths["reconstructions"] = reconstruction_path
     plot_paths["prior_generations"] = prior_generation_path
@@ -700,7 +707,6 @@ def main() -> None:
     plot_paths["prior_generation_comparison"] = prior_comparison_path
     plot_paths["component_mean_decodings"] = component_mean_path
     plot_paths["component_probability_generations"] = component_probability_path
-    plot_paths["codebook_gaussians"] = codebook_path
 
     print("\nExperiment plots")
     for name, path in plot_paths.items():
