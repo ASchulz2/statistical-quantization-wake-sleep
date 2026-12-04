@@ -246,6 +246,8 @@ def save_history_json(
     validation_history: list[dict],
     best_validation_wake_loss: float,
     best_epoch: int,
+    best_validation_mutual_information: float,
+    best_mutual_information_epoch: int,
 ) -> None:
     """Atomically write human-readable training and validation history."""
     if len(trainer.history) != len(validation_history):
@@ -270,8 +272,13 @@ def save_history_json(
         "completed_epochs": len(trainer.history),
         "best_epoch": best_epoch,
         "best_validation_wake_loss": best_validation_wake_loss,
+        "best_validation_mutual_information": best_validation_mutual_information,
+        "best_mutual_information_epoch": best_mutual_information_epoch,
         "epochs": epoch_records,
     }
+
+    best_validation_mutual_information = -math.inf
+    best_mutual_information_epoch = 0
 
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary_path = path.with_name(path.name + ".tmp")
@@ -325,6 +332,9 @@ def main() -> None:
     latest_path = checkpoint_dir / "latest.pt"
     best_path = checkpoint_dir / "best.pt"
     history_path = checkpoint_dir / "history.json"
+    best_mutual_information_path = (
+        checkpoint_dir / "best_mutual_information.pt"
+    )
 
     checkpoint_files = [
         latest_path,
@@ -333,6 +343,10 @@ def main() -> None:
         latest_path.with_name(latest_path.name + ".tmp"),
         best_path.with_name(best_path.name + ".tmp"),
         history_path.with_name(history_path.name + ".tmp"),
+        best_mutual_information_path,
+        best_mutual_information_path.with_name(
+            best_mutual_information_path.name + ".tmp"
+        ),
     ]
 
     # ---------------------------------------------------------
@@ -418,6 +432,8 @@ def main() -> None:
 
     validation_history: list[dict] = []
     best_validation_wake_loss = math.inf
+    best_validation_mutual_information = -math.inf
+    best_mutual_information_epoch = 0
     best_epoch = 0
     start_epoch = 0
 
@@ -440,11 +456,20 @@ def main() -> None:
                 "The current experiment configuration differs from the "
                 "checkpoint. Restore the original configuration before resuming."
             )
-
+        best_validation_mutual_information = float(
+            saved_extra_state.get(
+                "best_validation_mutual_information",
+                -math.inf,
+            )
+        )
+        best_mutual_information_epoch = int(
+            saved_extra_state.get("best_mutual_information_epoch", 0)
+        )
         validation_history = saved_extra_state["validation_history"]
         best_validation_wake_loss = float(
             saved_extra_state["best_validation_wake_loss"]
         )
+
         best_epoch = int(saved_extra_state["best_epoch"])
         start_epoch = checkpoint_info["epoch"]
 
@@ -463,6 +488,8 @@ def main() -> None:
                 "validation_history": validation_history,
                 "best_validation_wake_loss": best_validation_wake_loss,
                 "best_epoch": best_epoch,
+                "best_validation_mutual_information": best_validation_mutual_information,
+                "best_mutual_information_epoch": best_mutual_information_epoch,
             }
 
             save_checkpoint(
@@ -478,6 +505,46 @@ def main() -> None:
         asdict(ValidationMetrics(**record))
         for record in validation_history
     ]
+
+    if validation_history and best_mutual_information_epoch == 0:
+        best_mi_index = max(
+            range(len(validation_history)),
+            key=lambda index: (
+                validation_history[index]["mutual_information_x_k_nats"]
+            ),
+        )
+        best_mutual_information_epoch = best_mi_index + 1
+        best_validation_mutual_information = float(
+            validation_history[best_mi_index][
+                "mutual_information_x_k_nats"
+            ]
+        )
+
+    if (
+        args.resume
+        and best_mutual_information_epoch == start_epoch
+        and start_epoch > 0
+        and not best_mutual_information_path.is_file()
+    ):
+        mi_extra_state = {
+            "experiment_config": experiment_config,
+            "validation_history": validation_history,
+            "best_validation_wake_loss": best_validation_wake_loss,
+            "best_epoch": best_epoch,
+            "best_validation_mutual_information": (
+                best_validation_mutual_information
+            ),
+            "best_mutual_information_epoch": (
+                best_mutual_information_epoch
+            ),
+        }
+
+        save_checkpoint(
+            best_mutual_information_path,
+            trainer,
+            train_loader=data.train,
+            extra_state=mi_extra_state,
+        )
 
     if start_epoch > args.epochs:
         raise ValueError(
@@ -547,6 +614,23 @@ def main() -> None:
             < best_validation_wake_loss
         )
 
+        current_validation_mi = (
+            validation_metrics.mutual_information_x_k_nats
+        )
+
+        if current_validation_mi is None:
+            raise FloatingPointError(
+                "Validation mutual information was not calculated."
+            )
+
+        is_best_mutual_information = (
+            current_validation_mi > best_validation_mutual_information
+        )
+
+        if is_best_mutual_information:
+            best_validation_mutual_information = current_validation_mi
+            best_mutual_information_epoch = training_metrics.epoch
+
         if is_best:
             best_validation_wake_loss = (
                 validation_metrics.validation_wake_loss
@@ -558,6 +642,10 @@ def main() -> None:
             "validation_history": validation_history,
             "best_validation_wake_loss": best_validation_wake_loss,
             "best_epoch": best_epoch,
+            "best_validation_mutual_information": (
+                best_validation_mutual_information
+            ),
+            "best_mutual_information_epoch": best_mutual_information_epoch,
         }
 
         # Save the latest complete epoch.
@@ -581,6 +669,20 @@ def main() -> None:
                 f"validation Wake loss {best_validation_wake_loss:.6f}"
             )
 
+        if is_best_mutual_information:
+            save_checkpoint(
+                best_mutual_information_path,
+                trainer,
+                train_loader=data.train,
+                extra_state=extra_state,
+            )
+            print(
+                "\nNew best mutual-information checkpoint: "
+                f"epoch {best_mutual_information_epoch}, "
+                f"validation MI "
+                f"{best_validation_mutual_information:.6f} nats"
+            )
+
         save_history_json(
             history_path,
             experiment_config,
@@ -588,6 +690,10 @@ def main() -> None:
             validation_history,
             best_validation_wake_loss,
             best_epoch,
+            best_validation_mutual_information=(
+                best_validation_mutual_information
+            ),
+            best_mutual_information_epoch=best_mutual_information_epoch,
         )
 
         print(f"\nLatest checkpoint saved: {latest_path}")
@@ -634,11 +740,20 @@ def main() -> None:
         f"{codebook.variances.mean().item():.6f} / "
         f"{codebook.variances.max().item():.6f}",
     )
+    print(
+    "  Best validation MI epoch:",
+    best_mutual_information_epoch,
+    )
+    print(
+        "  Best validation MI:",
+        f"{best_validation_mutual_information:.6f} nats",
+    )
 
     print("\nPersistent experiment files")
     print("  Latest:", latest_path)
     print("  Best:  ", best_path)
     print("  History:", history_path)
+    print("  Best mutual information:", best_mutual_information_path)
 
     # Persist the enriched history, including derived diagnostics.
     save_history_json(
@@ -648,9 +763,13 @@ def main() -> None:
         validation_history,
         best_validation_wake_loss,
         best_epoch,
+        best_validation_mutual_information=(
+            best_validation_mutual_information
+        ),
+        best_mutual_information_epoch=best_mutual_information_epoch,
     )
 
-    
+
     # ---------------------------------------------------------
     # Persistent experiment plots
     # ---------------------------------------------------------
@@ -763,6 +882,71 @@ def main() -> None:
     plot_paths["prior_generation_comparison"] = prior_comparison_path
     plot_paths["component_mean_decodings"] = component_mean_path
     plot_paths["component_probability_generations"] = component_probability_path
+
+    if best_mutual_information_path.is_file():
+        mi_checkpoint = torch.load(
+            best_mutual_information_path,
+            map_location="cpu",
+            weights_only=True,
+        )
+
+        best_model.load_state_dict(mi_checkpoint["model_state_dict"])
+        best_model.to(trainer.device)
+
+        mi_label = (
+            "Best validation-MI checkpoint, "
+            f"epoch {best_mutual_information_epoch:02d}"
+        )
+
+        mi_prior_generation_path = plot_generations(
+            best_model,
+            plots_dir / (
+                "generations_prior_best_mi_epoch_"
+                f"{best_mutual_information_epoch:02d}.png"
+            ),
+            num_images=32,
+            columns=8,
+            seed=seed + 3,
+            device=trainer.device,
+            image_shape=(1, 28, 28),
+            checkpoint_label=mi_label,
+        )
+
+        mi_component_generation_path = plot_component_generations(
+            best_model,
+            plots_dir / (
+                "generations_componentwise_best_mi_epoch_"
+                f"{best_mutual_information_epoch:02d}.png"
+            ),
+            samples_per_component=2,
+            columns=8,
+            seed=seed + 4,
+            device=trainer.device,
+            image_shape=(1, 28, 28),
+            checkpoint_label=mi_label,
+        )
+
+        mi_prior_comparison_path = plot_prior_generation_comparison(
+            best_model,
+            plots_dir / (
+                "prior_generation_comparison_best_mi_epoch_"
+                f"{best_mutual_information_epoch:02d}.png"
+            ),
+            num_images=16,
+            columns=8,
+            seed=seed + 5,
+            device=trainer.device,
+            image_shape=(1, 28, 28),
+            checkpoint_label=mi_label,
+        )
+
+        plot_paths["prior_generations_best_mi"] = mi_prior_generation_path
+        plot_paths["component_generations_best_mi"] = (
+            mi_component_generation_path
+        )
+        plot_paths["prior_generation_comparison_best_mi"] = (
+            mi_prior_comparison_path
+        )
 
     print("\nExperiment plots")
     for name, path in plot_paths.items():

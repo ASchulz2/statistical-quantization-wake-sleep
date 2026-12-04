@@ -25,6 +25,8 @@
   "completed_epochs": 20,
   "best_epoch": 5,
   "best_validation_wake_loss": 181.22025520833333,
+  "best_validation_mutual_information": 3.1918205371170005,
+  "best_mutual_information_epoch": 20,
   "epochs": [
     {
       "training": {
