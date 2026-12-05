@@ -4,11 +4,15 @@ from __future__ import annotations
 import math
 from collections.abc import Iterable
 from dataclasses import dataclass
+from typing import Literal
 
 import torch
 from torch import Tensor
 
 from statistical_wake_sleep.models import WakeSleepModel
+from statistical_wake_sleep.objectives.wake import (
+    expected_codebook_log_prob,
+)
 
 
 @dataclass(frozen=True)
@@ -42,6 +46,24 @@ class ValidationMetrics:
 
     mutual_information_x_k_nats: float | None = None
     aggregate_posterior_prior_kl_nats: float | None = None
+
+    recognition_posterior_mean_rms: float | None = None
+
+    recognition_within_component_variance_mean: float | None = None
+    recognition_between_observation_variance_mean: float | None = None
+    recognition_total_posterior_variance_mean: float | None = None
+
+    recognition_within_component_variance_by_component: tuple[
+        float, ...
+    ] = ()
+    recognition_between_observation_variance_by_component: tuple[
+        float, ...
+    ] = ()
+    recognition_total_posterior_variance_by_component: tuple[
+        float, ...
+    ] = ()
+
+    codebook_mean_rms: float | None = None
 
     def __post_init__(self) -> None:
         """Derive new diagnostics when loading older validation histories."""
@@ -129,6 +151,9 @@ def evaluate_model(
     device: torch.device | str | None = None,
     seed: int = 42,
     num_posterior_samples: int = 1,
+    wake_codebook_estimator: Literal[
+        "sampled", "analytic", "disabled"
+    ] = "sampled",
 ) -> ValidationMetrics:
     """Evaluate validation diagnostics without modifying model parameters.
 
@@ -149,6 +174,10 @@ def evaluate_model(
         or num_posterior_samples <= 0
     ):
         raise ValueError("num_posterior_samples must be a positive integer.")
+    if wake_codebook_estimator not in ("sampled", "analytic", "disabled"):
+        raise ValueError(
+            "wake_codebook_estimator must be 'sampled', 'analytic', or 'disabled'."
+        )
 
     model_parameter = next(model.parameters(), None)
     if model_parameter is None:
@@ -182,6 +211,29 @@ def evaluate_model(
     total_reconstruction_nll = 0.0
     total_posterior_entropy = 0.0
 
+    latent_dim = model.generative.latent_dim
+
+    posterior_component_mass = torch.zeros(
+        num_components,
+        device=evaluation_device,
+        dtype=torch.float64,
+    )
+
+    posterior_first_moment = torch.zeros(
+        num_components,
+        latent_dim,
+        device=evaluation_device,
+        dtype=torch.float64,
+    )
+
+    posterior_squared_mean_moment = torch.zeros_like(
+        posterior_first_moment
+    )
+
+    posterior_conditional_variance = torch.zeros_like(
+        posterior_first_moment
+    )
+
     posterior_probability_sum = torch.zeros(
         num_components,
         device=evaluation_device,
@@ -209,9 +261,30 @@ def evaluate_model(
                 )
                 batch_size = observations.shape[0]
 
-                component_probabilities = model.recognition.component_probs(
-                    observations
-                ).to(dtype=torch.float64)
+                logits, posterior_means, posterior_variances = (
+                    model.recognition(observations)
+                )
+
+                component_probabilities = torch.softmax(logits, dim=-1).to(
+                    dtype=torch.float64
+                )
+
+                means = posterior_means.to(dtype=torch.float64)
+                variances = posterior_variances.to(dtype=torch.float64)
+
+                posterior_component_mass += component_probabilities.sum(dim=0)
+
+                posterior_first_moment += (
+                    component_probabilities.unsqueeze(-1) * means
+                ).sum(dim=0)
+
+                posterior_squared_mean_moment += (
+                    component_probabilities.unsqueeze(-1) * means.square()
+                ).sum(dim=0)
+
+                posterior_conditional_variance += (
+                    component_probabilities.unsqueeze(-1) * variances
+                ).sum(dim=0)
 
                 posterior_probability_sum += component_probabilities.sum(
                     dim=0
@@ -228,25 +301,44 @@ def evaluate_model(
 
                 # Monte Carlo estimate of Wake loss and reconstruction NLL.
                 for _ in range(num_posterior_samples):
-                    component_indices, latent_vectors = model.sample_posterior(
-                        observations,
-                        generator=generator,
+                    component_indices, latent_vectors = (
+                        model.recognition.sample_from_parameters(
+                            logits,
+                            posterior_means,
+                            posterior_variances,
+                            generator=generator,
+                        )
                     )
 
-                    total_wake_loss += (
-                        -model.log_joint(
+                    log_observation = model.generative.decoder.log_prob(
+                        observations,
+                        latent_vectors,
+                    )
+
+                    if wake_codebook_estimator == "sampled":
+                        wake_log_prob = model.log_joint(
                             observations,
                             latent_vectors,
                             component_indices,
-                        ).sum().item()
-                    )
+                        )
 
-                    total_reconstruction_nll += (
-                        -model.generative.decoder.log_prob(
-                            observations,
-                            latent_vectors,
-                        ).sum().item()
-                    )
+                    else:
+                        # Both analytic and disabled estimators retain the categorical prior.
+                        wake_log_prob = (
+                            model.generative.codebook.log_prior(component_indices)
+                            + log_observation
+                        )
+
+                        if wake_codebook_estimator == "analytic":
+                            wake_log_prob = wake_log_prob + expected_codebook_log_prob(
+                                model.generative.codebook,
+                                torch.softmax(logits, dim=-1),
+                                posterior_means,
+                                posterior_variances,
+                            )
+
+                    total_wake_loss += -wake_log_prob.sum().item()
+                    total_reconstruction_nll += -log_observation.sum().item()
 
                 num_samples += batch_size
                 num_batches += 1
@@ -256,6 +348,44 @@ def evaluate_model(
 
     if num_batches == 0:
         raise ValueError("data_loader produced no batches.")
+
+    safe_mass = posterior_component_mass.clamp_min(
+        torch.finfo(torch.float64).tiny
+    ).unsqueeze(-1)
+
+    posterior_component_means = (
+        posterior_first_moment / safe_mass
+    )
+
+    within_variance = (
+        posterior_conditional_variance / safe_mass
+    )
+
+    between_variance = (
+        posterior_squared_mean_moment / safe_mass
+        - posterior_component_means.square()
+    ).clamp_min(0.0)
+
+    total_posterior_variance = (
+        within_variance + between_variance
+    )
+
+    within_by_component = within_variance.mean(dim=-1)
+    between_by_component = between_variance.mean(dim=-1)
+    total_by_component = total_posterior_variance.mean(dim=-1)
+
+    recognition_mean_rms = torch.sqrt(
+        posterior_squared_mean_moment.sum()
+        / (num_samples * latent_dim)
+    )
+
+    codebook_mean_rms = (
+        model.generative.codebook.means.detach()
+        .double()
+        .square()
+        .mean()
+        .sqrt()
+    )
 
     aggregate_posterior = (
         posterior_probability_sum / num_samples
@@ -328,4 +458,30 @@ def evaluate_model(
         aggregate_posterior_prior_kl_nats=(
             aggregate_posterior_prior_kl.item()
         ),
+        recognition_posterior_mean_rms=recognition_mean_rms.item(),
+
+        recognition_within_component_variance_mean=(
+            within_variance.mean().item()
+        ),
+        recognition_between_observation_variance_mean=(
+            between_variance.mean().item()
+        ),
+        recognition_total_posterior_variance_mean=(
+            total_posterior_variance.mean().item()
+        ),
+
+        recognition_within_component_variance_by_component=tuple(
+            float(value)
+            for value in within_by_component.cpu().tolist()
+        ),
+        recognition_between_observation_variance_by_component=tuple(
+            float(value)
+            for value in between_by_component.cpu().tolist()
+        ),
+        recognition_total_posterior_variance_by_component=tuple(
+            float(value)
+            for value in total_by_component.cpu().tolist()
+        ),
+
+        codebook_mean_rms=codebook_mean_rms.item(),
     )

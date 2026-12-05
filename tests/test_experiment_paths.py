@@ -85,3 +85,14 @@ def test_checkpoint_files_include_temporary_paths():
 
     assert paths.latest.with_name("latest.pt.tmp") in paths.checkpoint_files
     assert paths.history.with_name("history.json.tmp") in paths.checkpoint_files
+
+def test_disabled_wake_estimator_has_distinct_experiment_path():
+    paths = ExperimentPaths.create(
+        ExperimentOptions(
+            wake_codebook_estimator="disabled",
+            codebook_update="online-moments",
+        ),
+        ExperimentSettings(),
+    )
+
+    assert "wake_disabled" in paths.checkpoint_dir.name

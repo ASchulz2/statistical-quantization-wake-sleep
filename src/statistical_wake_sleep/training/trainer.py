@@ -14,6 +14,7 @@ from statistical_wake_sleep.objectives import (
     rao_blackwellized_wake_objective,
     sleep_objective,
     wake_objective,
+    wake_objective_without_codebook,
 )
 from statistical_wake_sleep.training.codebook_moments import (
     OnlineCodebookMomentUpdater,
@@ -228,8 +229,15 @@ class WakeSleepTrainer:
                 generator=self.generator,
                 posterior_parameters=posterior_parameters,
             )
-        else:
+        elif self.config.wake_codebook_estimator == "sampled":
             wake_loss = wake_objective(
+                self.model,
+                observations,
+                generator=self.generator,
+                posterior_parameters=posterior_parameters,
+            )
+        else:
+            wake_loss = wake_objective_without_codebook(
                 self.model,
                 observations,
                 generator=self.generator,

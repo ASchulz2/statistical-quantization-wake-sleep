@@ -194,8 +194,10 @@ def test_training_config_rejects_invalid_online_moment_settings(kwargs):
     with pytest.raises(ValueError):
         TrainingConfig(**kwargs)
 
-
-@pytest.mark.parametrize("estimator", ["sampled", "analytic"])
+@pytest.mark.parametrize(
+    "estimator",
+    ["sampled", "analytic", "disabled"],
+)
 def test_training_config_accepts_codebook_estimator(estimator):
     config = TrainingConfig(wake_codebook_estimator=estimator)
 
@@ -211,7 +213,7 @@ def test_training_config_rejects_invalid_codebook_estimator(estimator):
         TrainingConfig(wake_codebook_estimator=estimator)
 
 
-@pytest.mark.parametrize("estimator", ["sampled", "analytic"])
+@pytest.mark.parametrize("estimator", ["sampled", "analytic", "disabled"])
 def test_train_step_with_online_moment_codebook_update(
     model,
     observations,
@@ -303,7 +305,8 @@ def test_train_step_with_analytic_codebook_estimator(
 
     assert all(parameter.grad is None for parameter in model.parameters())
 
-@pytest.mark.parametrize("estimator", ["sampled", "analytic"])
+
+@pytest.mark.parametrize("estimator", ["sampled", "analytic", "disabled"])
 def test_online_moments_reuses_posterior_before_wake_and_sleep(
     model,
     observations,
@@ -354,11 +357,11 @@ def test_online_moments_reuses_posterior_before_wake_and_sleep(
         tracked_update,
     )
 
-    wake_name = (
-        "rao_blackwellized_wake_objective"
-        if estimator == "analytic"
-        else "wake_objective"
-    )
+    wake_name = {
+        "sampled": "wake_objective",
+        "analytic": "rao_blackwellized_wake_objective",
+        "disabled": "wake_objective_without_codebook",
+    }[estimator]
 
     original_wake = getattr(trainer_module, wake_name)
 
@@ -404,3 +407,44 @@ def test_online_moments_reuses_posterior_before_wake_and_sleep(
     # The initial recognition output is reused by both operations.
     assert posterior_parameters_seen[0] is recognition_calls[0]
     assert posterior_parameters_seen[1] is posterior_parameters_seen[0]
+
+def test_disabled_wake_estimator_preserves_online_codebook_updates(
+    model,
+    observations,
+):
+    config = TrainingConfig(
+        epochs=1,
+        learning_rate=1e-3,
+        wake_codebook_estimator="disabled",
+        codebook_update="online-moments",
+        online_moments_decay=0.0,
+        online_moments_min_effective_mass=0.1,
+        online_moments_reference_batch_size=observations.shape[0],
+        seed=42,
+        device="cpu",
+    )
+
+    trainer = WakeSleepTrainer(model, config)
+
+    means_before = model.generative.codebook.means.detach().clone()
+    decoder_before = model.generative.decoder.network[0].weight.detach().clone()
+
+    metrics = trainer.train_step(observations)
+
+    assert torch.isfinite(torch.tensor(metrics.wake_loss))
+    assert torch.isfinite(torch.tensor(metrics.sleep_loss))
+
+    assert trainer.codebook_moment_updater is not None
+    assert trainer.codebook_moment_updater.num_updates == 1
+
+    assert not torch.equal(
+        means_before,
+        model.generative.codebook.means,
+    )
+
+    assert not torch.equal(
+        decoder_before,
+        model.generative.decoder.network[0].weight,
+    )
+
+    assert all(parameter.grad is None for parameter in model.parameters())

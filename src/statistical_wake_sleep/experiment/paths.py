@@ -49,8 +49,11 @@ class ExperimentPaths:
                 options.initialization,
                 "",
             )
+
             if options.wake_codebook_estimator == "analytic":
                 name += "_wake_analytic"
+            elif options.wake_codebook_estimator == "disabled":
+                name += "_wake_disabled"
 
         if options.codebook_update == "online-moments":
             decay = f"{options.online_moments_decay:g}".replace(".", "p")
