@@ -1,0 +1,243 @@
+
+"""Tests for experiment reporting helpers."""
+
+from __future__ import annotations
+
+import csv
+import json
+from types import SimpleNamespace
+
+import pytest
+import torch
+from torch import nn
+
+from statistical_wake_sleep.evaluation import (
+    ComponentDigitAssociations,
+    ValidationMetrics,
+)
+from statistical_wake_sleep.experiment.reporting import (
+    check_finite_values,
+    print_component_diagnostics,
+    print_epoch_metrics,
+    save_component_digit_table,
+    save_history_json,
+)
+from statistical_wake_sleep.training import EpochMetrics
+
+
+def make_training_metrics() -> EpochMetrics:
+    return EpochMetrics(
+        epoch=1,
+        wake_loss=10.0,
+        sleep_loss=5.0,
+        num_samples=128,
+        num_batches=1,
+        mutual_information=0.5,
+    )
+
+
+def make_validation_metrics() -> ValidationMetrics:
+    return ValidationMetrics(
+        num_samples=128,
+        num_batches=1,
+        posterior_samples_per_observation=2,
+        validation_wake_loss=11.0,
+        reconstruction_nll=8.0,
+        mean_posterior_entropy_nats=0.5,
+        aggregate_posterior_entropy_nats=0.7,
+        aggregate_posterior_perplexity=2.0,
+        hard_components_used=2,
+        hard_component_utilization=1.0,
+        hard_component_counts=(64, 64),
+        aggregate_posterior_probs=(0.5, 0.5),
+        prior_entropy_nats=0.69,
+        prior_perplexity=2.0,
+        prior_probs=(0.5, 0.5),
+        codebook_variance_min=0.1,
+        codebook_variance_mean=1.0,
+        codebook_variance_max=2.0,
+        mutual_information_x_k_nats=0.2,
+        aggregate_posterior_prior_kl_nats=0.01,
+    )
+
+
+def make_associations() -> ComponentDigitAssociations:
+    return ComponentDigitAssociations(
+        counts=torch.tensor([[3, 1], [1, 3]]),
+        digit_given_component=torch.tensor(
+            [[0.75, 0.25], [0.25, 0.75]]
+        ),
+        component_given_digit=torch.tensor(
+            [[0.75, 0.25], [0.25, 0.75]]
+        ),
+        component_counts=torch.tensor([4, 4]),
+        digit_counts=torch.tensor([4, 4]),
+    )
+
+
+def test_check_finite_values_accepts_finite_model_and_metrics() -> None:
+    model = nn.Linear(2, 2)
+
+    check_finite_values(
+        model,
+        make_training_metrics(),
+        make_validation_metrics(),
+    )
+
+
+def test_check_finite_values_rejects_non_finite_metric() -> None:
+    model = nn.Linear(2, 2)
+    training_metrics = make_training_metrics()
+    training_metrics = EpochMetrics(
+        epoch=training_metrics.epoch,
+        wake_loss=float("nan"),
+        sleep_loss=training_metrics.sleep_loss,
+        num_samples=training_metrics.num_samples,
+        num_batches=training_metrics.num_batches,
+        mutual_information=training_metrics.mutual_information,
+    )
+
+    with pytest.raises(
+        FloatingPointError,
+        match="Training Wake loss is not finite",
+    ):
+        check_finite_values(
+            model,
+            training_metrics,
+            make_validation_metrics(),
+        )
+
+
+def test_check_finite_values_rejects_non_finite_parameter() -> None:
+    model = nn.Linear(2, 2)
+
+    with torch.no_grad():
+        model.weight[0, 0] = float("nan")
+
+    with pytest.raises(
+        FloatingPointError,
+        match="Model parameter 'weight' contains non-finite values",
+    ):
+        check_finite_values(
+            model,
+            make_training_metrics(),
+            make_validation_metrics(),
+        )
+
+
+def test_save_history_json_preserves_expected_schema(tmp_path) -> None:
+    training_metrics = make_training_metrics()
+    validation_history = [
+        {
+            "validation_wake_loss": 11.0,
+            "reconstruction_nll": 8.0,
+        }
+    ]
+    trainer = SimpleNamespace(history=[training_metrics])
+    output_path = tmp_path / "history.json"
+
+    save_history_json(
+        path=output_path,
+        experiment_config={"seed": 42, "num_components": 2},
+        trainer=trainer,
+        validation_history=validation_history,
+        best_validation_wake_loss=11.0,
+        best_epoch=1,
+        best_validation_mutual_information=0.2,
+        best_mutual_information_epoch=1,
+    )
+
+    payload = json.loads(output_path.read_text(encoding="utf-8"))
+
+    assert payload["experiment_config"] == {
+        "seed": 42,
+        "num_components": 2,
+    }
+    assert payload["completed_epochs"] == 1
+    assert payload["best_epoch"] == 1
+    assert payload["best_validation_wake_loss"] == 11.0
+    assert payload["best_validation_mutual_information"] == 0.2
+    assert payload["best_mutual_information_epoch"] == 1
+    assert payload["epochs"][0]["training"]["epoch"] == 1
+    assert payload["epochs"][0]["validation"] == validation_history[0]
+    assert not output_path.with_name(output_path.name + ".tmp").exists()
+
+
+def test_save_history_json_rejects_mismatched_history_lengths(
+    tmp_path,
+) -> None:
+    trainer = SimpleNamespace(history=[make_training_metrics()])
+
+    with pytest.raises(
+        ValueError,
+        match="Training and validation histories have different lengths",
+    ):
+        save_history_json(
+            path=tmp_path / "history.json",
+            experiment_config={},
+            trainer=trainer,
+            validation_history=[],
+            best_validation_wake_loss=11.0,
+            best_epoch=1,
+            best_validation_mutual_information=0.2,
+            best_mutual_information_epoch=1,
+        )
+
+
+def test_save_component_digit_table_writes_expected_csv(tmp_path) -> None:
+    associations = make_associations()
+    output_path = tmp_path / "diagnostics" / "associations.csv"
+
+    save_component_digit_table(
+        associations=associations,
+        path=output_path,
+        suffix="best_wake",
+    )
+
+    with output_path.open(
+        "r",
+        newline="",
+        encoding="utf-8",
+    ) as file:
+        rows = list(csv.reader(file))
+
+    assert rows[0] == [
+        "component",
+        "assigned_count",
+        "digit_0_count",
+        "digit_1_count",
+        "p_digit_0_given_component",
+        "p_digit_1_given_component",
+    ]
+    assert rows[1] == ["0", "4", "3", "1", "0.75", "0.25"]
+    assert rows[2] == ["1", "4", "1", "3", "0.25", "0.75"]
+
+
+def test_print_epoch_metrics_includes_key_sections(capsys) -> None:
+    print_epoch_metrics(
+        make_training_metrics(),
+        make_validation_metrics(),
+    )
+
+    output = capsys.readouterr().out
+
+    assert "Epoch 1" in output
+    assert "Training" in output
+    assert "Validation" in output
+    assert "Categorical posterior" in output
+    assert "Statistical codebook" in output
+    assert "Mutual information I_q(X;K)" in output
+
+
+def test_print_component_diagnostics_includes_all_components(
+    capsys,
+) -> None:
+    print_component_diagnostics(make_validation_metrics())
+
+    output = capsys.readouterr().out
+
+    assert "Final component assignment diagnostics" in output
+    assert "Component  0" in output
+    assert "Component  1" in output
+    assert "Aggregate posterior probabilities" in output
+    assert "Prior probabilities" in output

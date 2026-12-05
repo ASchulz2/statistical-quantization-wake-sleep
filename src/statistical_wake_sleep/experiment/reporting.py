@@ -1,0 +1,251 @@
+
+"""Reporting helpers for experiment execution."""
+
+from __future__ import annotations
+
+import csv
+import json
+import math
+from dataclasses import asdict
+from pathlib import Path
+from typing import Any
+
+import torch
+
+from statistical_wake_sleep.evaluation import (
+    ComponentDigitAssociations,
+    ValidationMetrics,
+)
+from statistical_wake_sleep.models import WakeSleepModel
+from statistical_wake_sleep.training import EpochMetrics, WakeSleepTrainer
+
+
+def check_finite_values(
+    model: WakeSleepModel,
+    training_metrics: EpochMetrics,
+    validation_metrics: ValidationMetrics,
+) -> None:
+    """Check training metrics and model parameters for numerical stability."""
+    metrics = {
+        "Training Wake loss": training_metrics.wake_loss,
+        "Training Sleep loss": training_metrics.sleep_loss,
+        "Validation Wake loss": validation_metrics.validation_wake_loss,
+        "Reconstruction NLL": validation_metrics.reconstruction_nll,
+        "Training mutual information": training_metrics.mutual_information,
+    }
+
+    for name, value in metrics.items():
+        if not math.isfinite(value):
+            raise FloatingPointError(f"{name} is not finite: {value}")
+
+    for name, parameter in model.named_parameters():
+        if not torch.isfinite(parameter).all():
+            raise FloatingPointError(
+                f"Model parameter '{name}' contains non-finite values."
+            )
+
+
+def print_epoch_metrics(
+    training_metrics: EpochMetrics,
+    validation_metrics: ValidationMetrics,
+) -> None:
+    """Print training and validation metrics for one epoch."""
+    print(f"\n{'=' * 65}")
+    print(f"Epoch {training_metrics.epoch}")
+
+    print("\nTraining")
+    print(f"  Wake loss:                 {training_metrics.wake_loss:.6f}")
+    print(f"  Sleep loss:                {training_metrics.sleep_loss:.6f}")
+    print(
+        "  Mutual information:       "
+        f"{training_metrics.mutual_information:.4f} nats"
+    )
+    print(f"  Samples:                   {training_metrics.num_samples}")
+    print(f"  Batches:                   {training_metrics.num_batches}")
+
+    print("\nValidation")
+    print(
+        "  Wake loss:                 "
+        f"{validation_metrics.validation_wake_loss:.6f}"
+    )
+    print(
+        "  Reconstruction NLL:       "
+        f"{validation_metrics.reconstruction_nll:.6f}"
+    )
+    print(
+        "  Reconstruction NLL/pixel: "
+        f"{validation_metrics.reconstruction_nll / 784:.6f}"
+    )
+
+    print("\nCategorical posterior")
+    print(
+        "  Mean entropy:              "
+        f"{validation_metrics.mean_posterior_entropy_nats:.4f} nats"
+    )
+    print(
+        "  Aggregate entropy:         "
+        f"{validation_metrics.aggregate_posterior_entropy_nats:.4f} nats"
+    )
+    print(
+        "  Aggregate perplexity:      "
+        f"{validation_metrics.aggregate_posterior_perplexity:.2f}"
+    )
+    print(
+        "  Hard component utilization:"
+        f" {validation_metrics.hard_components_used}/32"
+    )
+
+    print("\nCategorical prior")
+    print(
+        "  Prior entropy:             "
+        f"{validation_metrics.prior_entropy_nats:.4f} nats"
+    )
+    print(
+        "  Prior perplexity:          "
+        f"{validation_metrics.prior_perplexity:.2f}"
+    )
+
+    print("\nStatistical codebook")
+    print(
+        "  Variance min/mean/max:      "
+        f"{validation_metrics.codebook_variance_min:.4f} / "
+        f"{validation_metrics.codebook_variance_mean:.4f} / "
+        f"{validation_metrics.codebook_variance_max:.4f}"
+    )
+
+    print(
+        "  Mutual information I_q(X;K): "
+        f"{validation_metrics.mutual_information_x_k_nats:.4f} nats"
+    )
+    print(
+        "  KL(q_bar(K) || p_pi(K)):    "
+        f"{validation_metrics.aggregate_posterior_prior_kl_nats:.4f} nats"
+    )
+
+
+def print_component_diagnostics(
+    validation_metrics: ValidationMetrics,
+) -> None:
+    """Print hard assignments and aggregate posterior probabilities."""
+    print(f"\n{'=' * 65}")
+    print("Final component assignment diagnostics")
+
+    print("\nHard assignment counts:")
+    for component, count in enumerate(
+        validation_metrics.hard_component_counts
+    ):
+        print(f"  Component {component:2d}: {count:5d}")
+
+    print("\nAggregate posterior probabilities:")
+    for component, probability in enumerate(
+        validation_metrics.aggregate_posterior_probs
+    ):
+        print(f"  Component {component:2d}: {probability:.6f}")
+
+    print("\nPrior probabilities:")
+    for component, probability in enumerate(validation_metrics.prior_probs):
+        print(f"  Component {component:2d}: {probability:.6f}")
+
+
+def save_history_json(
+    path: Path,
+    experiment_config: dict[str, Any],
+    trainer: WakeSleepTrainer,
+    validation_history: list[dict[str, Any]],
+    best_validation_wake_loss: float,
+    best_epoch: int,
+    best_validation_mutual_information: float,
+    best_mutual_information_epoch: int,
+) -> None:
+    """Atomically write human-readable training and validation history."""
+    if len(trainer.history) != len(validation_history):
+        raise ValueError(
+            "Training and validation histories have different lengths."
+        )
+
+    epoch_records = [
+        {
+            "training": asdict(training_metrics),
+            "validation": validation_metrics,
+        }
+        for training_metrics, validation_metrics in zip(
+            trainer.history,
+            validation_history,
+            strict=True,
+        )
+    ]
+
+    payload = {
+        "experiment_config": experiment_config,
+        "completed_epochs": len(trainer.history),
+        "best_epoch": best_epoch,
+        "best_validation_wake_loss": best_validation_wake_loss,
+        "best_validation_mutual_information": (
+            best_validation_mutual_information
+        ),
+        "best_mutual_information_epoch": best_mutual_information_epoch,
+        "epochs": epoch_records,
+    }
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary_path = path.with_name(path.name + ".tmp")
+
+    try:
+        with temporary_path.open("w", encoding="utf-8") as file:
+            json.dump(
+                payload,
+                file,
+                indent=2,
+                allow_nan=False,
+            )
+            file.write("\n")
+
+        temporary_path.replace(path)
+
+    except Exception:
+        if temporary_path.exists():
+            temporary_path.unlink()
+        raise
+
+
+def save_component_digit_table(
+    associations: ComponentDigitAssociations,
+    path: Path,
+    suffix: str,
+) -> None:
+    """Save component-to-digit counts and conditional proportions as CSV."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+
+    num_digits = associations.counts.shape[1]
+    header = (
+        ["component", "assigned_count"]
+        + [f"digit_{digit}_count" for digit in range(num_digits)]
+        + [
+            f"p_digit_{digit}_given_component"
+            for digit in range(num_digits)
+        ]
+    )
+
+    with path.open("w", newline="", encoding="utf-8") as file:
+        writer = csv.writer(file)
+        writer.writerow(header)
+
+        for component in range(associations.counts.shape[0]):
+            counts = associations.counts[component].tolist()
+            proportions = (
+                associations.digit_given_component[component].tolist()
+            )
+
+            writer.writerow(
+                [
+                    component,
+                    sum(counts),
+                    *[int(value) for value in counts],
+                    *[float(value) for value in proportions],
+                ]
+            )
+
+    print(
+        f"  Digit associations ({suffix}): "
+        f"{associations.num_samples} validation samples -> {path}"
+    )

@@ -1,0 +1,151 @@
+
+"""Tests for the experiment command-line interface."""
+
+from __future__ import annotations
+
+import statistical_wake_sleep.experiment.cli as cli
+
+
+def test_parse_arguments_uses_experiment_defaults() -> None:
+    config = cli.parse_arguments([])
+
+    assert config.settings.dataset == "MNIST"
+    assert config.settings.seed == 42
+    assert config.settings.batch_size == 128
+    assert config.settings.num_workers == 0
+    assert config.options.epochs == 10
+    assert config.options.initialization == "random"
+    assert config.options.wake_codebook_estimator == "sampled"
+    assert config.checkpoint_root.name == "checkpoints"
+
+
+def test_parse_arguments_accepts_general_settings() -> None:
+    config = cli.parse_arguments(
+        [
+            "--epochs",
+            "25",
+            "--seed",
+            "123",
+            "--batch-size",
+            "64",
+            "--data-dir",
+            "datasets",
+            "--checkpoint-root",
+            "experiments",
+            "--validation-fraction",
+            "0.15",
+            "--num-posterior-samples",
+            "4",
+            "--no-download",
+            "--categorical-prior",
+            "uniform",
+        ]
+    )
+
+    assert config.options.epochs == 25
+    assert config.settings.seed == 123
+    assert config.settings.batch_size == 64
+    assert config.settings.data_dir.name == "datasets"
+    assert config.settings.validation_fraction == 0.15
+    assert config.settings.num_posterior_samples == 4
+    assert config.settings.download is False
+    assert config.options.categorical_prior == "uniform"
+    assert config.checkpoint_root.name == "experiments"
+
+
+def test_parse_arguments_accepts_stage2_configuration() -> None:
+    config = cli.parse_arguments(
+        [
+            "--initialization",
+            "posterior-codebook",
+            "--mutual-information-weight",
+            "0.5",
+        ]
+    )
+
+    assert config.options.initialization == "posterior-codebook"
+    assert config.options.mutual_information_weight == 0.5
+
+
+def test_parse_arguments_accepts_analytic_stage3_configuration() -> None:
+    config = cli.parse_arguments(
+        [
+            "--initialization",
+            "stage2-checkpoint",
+            "--mutual-information-weight",
+            "0.5",
+            "--wake-codebook-estimator",
+            "analytic",
+        ]
+    )
+
+    assert config.options.initialization == "stage2-checkpoint"
+    assert config.options.wake_codebook_estimator == "analytic"
+
+
+def test_parse_arguments_rejects_invalid_stage2_configuration() -> None:
+    import pytest
+
+    with pytest.raises(SystemExit):
+        cli.parse_arguments(
+            [
+                "--initialization",
+                "posterior-codebook",
+                "--categorical-prior",
+                "uniform",
+                "--mutual-information-weight",
+                "0.5",
+            ]
+        )
+
+
+def test_parse_arguments_rejects_analytic_estimator_without_stage3() -> None:
+    import pytest
+
+    with pytest.raises(SystemExit):
+        cli.parse_arguments(
+            [
+                "--wake-codebook-estimator",
+                "analytic",
+            ]
+        )
+
+
+def test_parse_arguments_rejects_resume_and_restart_together() -> None:
+    import pytest
+
+    with pytest.raises(SystemExit):
+        cli.parse_arguments(["--resume", "--restart"])
+
+
+def test_main_runs_training_then_generates_artifacts(
+    monkeypatch,
+) -> None:
+    expected_run = object()
+    calls = []
+
+    def fake_run_experiment(**kwargs):
+        calls.append(("training", kwargs))
+        return expected_run
+
+    def fake_generate_artifacts(run):
+        calls.append(("artifacts", run))
+
+    monkeypatch.setattr(
+        cli,
+        "run_experiment",
+        fake_run_experiment,
+    )
+    monkeypatch.setattr(
+        cli,
+        "generate_experiment_artifacts",
+        fake_generate_artifacts,
+    )
+
+    result = cli.main(["--epochs", "3"])
+
+    assert result is None
+    assert len(calls) == 2
+    assert calls[0][0] == "training"
+    assert calls[0][1]["options"].epochs == 3
+    assert calls[1] == ("artifacts", expected_run)

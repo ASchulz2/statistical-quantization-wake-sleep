@@ -15,6 +15,9 @@ dependencies = [
     "torchvision",
 ]
 
+[project.scripts]
+ws-train = "statistical_wake_sleep.experiment.cli:main"
+
 [project.optional-dependencies]
 dev = [
     "pytest",

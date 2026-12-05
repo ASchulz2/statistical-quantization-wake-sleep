@@ -1,0 +1,284 @@
+
+"""Command-line interface for statistical Wake-Sleep experiments."""
+
+from __future__ import annotations
+
+import argparse
+import math
+from collections.abc import Sequence
+from dataclasses import dataclass
+from pathlib import Path
+
+from statistical_wake_sleep.experiment.artifacts import (
+    generate_experiment_artifacts,
+)
+from statistical_wake_sleep.experiment.config import (
+    ExperimentOptions,
+    ExperimentSettings,
+)
+from statistical_wake_sleep.experiment.runner import (
+    ExperimentRun,
+    run_experiment,
+)
+
+
+@dataclass(frozen=True, slots=True)
+class ExperimentCLIConfig:
+    """Parsed command-line configuration."""
+
+    settings: ExperimentSettings
+    options: ExperimentOptions
+    checkpoint_root: Path
+
+
+def positive_int(value: str) -> int:
+    """Parse a positive integer argument."""
+    try:
+        result = int(value)
+    except ValueError as error:
+        raise argparse.ArgumentTypeError(
+            "Value must be an integer."
+        ) from error
+
+    if result <= 0:
+        raise argparse.ArgumentTypeError("Value must be positive.")
+
+    return result
+
+
+def nonnegative_int(value: str) -> int:
+    """Parse a nonnegative integer argument."""
+    try:
+        result = int(value)
+    except ValueError as error:
+        raise argparse.ArgumentTypeError(
+            "Value must be an integer."
+        ) from error
+
+    if result < 0:
+        raise argparse.ArgumentTypeError("Value must be nonnegative.")
+
+    return result
+
+
+def nonnegative_float(value: str) -> float:
+    """Parse a finite, nonnegative floating-point argument."""
+    try:
+        result = float(value)
+    except ValueError as error:
+        raise argparse.ArgumentTypeError(
+            "Value must be a number."
+        ) from error
+
+    if not math.isfinite(result) or result < 0:
+        raise argparse.ArgumentTypeError(
+            "Value must be finite and nonnegative."
+        )
+
+    return result
+
+
+def build_parser() -> argparse.ArgumentParser:
+    """Build the experiment command-line parser."""
+    settings_defaults = ExperimentSettings()
+    options_defaults = ExperimentOptions()
+
+    parser = argparse.ArgumentParser(
+        description="Train the statistical Wake-Sleep MNIST model."
+    )
+
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
+        "--resume",
+        action="store_true",
+        help="Resume from the latest completed epoch.",
+    )
+    mode.add_argument(
+        "--restart",
+        action="store_true",
+        help="Start a fresh experiment and replace existing checkpoints.",
+    )
+
+    # General experiment settings.
+    parser.add_argument(
+        "--dataset",
+        choices=("MNIST",),
+        default=settings_defaults.dataset,
+        help="Dataset used for training (default: MNIST).",
+    )
+    parser.add_argument(
+        "--data-dir",
+        type=Path,
+        default=settings_defaults.data_dir,
+        help="Dataset directory (default: data).",
+    )
+    parser.add_argument(
+        "--checkpoint-root",
+        type=Path,
+        default=Path("checkpoints"),
+        help="Root directory for experiment checkpoints.",
+    )
+    parser.add_argument(
+        "--seed",
+        type=nonnegative_int,
+        default=settings_defaults.seed,
+        help=f"Random seed (default: {settings_defaults.seed}).",
+    )
+    parser.add_argument(
+        "--batch-size",
+        type=positive_int,
+        default=settings_defaults.batch_size,
+        help=f"Training batch size (default: {settings_defaults.batch_size}).",
+    )
+    parser.add_argument(
+        "--validation-fraction",
+        type=float,
+        default=settings_defaults.validation_fraction,
+        help=(
+            "Fraction of the training split reserved for validation "
+            f"(default: {settings_defaults.validation_fraction})."
+        ),
+    )
+    parser.add_argument(
+        "--num-posterior-samples",
+        type=positive_int,
+        default=settings_defaults.num_posterior_samples,
+        help=(
+            "Posterior samples per observation during validation "
+            f"(default: {settings_defaults.num_posterior_samples})."
+        ),
+    )
+    parser.add_argument(
+        "--download",
+        action=argparse.BooleanOptionalAction,
+        default=settings_defaults.download,
+        help="Allow downloading MNIST if it is not present.",
+    )
+
+    # Training and objective settings.
+    parser.add_argument(
+        "--epochs",
+        type=positive_int,
+        default=options_defaults.epochs,
+        help=(
+            "Total target number of epochs, not additional epochs "
+            f"(default: {options_defaults.epochs})."
+        ),
+    )
+    parser.add_argument(
+        "--categorical-prior",
+        choices=("learned", "uniform"),
+        default=options_defaults.categorical_prior,
+        help="Categorical prior mode.",
+    )
+    parser.add_argument(
+        "--mutual-information-weight",
+        type=nonnegative_float,
+        default=options_defaults.mutual_information_weight,
+        help=(
+            "Weight beta in the recognition objective "
+            "L_sleep - beta * I_q(X;K)."
+        ),
+    )
+
+    # Initialization settings.
+    parser.add_argument(
+        "--initialization",
+        choices=(
+            "random",
+            "stage1",
+            "pixel-bias",
+            "recognition-only",
+            "posterior-codebook",
+            "stage2-checkpoint",
+        ),
+        default=options_defaults.initialization,
+        help=(
+            "Model initialization strategy: random, Stage 1, pixel bias, "
+            "recognition-only, Stage 2 posterior moments, or Stage 3 "
+            "checkpoint loading."
+        ),
+    )
+    parser.add_argument(
+        "--codebook-warmup-checkpoint",
+        type=Path,
+        default=options_defaults.codebook_warmup_checkpoint,
+        help="Recognition warm-up checkpoint used for Stage 2.",
+    )
+    parser.add_argument(
+        "--codebook-shrinkage-strength",
+        type=nonnegative_float,
+        default=options_defaults.codebook_shrinkage_strength,
+        help="Pseudo-count controlling codebook moment shrinkage.",
+    )
+    parser.add_argument(
+        "--stage2-checkpoint",
+        type=Path,
+        default=options_defaults.stage2_checkpoint,
+        help="Stage 2 best-MI checkpoint used to initialize Stage 3.",
+    )
+
+    parser.add_argument(
+        "--wake-codebook-estimator",
+        choices=("sampled", "analytic"),
+        default=options_defaults.wake_codebook_estimator,
+        help="Wake codebook estimator.",
+    )
+
+    return parser
+
+
+def parse_arguments(
+    argv: Sequence[str] | None = None,
+) -> ExperimentCLIConfig:
+    """Parse arguments and construct validated experiment dataclasses."""
+    parser = build_parser()
+    args = parser.parse_args(argv)
+
+    try:
+        settings = ExperimentSettings(
+            dataset=args.dataset,
+            data_dir=args.data_dir,
+            seed=args.seed,
+            batch_size=args.batch_size,
+            validation_fraction=args.validation_fraction,
+            num_posterior_samples=args.num_posterior_samples,
+            download=args.download,
+        )
+
+        options = ExperimentOptions(
+            epochs=args.epochs,
+            resume=args.resume,
+            restart=args.restart,
+            categorical_prior=args.categorical_prior,
+            mutual_information_weight=args.mutual_information_weight,
+            initialization=args.initialization,
+            codebook_warmup_checkpoint=args.codebook_warmup_checkpoint,
+            codebook_shrinkage_strength=args.codebook_shrinkage_strength,
+            wake_codebook_estimator=args.wake_codebook_estimator,
+            stage2_checkpoint=args.stage2_checkpoint,
+        )
+
+    except (TypeError, ValueError) as error:
+        parser.error(str(error))
+
+    return ExperimentCLIConfig(
+        settings=settings,
+        options=options,
+        checkpoint_root=args.checkpoint_root,
+    )
+
+
+def main(argv: Sequence[str] | None = None) -> None:
+    """Run training and generate the persistent experiment artifacts."""
+    config = parse_arguments(argv)
+
+    run: ExperimentRun = run_experiment(
+        options=config.options,
+        settings=config.settings,
+        checkpoint_root=config.checkpoint_root,
+    )
+
+    generate_experiment_artifacts(run)
+
+    print("\nExperiment completed successfully.")

@@ -1,0 +1,184 @@
+
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+import torch
+
+import statistical_wake_sleep.experiment.factory as factory
+from statistical_wake_sleep.experiment.config import (
+    ExperimentOptions,
+    ExperimentSettings,
+)
+from statistical_wake_sleep.models import WakeSleepModel
+
+
+def make_settings() -> ExperimentSettings:
+    return ExperimentSettings(
+        num_components=4,
+        latent_dim=2,
+        observation_dim=12,
+        decoder_hidden_dims=(8,),
+        recognition_hidden_dims=(8,),
+    )
+
+
+def make_fake_data():
+    return SimpleNamespace(
+        pixel_means=torch.full((12,), 0.3),
+        train=[],
+        validation=[],
+        test=[],
+    )
+
+
+def install_fake_data(monkeypatch) -> None:
+    monkeypatch.setattr(
+        factory,
+        "create_mnist_dataloaders",
+        lambda config: make_fake_data(),
+    )
+    monkeypatch.setattr(factory, "seed_everything", lambda seed: None)
+
+
+def make_stage2_checkpoint(
+    path: Path,
+    settings: ExperimentSettings,
+) -> WakeSleepModel:
+    torch.manual_seed(123)
+
+    source_model = WakeSleepModel(
+        num_components=settings.num_components,
+        latent_dim=settings.latent_dim,
+        observation_dim=settings.observation_dim,
+        decoder_hidden_dims=settings.decoder_hidden_dims,
+        recognition_hidden_dims=settings.recognition_hidden_dims,
+        learnable_prior=True,
+    )
+
+    config = {
+        "dataset": "MNIST",
+        "seed": settings.seed,
+        "num_components": settings.num_components,
+        "latent_dim": settings.latent_dim,
+        "observation_dim": settings.observation_dim,
+        "categorical_prior": "learned",
+        "mutual_information_weight": 0.5,
+        "initialization": "posterior-codebook",
+    }
+
+    torch.save(
+        {
+            "completed_epochs": 19,
+            "model_state_dict": source_model.state_dict(),
+            "extra_state": {
+                "experiment_config": config,
+                "best_mutual_information_epoch": 19,
+                "best_validation_mutual_information": 3.381625,
+            },
+        },
+        path,
+    )
+
+    return source_model
+
+
+def test_factory_creates_default_experiment(monkeypatch):
+    install_fake_data(monkeypatch)
+
+    components = factory.create_experiment_components(
+        ExperimentOptions(),
+        make_settings(),
+    )
+
+    assert components.model.num_components == 4
+    assert components.model.latent_dim == 2
+    assert components.trainer.config.wake_codebook_estimator == "sampled"
+    assert components.experiment_config["dataset"] == "MNIST"
+    assert components.experiment_config["initialization"] == "random"
+    assert components.initialization_summary["method"] == "random"
+
+
+def test_factory_applies_stage1_initialization(monkeypatch):
+    install_fake_data(monkeypatch)
+
+    components = factory.create_experiment_components(
+        ExperimentOptions(initialization="stage1"),
+        make_settings(),
+    )
+
+    summary = components.initialization_summary
+
+    assert summary["method"] == "stage1"
+    assert summary["pixel_mean_min"] == pytest.approx(0.3)
+    assert summary["pixel_mean_max"] == pytest.approx(0.3)
+
+
+def test_factory_loads_stage2_weights_and_creates_fresh_optimizers(
+    monkeypatch,
+    tmp_path,
+):
+    install_fake_data(monkeypatch)
+    settings = make_settings()
+
+    checkpoint_path = tmp_path / "stage2_best_mi.pt"
+    source_model = make_stage2_checkpoint(checkpoint_path, settings)
+
+    options = ExperimentOptions(
+        initialization="stage2-checkpoint",
+        mutual_information_weight=0.5,
+        wake_codebook_estimator="analytic",
+        stage2_checkpoint=checkpoint_path,
+    )
+
+    components = factory.create_experiment_components(options, settings)
+
+    for name, parameter in components.model.state_dict().items():
+        torch.testing.assert_close(
+            parameter.detach().cpu(),
+            source_model.state_dict()[name].detach().cpu(),
+        )
+
+    assert components.trainer.config.wake_codebook_estimator == "analytic"
+    assert components.trainer.generative_optimizer.state == {}
+    assert components.trainer.recognition_optimizer.state == {}
+
+    assert components.initialization_summary["completed_epochs"] == 19
+    assert (
+        components.initialization_summary["best_mutual_information_epoch"]
+        == 19
+    )
+    assert (
+        components.experiment_config["stage2_checkpoint"]
+        == str(checkpoint_path)
+    )
+
+
+def test_factory_resume_skips_external_stage2_initialization(
+    monkeypatch,
+    tmp_path,
+):
+    install_fake_data(monkeypatch)
+
+    def unexpected_checkpoint_load(*args, **kwargs):
+        raise AssertionError("Stage 2 initialization must be skipped on resume.")
+
+    monkeypatch.setattr(
+        factory,
+        "load_stage2_checkpoint",
+        unexpected_checkpoint_load,
+    )
+
+    options = ExperimentOptions(
+        initialization="stage2-checkpoint",
+        mutual_information_weight=0.5,
+        resume=True,
+        stage2_checkpoint=tmp_path / "does_not_exist.pt",
+    )
+
+    components = factory.create_experiment_components(
+        options,
+        make_settings(),
+    )
+
+    assert components.initialization_summary["restored_from"] == "latest.pt"

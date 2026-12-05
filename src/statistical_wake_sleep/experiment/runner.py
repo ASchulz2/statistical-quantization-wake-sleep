@@ -1,0 +1,440 @@
+
+"""Run and manage a complete statistical Wake-Sleep experiment."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from statistical_wake_sleep.checkpointing import (
+    load_checkpoint,
+    save_checkpoint,
+)
+from statistical_wake_sleep.evaluation import (
+    ValidationMetrics,
+    evaluate_model,
+)
+from statistical_wake_sleep.experiment.config import (
+    ExperimentOptions,
+    ExperimentSettings,
+)
+from statistical_wake_sleep.experiment.factory import (
+    ExperimentComponents,
+    create_experiment_components,
+)
+from statistical_wake_sleep.experiment.paths import ExperimentPaths
+from statistical_wake_sleep.experiment.reporting import (
+    check_finite_values,
+    print_component_diagnostics,
+    print_epoch_metrics,
+    save_history_json,
+)
+from statistical_wake_sleep.experiment.state import ExperimentState
+from statistical_wake_sleep.reproducibility import seed_everything
+
+
+@dataclass(frozen=True, slots=True)
+class ExperimentRun:
+    """Result and runtime context of a completed experiment."""
+
+    components: ExperimentComponents
+    state: ExperimentState
+    paths: ExperimentPaths
+
+
+def _prepare_checkpoint_directory(
+    options: ExperimentOptions,
+    paths: ExperimentPaths,
+) -> None:
+    """Validate the experiment directory and apply restart semantics."""
+    if options.resume and not paths.latest.is_file():
+        raise FileNotFoundError(
+            f"Cannot resume: latest checkpoint not found at {paths.latest}"
+        )
+
+    if options.restart:
+        for path in paths.checkpoint_files:
+            if path.exists():
+                path.unlink()
+        return
+
+    if not options.resume:
+        existing_files = [
+            path for path in paths.checkpoint_files if path.exists()
+        ]
+
+        if existing_files:
+            raise FileExistsError(
+                "An experiment already exists. Use --resume to continue "
+                "or --restart to begin a new experiment."
+            )
+
+
+def _validate_resume_configuration(
+    saved_extra_state: dict[str, Any],
+    current_experiment_config: dict[str, Any],
+) -> None:
+    """Reject resumes whose scientific configuration has changed."""
+    saved_config = dict(saved_extra_state.get("experiment_config", {}))
+
+    # Older checkpoints predate these explicit configuration fields.
+    saved_config.setdefault("initialization", "random")
+    saved_config.setdefault("wake_codebook_estimator", "sampled")
+
+    if saved_config != current_experiment_config:
+        raise ValueError(
+            "The current experiment configuration differs from the "
+            "checkpoint. Restore the original configuration before resuming."
+        )
+
+
+def _restore_experiment_state(
+    saved_extra_state: dict[str, Any],
+    completed_epochs: int,
+) -> ExperimentState:
+    """Restore validation history and best-checkpoint tracking."""
+    return ExperimentState.from_checkpoint(
+        saved_extra_state,
+        completed_epochs,
+    )
+
+
+def _checkpoint_extra_state(
+    components: ExperimentComponents,
+    state: ExperimentState,
+) -> dict[str, Any]:
+    """Build the established checkpoint metadata structure."""
+    return state.to_checkpoint_extra_state(
+        components.experiment_config,
+    )
+
+
+def _save_resumable_checkpoint(
+    path: Path,
+    components: ExperimentComponents,
+    state: ExperimentState,
+) -> None:
+    """Save model, optimizers, RNG states, and experiment metadata."""
+    save_checkpoint(
+        path,
+        components.trainer,
+        train_loader=components.data.train,
+        extra_state=_checkpoint_extra_state(components, state),
+    )
+
+
+def _recover_best_checkpoints(
+    components: ExperimentComponents,
+    state: ExperimentState,
+    paths: ExperimentPaths,
+) -> None:
+    """Recover best checkpoints after an interrupted checkpoint update."""
+    if state.start_epoch <= 0:
+        return
+
+    # latest.pt is written before the corresponding best checkpoint.
+    # A process interruption between those writes must not lose the
+    # latest epoch when it is also the best epoch.
+    if state.best_epoch == state.start_epoch:
+        _save_resumable_checkpoint(
+            paths.best_wake,
+            components,
+            state,
+        )
+
+    # Recover the best-MI checkpoint if its update was interrupted.
+    if (
+        state.best_mutual_information_epoch == state.start_epoch
+        and not paths.best_mutual_information.is_file()
+    ):
+        _save_resumable_checkpoint(
+            paths.best_mutual_information,
+            components,
+            state,
+        )
+
+
+def _save_history(
+    components: ExperimentComponents,
+    state: ExperimentState,
+    paths: ExperimentPaths,
+) -> None:
+    """Persist the complete training and validation history."""
+    save_history_json(
+        path=paths.history,
+        experiment_config=components.experiment_config,
+        trainer=components.trainer,
+        validation_history=state.validation_history,
+        best_validation_wake_loss=state.best_validation_wake_loss,
+        best_epoch=state.best_epoch,
+        best_validation_mutual_information=(
+            state.best_validation_mutual_information
+        ),
+        best_mutual_information_epoch=(
+            state.best_mutual_information_epoch
+        ),
+    )
+
+
+def _print_experiment_configuration(
+    components: ExperimentComponents,
+    settings: ExperimentSettings,
+    options: ExperimentOptions,
+    paths: ExperimentPaths,
+    completed_epochs: int,
+) -> None:
+    """Print the active experiment configuration."""
+    data = components.data
+    trainer = components.trainer
+
+    print("\nDevice:", trainer.device)
+
+    if trainer.device.type == "cuda":
+        import torch
+
+        print("GPU:", torch.cuda.get_device_name(trainer.device))
+
+    print("\nExperiment configuration")
+    print("  Dataset:            ", settings.dataset)
+    print("  Training samples:   ", len(data.train.dataset))
+    print("  Validation samples: ", len(data.validation.dataset))
+    print("  Test samples:       ", len(data.test.dataset))
+    print("  Batch size:         ", settings.batch_size)
+    print("  Batches per epoch:  ", len(data.train))
+    print("  Target epochs:      ", options.epochs)
+    print("  Completed epochs:   ", completed_epochs)
+    print("  Components:         ", settings.num_components)
+    print("  Latent dimension:   ", settings.latent_dim)
+    print("  Learning rate:      ", settings.learning_rate)
+    print("  Random seed:        ", settings.seed)
+    print("  Categorical prior:  ", options.categorical_prior)
+    print("  Initialization:     ", options.initialization)
+    print("  Wake codebook estimator:", options.wake_codebook_estimator)
+    print("  Checkpoint folder:  ", paths.checkpoint_dir)
+
+
+def run_experiment(
+    options: ExperimentOptions,
+    settings: ExperimentSettings | None = None,
+    *,
+    checkpoint_root: Path = Path("checkpoints"),
+) -> ExperimentRun:
+    """Execute training, validation, checkpointing, and history reporting.
+
+    The requested epoch count is a total target, not an additional number
+    of epochs when resuming.
+    """
+    settings = settings or ExperimentSettings()
+
+    paths = ExperimentPaths.create(
+        options=options,
+        settings=settings,
+        root=checkpoint_root,
+    )
+
+    _prepare_checkpoint_directory(options, paths)
+
+    # Reproducibility must be established before creating the data loaders
+    # and model. Resume restores the saved RNG states after construction.
+    seed_everything(settings.seed)
+
+    components = create_experiment_components(
+        options=options,
+        settings=settings,
+    )
+
+    state = ExperimentState()
+
+    if options.resume:
+        print(f"\nLoading checkpoint: {paths.latest}")
+
+        checkpoint_info = load_checkpoint(
+            paths.latest,
+            components.trainer,
+            train_loader=components.data.train,
+        )
+
+        saved_extra_state = checkpoint_info["extra_state"]
+
+        _validate_resume_configuration(
+            saved_extra_state,
+            components.experiment_config,
+        )
+
+        state = _restore_experiment_state(
+            saved_extra_state,
+            checkpoint_info["epoch"],
+        )
+
+        print(f"Resumed after epoch {state.start_epoch}.")
+
+        _recover_best_checkpoints(
+            components,
+            state,
+            paths,
+        )
+
+    if state.start_epoch > options.epochs:
+        raise ValueError(
+            f"Checkpoint already contains {state.start_epoch} epochs, "
+            f"which exceeds the requested target of {options.epochs}."
+        )
+
+    _print_experiment_configuration(
+        components,
+        settings,
+        options,
+        paths,
+        state.start_epoch,
+    )
+
+    if state.start_epoch == options.epochs:
+        print("\nRequested training target has already been reached.")
+
+    # Train and validate one epoch at a time. This ensures that every
+    # completed epoch has a corresponding resumable checkpoint.
+    for _ in range(state.start_epoch, options.epochs):
+        training_metrics = components.trainer.fit(
+            components.data.train,
+            epochs=1,
+        )[0]
+
+        validation_metrics = evaluate_model(
+            components.model,
+            components.data.validation,
+            device=components.trainer.device,
+            seed=settings.seed + 1,
+            num_posterior_samples=settings.num_posterior_samples,
+        )
+
+        check_finite_values(
+            components.model,
+            training_metrics,
+            validation_metrics,
+        )
+
+        print_epoch_metrics(
+            training_metrics,
+            validation_metrics,
+        )
+
+        is_best_wake, is_best_mutual_information = (
+            state.record_validation(
+                validation_metrics,
+                training_metrics.epoch,
+            )
+        )
+        state.start_epoch = training_metrics.epoch
+
+        # Save latest first. If the process is interrupted afterward,
+        # resume can reconstruct either best checkpoint when necessary.
+        _save_resumable_checkpoint(
+            paths.latest,
+            components,
+            state,
+        )
+
+        if is_best_wake:
+            _save_resumable_checkpoint(
+                paths.best_wake,
+                components,
+                state,
+            )
+            print(
+                f"\nNew best checkpoint: epoch {state.best_epoch}, "
+                "validation Wake loss "
+                f"{state.best_validation_wake_loss:.6f}"
+            )
+
+        if is_best_mutual_information:
+            _save_resumable_checkpoint(
+                paths.best_mutual_information,
+                components,
+                state,
+            )
+            print(
+                "\nNew best mutual-information checkpoint: "
+                f"epoch {state.best_mutual_information_epoch}, "
+                "validation MI "
+                f"{state.best_validation_mutual_information:.6f} nats"
+            )
+
+        _save_history(
+            components,
+            state,
+            paths,
+        )
+
+        print(f"\nLatest checkpoint saved: {paths.latest}")
+
+    if not state.validation_history:
+        raise RuntimeError("No validation history is available.")
+
+    # Rewrite history even when no training was needed. This also upgrades
+    # older validation records to the current metrics schema.
+    _save_history(
+        components,
+        state,
+        paths,
+    )
+
+    final_validation = ValidationMetrics(
+        **state.validation_history[-1]
+    )
+
+    print_component_diagnostics(final_validation)
+
+    codebook_variances = components.model.generative.codebook.variances
+
+    print(f"\n{'=' * 65}")
+    print("Experiment summary")
+    print("  Completed epochs:", components.trainer.history[-1].epoch)
+    print("  Best epoch:", state.best_epoch)
+    print(
+        "  Best validation Wake loss:",
+        f"{state.best_validation_wake_loss:.6f}",
+    )
+    print(
+        "  Final validation Wake loss:",
+        f"{final_validation.validation_wake_loss:.6f}",
+    )
+    print(
+        "  Final reconstruction NLL:",
+        f"{final_validation.reconstruction_nll:.6f}",
+    )
+    print(
+        "  Final aggregate posterior perplexity:",
+        f"{final_validation.aggregate_posterior_perplexity:.2f}",
+    )
+    print(
+        "  Final hard component utilization:",
+        f"{final_validation.hard_components_used}/"
+        f"{settings.num_components}",
+    )
+    print(
+        "  Codebook variance min/mean/max:",
+        f"{codebook_variances.min().item():.6f} / "
+        f"{codebook_variances.mean().item():.6f} / "
+        f"{codebook_variances.max().item():.6f}",
+    )
+    print(
+        "  Best validation MI epoch:",
+        state.best_mutual_information_epoch,
+    )
+    print(
+        "  Best validation MI:",
+        f"{state.best_validation_mutual_information:.6f} nats",
+    )
+
+    print("\nPersistent experiment files")
+    print("  Latest:", paths.latest)
+    print("  Best:  ", paths.best_wake)
+    print("  History:", paths.history)
+    print("  Best mutual information:", paths.best_mutual_information)
+
+    return ExperimentRun(
+        components=components,
+        state=state,
+        paths=paths,
+    )
