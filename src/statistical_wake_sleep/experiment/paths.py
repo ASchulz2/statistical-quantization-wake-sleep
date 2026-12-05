@@ -49,6 +49,23 @@ class ExperimentPaths:
                 options.initialization,
                 "",
             )
+            if options.wake_codebook_estimator == "analytic":
+                name += "_wake_analytic"
+
+        if options.codebook_update == "online-moments":
+            decay = f"{options.online_moments_decay:g}".replace(".", "p")
+            min_mass = (
+                f"{options.online_moments_min_effective_mass:g}"
+                .replace(".", "p")
+            )
+            variance_epsilon = (
+                f"{options.online_moments_variance_epsilon:g}"
+                .replace(".", "p")
+            )
+            name += (
+                f"_codebook_online_bs{settings.batch_size}"
+                f"_d{decay}_mass{min_mass}_vareps{variance_epsilon}"
+            )
 
         return cls(checkpoint_dir=root / name)
 

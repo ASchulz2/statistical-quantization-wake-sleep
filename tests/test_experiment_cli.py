@@ -67,19 +67,40 @@ def test_parse_arguments_accepts_stage2_configuration() -> None:
     assert config.options.mutual_information_weight == 0.5
 
 
-def test_parse_arguments_accepts_analytic_stage3_configuration() -> None:
+def test_parse_arguments_accepts_analytic_estimator_with_random_initialization() -> None:
     config = cli.parse_arguments(
         [
             "--initialization",
-            "stage2-checkpoint",
-            "--mutual-information-weight",
-            "0.5",
+            "random",
             "--wake-codebook-estimator",
             "analytic",
         ]
     )
 
-    assert config.options.initialization == "stage2-checkpoint"
+    assert config.options.initialization == "random"
+    assert config.options.wake_codebook_estimator == "analytic"
+
+
+def test_parse_arguments_accepts_online_moments_configuration() -> None:
+    config = cli.parse_arguments(
+        [
+            "--codebook-update",
+            "online-moments",
+            "--online-moments-decay",
+            "0.95",
+            "--online-moments-min-effective-mass",
+            "2.5",
+            "--online-moments-variance-epsilon",
+            "0.00001",
+            "--wake-codebook-estimator",
+            "analytic",
+        ]
+    )
+
+    assert config.options.codebook_update == "online-moments"
+    assert config.options.online_moments_decay == 0.95
+    assert config.options.online_moments_min_effective_mass == 2.5
+    assert config.options.online_moments_variance_epsilon == 1e-5
     assert config.options.wake_codebook_estimator == "analytic"
 
 
@@ -95,18 +116,6 @@ def test_parse_arguments_rejects_invalid_stage2_configuration() -> None:
                 "uniform",
                 "--mutual-information-weight",
                 "0.5",
-            ]
-        )
-
-
-def test_parse_arguments_rejects_analytic_estimator_without_stage3() -> None:
-    import pytest
-
-    with pytest.raises(SystemExit):
-        cli.parse_arguments(
-            [
-                "--wake-codebook-estimator",
-                "analytic",
             ]
         )
 

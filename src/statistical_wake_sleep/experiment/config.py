@@ -18,6 +18,7 @@ InitializationMode = Literal[
 ]
 
 WakeCodebookEstimator = Literal["sampled", "analytic"]
+CodebookUpdateMode = Literal["gradient", "online-moments"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -96,6 +97,10 @@ class ExperimentOptions:
     codebook_shrinkage_strength: float = 10.0
 
     wake_codebook_estimator: WakeCodebookEstimator = "sampled"
+    codebook_update: CodebookUpdateMode = "gradient"
+    online_moments_decay: float = 0.99
+    online_moments_min_effective_mass: float = 1.0
+    online_moments_variance_epsilon: float = 1e-4
     stage2_checkpoint: Path = Path(
         "checkpoints/mnist_ws_seed42_mi_0p5_init_posterior_codebook/"
         "best_mutual_information.pt"
@@ -140,6 +145,44 @@ class ExperimentOptions:
         if self.wake_codebook_estimator not in {"sampled", "analytic"}:
             raise ValueError("Invalid Wake codebook estimator.")
 
+        if self.codebook_update not in {"gradient", "online-moments"}:
+            raise ValueError("Invalid codebook update mode.")
+
+        if (
+            isinstance(self.online_moments_decay, bool)
+            or not isinstance(self.online_moments_decay, (int, float))
+            or not math.isfinite(self.online_moments_decay)
+            or not 0.0 <= self.online_moments_decay < 1.0
+        ):
+            raise ValueError(
+                "online_moments_decay must be finite and in [0, 1)."
+            )
+
+        if (
+            isinstance(self.online_moments_min_effective_mass, bool)
+            or not isinstance(
+                self.online_moments_min_effective_mass,
+                (int, float),
+            )
+            or not math.isfinite(self.online_moments_min_effective_mass)
+            or self.online_moments_min_effective_mass <= 0.0
+        ):
+            raise ValueError(
+                "online_moments_min_effective_mass must be positive and finite."
+            )
+
+        if (
+            isinstance(self.online_moments_variance_epsilon, bool)
+            or not isinstance(
+                self.online_moments_variance_epsilon,
+                (int, float),
+            )
+            or not math.isfinite(self.online_moments_variance_epsilon)
+            or self.online_moments_variance_epsilon <= 0.0
+        ):
+            raise ValueError(
+                "online_moments_variance_epsilon must be positive and finite."
+            )
         if self.initialization in {
             "posterior-codebook",
             "stage2-checkpoint",
@@ -159,15 +202,6 @@ class ExperimentOptions:
                     "This initialization requires mutual-information "
                     "weight 0.5."
                 )
-
-        if (
-            self.wake_codebook_estimator == "analytic"
-            and self.initialization != "stage2-checkpoint"
-        ):
-            raise ValueError(
-                "The analytic estimator requires stage2-checkpoint "
-                "initialization."
-            )
 
     @property
     def learnable_prior(self) -> bool:

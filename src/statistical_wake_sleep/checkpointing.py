@@ -170,6 +170,9 @@ def save_checkpoint(
         "recognition_optimizer_state_dict": (
             trainer.recognition_optimizer.state_dict()
         ),
+        "codebook_moment_updater_state": (
+            trainer.codebook_moment_updater_state_dict()
+        ),
         "trainer_generator_state": trainer.generator.get_state(),
         "trainer_generator_device": str(trainer.generator.device),
         "trainer_history": [
@@ -250,6 +253,9 @@ def load_checkpoint(
     )
     trainer.recognition_optimizer.load_state_dict(
         checkpoint["recognition_optimizer_state_dict"]
+    )
+    trainer.load_codebook_moment_updater_state(
+        checkpoint.get("codebook_moment_updater_state")
     )
 
     completed_epochs = checkpoint["completed_epochs"]

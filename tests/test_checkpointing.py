@@ -15,7 +15,11 @@ from statistical_wake_sleep.models import WakeSleepModel
 from statistical_wake_sleep.training import WakeSleepTrainer
 
 
-def make_training_setup(seed: int, data_seed: int | None = None):
+def make_training_setup(
+    seed: int,
+    data_seed: int | None = None,
+    codebook_update: str = "gradient",
+):
     if data_seed is None:
         data_seed = seed
 
@@ -57,6 +61,8 @@ def make_training_setup(seed: int, data_seed: int | None = None):
             learning_rate=1e-3,
             seed=seed + 200,
             device="cpu",
+            codebook_update=codebook_update,
+            online_moments_reference_batch_size=4,
         ),
     )
 
@@ -222,6 +228,67 @@ def test_checkpoint_resumes_training_exactly(tmp_path):
         )
 
     assert len(trainer_resumed.history) == 2
+
+
+def test_checkpoint_restores_online_codebook_moment_state_exactly(tmp_path):
+    trainer_reference, loader_reference = make_training_setup(
+        123,
+        codebook_update="online-moments",
+    )
+    trainer_reference.fit(loader_reference, epochs=1)
+
+    path = tmp_path / "online_moments.pt"
+    save_checkpoint(
+        path,
+        trainer_reference,
+        train_loader=loader_reference,
+    )
+
+    expected_updater_state = trainer_reference.codebook_moment_updater_state_dict()
+    expected_metrics = trainer_reference.fit(
+        loader_reference,
+        epochs=1,
+    )[0]
+    expected_parameters = {
+        name: parameter.detach().clone()
+        for name, parameter in trainer_reference.model.named_parameters()
+    }
+
+    trainer_resumed, loader_resumed = make_training_setup(
+        999,
+        data_seed=123,
+        codebook_update="online-moments",
+    )
+    load_checkpoint(
+        path,
+        trainer_resumed,
+        train_loader=loader_resumed,
+    )
+
+    actual_metrics = trainer_resumed.fit(
+        loader_resumed,
+        epochs=1,
+    )[0]
+
+    assert actual_metrics.wake_loss == pytest.approx(
+        expected_metrics.wake_loss,
+        abs=1e-7,
+    )
+    assert actual_metrics.sleep_loss == pytest.approx(
+        expected_metrics.sleep_loss,
+        abs=1e-7,
+    )
+    assert (
+        trainer_resumed.codebook_moment_updater.num_updates
+        == expected_updater_state["num_updates"] + len(loader_reference)
+    )
+    for name, parameter in trainer_resumed.model.named_parameters():
+        torch.testing.assert_close(
+            parameter,
+            expected_parameters[name],
+            rtol=0,
+            atol=0,
+        )
 
 
 def test_checkpoint_rejects_missing_dataloader_when_state_was_saved(

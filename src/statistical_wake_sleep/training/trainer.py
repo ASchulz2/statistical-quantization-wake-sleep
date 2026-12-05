@@ -15,6 +15,9 @@ from statistical_wake_sleep.objectives import (
     sleep_objective,
     wake_objective,
 )
+from statistical_wake_sleep.training.codebook_moments import (
+    OnlineCodebookMomentUpdater,
+)
 
 
 @dataclass(frozen=True)
@@ -53,8 +56,30 @@ class WakeSleepTrainer:
         self.device = self._resolve_device(self.config.device)
         self.model.to(self.device)
 
+        codebook = self.model.generative.codebook
+        self.codebook_moment_updater: OnlineCodebookMomentUpdater | None = None
+
+        if self.config.codebook_update == "online-moments":
+            codebook.means.requires_grad_(False)
+            codebook.raw_variances.requires_grad_(False)
+            self.codebook_moment_updater = OnlineCodebookMomentUpdater(
+                decay=self.config.online_moments_decay,
+                min_effective_mass=self.config.online_moments_min_effective_mass,
+                reference_batch_size=(
+                    self.config.online_moments_reference_batch_size
+                ),
+                variance_epsilon=self.config.online_moments_variance_epsilon,
+            )
+        else:
+            codebook.means.requires_grad_(True)
+            codebook.raw_variances.requires_grad_(True)
+
         self.generative_optimizer = Adam(
-            self.model.generative_parameters(),
+            (
+                parameter
+                for parameter in self.model.generative_parameters()
+                if parameter.requires_grad
+            ),
             lr=self.config.learning_rate,
         )
         self.recognition_optimizer = Adam(
@@ -131,6 +156,49 @@ class WakeSleepTrainer:
         self.generative_optimizer.zero_grad(set_to_none=True)
         self.recognition_optimizer.zero_grad(set_to_none=True)
 
+    @torch.no_grad()
+    def _update_codebook_from_recognition(self, observations: Tensor) -> None:
+        """Apply one online moment update using the current recognition model."""
+        if self.codebook_moment_updater is None:
+            return
+
+        logits, posterior_means, posterior_variances = self.model.recognition(
+            observations
+        )
+        responsibilities = torch.softmax(logits, dim=-1)
+        self.codebook_moment_updater.update(
+            self.model.generative.codebook,
+            responsibilities,
+            posterior_means,
+            posterior_variances,
+        )
+
+    def codebook_moment_updater_state_dict(self) -> dict | None:
+        """Return online moment state for resumable checkpoints."""
+        if self.codebook_moment_updater is None:
+            return None
+        return self.codebook_moment_updater.state_dict()
+
+    def load_codebook_moment_updater_state(self, state: dict | None) -> None:
+        """Restore online moment state from a resumable checkpoint."""
+        if self.codebook_moment_updater is None:
+            if state is not None:
+                raise ValueError(
+                    "Checkpoint contains online moment state, but the "
+                    "trainer uses gradient codebook updates."
+                )
+            return
+
+        if state is None:
+            raise ValueError(
+                "Checkpoint does not contain the online codebook moment state."
+            )
+
+        self.codebook_moment_updater.load_state_dict(
+            state,
+            self.model.generative.codebook,
+        )
+
     def train_step(self, batch: object) -> StepMetrics:
         """Perform one Wake update followed by one Sleep update."""
         observations = self._prepare_observations(batch)
@@ -154,6 +222,10 @@ class WakeSleepTrainer:
             )
         wake_loss.backward()
         self.generative_optimizer.step()
+
+        # Update the Gaussian codebook directly from posterior sufficient
+        # statistics instead of using gradient-based parameter optimization.
+        self._update_codebook_from_recognition(observations)
 
         # Clear gradients before the independent Sleep phase.
         self._zero_gradients()

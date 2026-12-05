@@ -28,6 +28,7 @@ If you are new to the repository, begin with the probabilistic model below, then
 - **Model:** a joint discrete–continuous latent-variable generative model.
 - **Codebook:** $M$ component-specific diagonal Gaussian distributions.
 - **Learning:** alternating Wake and Sleep updates with separate generative and recognition parameter groups.
+- **Codebook optimization:** gradient-based or online responsibility-weighted moment updates.
 - **Optional regularization:** mutual-information regularization of categorical assignments.
 - **Dataset:** MNIST, with dynamic binarization for training and deterministic binarization for validation and test.
 - **Experiment support:** initialization strategies, checkpoint selection, resumable training, metrics, CSV diagnostics, and plots.
@@ -241,6 +242,8 @@ r_{nk}
 
 This removes sampling variance from the codebook contribution. The categorical-prior and decoder contributions remain sampled, so this is a partially Rao–Blackwellized Wake estimator rather than a fully analytic Wake objective.
 
+The estimator is an independent experiment choice: it can be used with any supported initialization mode. It is also independent of the codebook update strategy described below. When online moment updates are selected, the codebook means and variances are frozen with respect to gradient optimization; the analytic expectation remains available as part of the Wake objective, but does not create codebook parameter gradients.
+
 **Objective interpretation.** The implemented Wake loss is based on the sampled complete-data objective. It is not an exact marginal-likelihood objective and should not be described as an unbiased estimator of the marginal-likelihood gradient.
 
 ## Implementation
@@ -260,6 +263,64 @@ The default MNIST model has the following architecture:
 
 For MNIST, $D=784$ and images are flattened before being passed to the networks.
 
+### Codebook update strategy
+
+The Gaussian codebook can be updated either by gradient optimization or by online responsibility-weighted moments:
+
+| Mode | Behavior |
+|---|---|
+| `gradient` | Optimizes the component means and unconstrained variance parameters with the Wake objective, using Adam |
+| `online-moments` | Freezes those Gaussian parameters with respect to gradient optimization and updates them directly from recognition-posterior sufficient statistics |
+
+For a mini-batch of size $B_t$, the updater accumulates the responsibility-weighted sufficient-statistic sums
+
+```math
+N_{k,t}
+=
+\delta_t N_{k,t-1}
++
+\sum_{n\in\mathcal{B}_t} r_{nk},
+```
+
+```math
+A_{k,t}
+=
+\delta_t A_{k,t-1}
++
+\sum_{n\in\mathcal{B}_t} r_{nk}m_{nk},
+```
+
+```math
+C_{k,t}
+=
+\delta_t C_{k,t-1}
++
+\sum_{n\in\mathcal{B}_t}
+r_{nk}\left(s_{nk}^{2}+m_{nk}^{2}\right).
+```
+
+The codebook parameters are then obtained from
+
+```math
+\mu_{k,t}=\frac{A_{k,t}}{N_{k,t}},
+\qquad
+v_{k,t}
+=
+\frac{C_{k,t}}{N_{k,t}}-\mu_{k,t}^{2}.
+```
+
+The second moment includes both conditional recognition uncertainty and variation between posterior means. The effective component mass is the decayed responsibility sum $N_{k,t}$. Components below the configured minimum effective mass retain their previous Gaussian parameters. Variances are kept above the codebook variance floor.
+
+The decay is specified per reference batch. For a batch of size $B_t$ and reference size $B_{\mathrm{ref}}$, the implementation uses
+
+```math
+\delta_t=\delta^{B_t/B_{\mathrm{ref}}}.
+```
+
+The reference batch size is the configured training batch size. The sufficient statistics and update counter are saved in resumable checkpoints.
+
+The online update replaces gradient optimization only for the Gaussian codebook means and variances. The decoder and learnable categorical prior remain in the generative optimizer, and the recognition model is still trained in the Sleep phase.
+
 ## Initialization strategies
 
 The experiment runner supports several initialization modes:
@@ -275,7 +336,7 @@ The experiment runner supports several initialization modes:
 
 Posterior-codebook initialization uses responsibility-weighted first and second moments. A shrinkage parameter stabilizes components with low effective mass by moving their moments toward global reference moments.
 
-The posterior-codebook and stage2-checkpoint modes require a learnable categorical prior and a mutual-information weight of $\beta=0.5$. The analytic Wake codebook estimator is currently supported only with stage2-checkpoint initialization. These are experimental configurations, not claims that one initialization is universally preferable.
+The posterior-codebook and stage2-checkpoint modes require a learnable categorical prior and a mutual-information weight of $\beta=0.5$. These are experimental configurations, not claims that one initialization is universally preferable. The Wake estimator and codebook update strategy can be selected independently of initialization.
 
 ## MNIST experiment
 
@@ -409,7 +470,23 @@ The main options are:
 | --codebook-warmup-checkpoint | Configured path | Recognition warm-up checkpoint for posterior-codebook initialization |
 | --codebook-shrinkage-strength | 10.0 | Shrinkage pseudo-count for posterior moments |
 | --stage2-checkpoint | Configured path | Stage 2 checkpoint used for Stage 3 initialization |
-| --wake-codebook-estimator | sampled | sampled or analytic |
+| --wake-codebook-estimator | sampled | sampled or analytic, independent of initialization |
+| --codebook-update | gradient | gradient or online-moments |
+| --online-moments-decay | 0.99 | EMA decay per reference batch |
+| --online-moments-min-effective-mass | 1.0 | Minimum decayed responsibility mass for updating a component |
+| --online-moments-variance-epsilon | 0.0001 | Positive variance margin above the codebook variance floor |
+
+### Example: analytic Wake estimator with random initialization
+
+```powershell
+ws-train --initialization random --wake-codebook-estimator analytic --epochs 20
+```
+
+### Example: online codebook moments with analytic Wake estimation
+
+```powershell
+ws-train --initialization random --codebook-update online-moments --wake-codebook-estimator analytic --online-moments-decay 0.99 --online-moments-min-effective-mass 1.0 --epochs 20
+```
 
 ### Example: recognition-only initialization
 
@@ -454,7 +531,7 @@ checkpoints/
 
 The main files are:
 
-- **latest.pt** — state of the most recently completed epoch, including information needed to resume training.
+- **latest.pt** — state of the most recently completed epoch, including optimizer states, random-number-generator states, and online codebook moment sufficient statistics when that update mode is selected.
 - **best.pt** — checkpoint with the lowest validation Wake loss.
 - **best_mutual_information.pt** — checkpoint with the highest validation mutual information.
 - **history.json** — experiment configuration, per-epoch training and validation metrics, and best-checkpoint information.
@@ -520,7 +597,9 @@ statistical-quantization-wake-sleep/
 │   ├── experiment/           # Experiment orchestration and CLI
 │   ├── models/               # Codebook, generative, and recognition models
 │   ├── objectives/           # Wake and Sleep objectives
-│   ├── training/             # Alternating Wake–Sleep trainer
+│   ├── training/
+│   │   ├── ...               # Alternating Wake–Sleep trainer
+│   │   └── codebook_moments.py # Online responsibility-weighted Gaussian updates
 │   ├── checkpointing.py      # Checkpoint serialization and restoration
 │   ├── config.py             # Training configuration
 │   ├── initialization.py     # Initialization and warm-start procedures
@@ -547,6 +626,8 @@ The experiment package is split into focused modules:
 | artifacts.py | Evaluation plots and component-digit diagnostic tables |
 | cli.py | Command-line parsing and experiment execution |
 | __main__.py | Enables python -m statistical_wake_sleep.experiment |
+
+The online moment updater lives in `training/codebook_moments.py`. It is independent of the experiment initialization and Wake codebook estimator.
 
 This separation keeps experiment orchestration distinct from the model, objectives, and training implementation. It also makes individual responsibilities easier to test and maintain.
 

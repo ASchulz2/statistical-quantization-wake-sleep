@@ -78,6 +78,40 @@ def nonnegative_float(value: str) -> float:
     return result
 
 
+def decay_float(value: str) -> float:
+    """Parse an exponential decay in the interval [0, 1)."""
+    try:
+        result = float(value)
+    except ValueError as error:
+        raise argparse.ArgumentTypeError(
+            "Value must be a number."
+        ) from error
+
+    if not math.isfinite(result) or not 0.0 <= result < 1.0:
+        raise argparse.ArgumentTypeError(
+            "Value must be finite and in [0, 1)."
+        )
+
+    return result
+
+
+def positive_float(value: str) -> float:
+    """Parse a positive, finite floating-point argument."""
+    try:
+        result = float(value)
+    except ValueError as error:
+        raise argparse.ArgumentTypeError(
+            "Value must be a number."
+        ) from error
+
+    if not math.isfinite(result) or result <= 0.0:
+        raise argparse.ArgumentTypeError(
+            "Value must be positive and finite."
+        )
+
+    return result
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Build the experiment command-line parser."""
     settings_defaults = ExperimentSettings()
@@ -222,7 +256,31 @@ def build_parser() -> argparse.ArgumentParser:
         "--wake-codebook-estimator",
         choices=("sampled", "analytic"),
         default=options_defaults.wake_codebook_estimator,
-        help="Wake codebook estimator.",
+        help="Wake codebook estimator, independent of initialization.",
+    )
+    parser.add_argument(
+        "--codebook-update",
+        choices=("gradient", "online-moments"),
+        default=options_defaults.codebook_update,
+        help="Gaussian codebook update strategy.",
+    )
+    parser.add_argument(
+        "--online-moments-decay",
+        type=decay_float,
+        default=options_defaults.online_moments_decay,
+        help="EMA decay per reference batch for online codebook moments.",
+    )
+    parser.add_argument(
+        "--online-moments-min-effective-mass",
+        type=positive_float,
+        default=options_defaults.online_moments_min_effective_mass,
+        help="Minimum effective assignment mass required to update a component.",
+    )
+    parser.add_argument(
+        "--online-moments-variance-epsilon",
+        type=positive_float,
+        default=options_defaults.online_moments_variance_epsilon,
+        help="Positive variance margin above the codebook variance floor.",
     )
 
     return parser
@@ -256,6 +314,14 @@ def parse_arguments(
             codebook_warmup_checkpoint=args.codebook_warmup_checkpoint,
             codebook_shrinkage_strength=args.codebook_shrinkage_strength,
             wake_codebook_estimator=args.wake_codebook_estimator,
+            codebook_update=args.codebook_update,
+            online_moments_decay=args.online_moments_decay,
+            online_moments_min_effective_mass=(
+                args.online_moments_min_effective_mass
+            ),
+            online_moments_variance_epsilon=(
+                args.online_moments_variance_epsilon
+            ),
             stage2_checkpoint=args.stage2_checkpoint,
         )
 

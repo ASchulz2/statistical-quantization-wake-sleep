@@ -217,6 +217,14 @@ def _build_experiment_config(
         "mutual_information_weight": options.mutual_information_weight,
         "initialization": options.initialization,
         "wake_codebook_estimator": options.wake_codebook_estimator,
+        "codebook_update": options.codebook_update,
+        "online_moments_decay": options.online_moments_decay,
+        "online_moments_min_effective_mass": (
+            options.online_moments_min_effective_mass
+        ),
+        "online_moments_variance_epsilon": (
+            options.online_moments_variance_epsilon
+        ),
     }
 
     if options.initialization == "posterior-codebook":
@@ -268,6 +276,15 @@ def create_experiment_components(
             learning_rate=settings.learning_rate,
             mutual_information_weight=options.mutual_information_weight,
             wake_codebook_estimator=options.wake_codebook_estimator,
+            codebook_update=options.codebook_update,
+            online_moments_decay=options.online_moments_decay,
+            online_moments_min_effective_mass=(
+                options.online_moments_min_effective_mass
+            ),
+            online_moments_variance_epsilon=(
+                options.online_moments_variance_epsilon
+            ),
+            online_moments_reference_batch_size=settings.batch_size,
             seed=settings.seed,
             device="auto",
         ),

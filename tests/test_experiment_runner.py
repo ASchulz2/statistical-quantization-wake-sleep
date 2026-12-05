@@ -111,6 +111,10 @@ def make_components(
             "seed": settings.seed,
             "initialization": "random",
             "wake_codebook_estimator": "sampled",
+            "codebook_update": "gradient",
+            "online_moments_decay": 0.99,
+            "online_moments_min_effective_mass": 1.0,
+            "online_moments_variance_epsilon": 1e-4,
         },
         initialization_summary={},
     )
