@@ -166,6 +166,7 @@ def test_training_config_accepts_mutual_information_weight():
 
     assert config.mutual_information_weight == 0.5
 
+
 def test_training_config_accepts_codebook_update_mode():
     config = TrainingConfig(
         codebook_update="online-moments",
