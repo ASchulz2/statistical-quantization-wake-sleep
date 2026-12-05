@@ -52,9 +52,14 @@ class TrainingConfig:
             raise ValueError(
                 "mutual_information_weight must be a nonnegative finite number."
             )
-        if self.wake_codebook_estimator not in {"sampled", "analytic"}:
+        if self.wake_codebook_estimator not in {
+            "sampled",
+            "analytic",
+            "disabled",
+        }:
             raise ValueError(
-                "wake_codebook_estimator must be 'sampled' or 'analytic'."
+                "wake_codebook_estimator must be "
+                "'sampled', 'analytic', or 'disabled'."
             )
 
         if self.codebook_update not in {"gradient", "online-moments"}:

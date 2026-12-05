@@ -7,6 +7,7 @@ from statistical_wake_sleep.objectives.wake import (
     expected_codebook_log_prob,
     rao_blackwellized_wake_objective,
     wake_objective,
+    wake_objective_without_codebook,
 )
 
 __all__ = [
@@ -15,4 +16,5 @@ __all__ = [
     "rao_blackwellized_wake_objective",
     "sleep_objective",
     "wake_objective",
+    "wake_objective_without_codebook",
 ]

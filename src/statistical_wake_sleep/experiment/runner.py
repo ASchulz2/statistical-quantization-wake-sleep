@@ -318,6 +318,7 @@ def run_experiment(
             device=components.trainer.device,
             seed=settings.seed + 1,
             num_posterior_samples=settings.num_posterior_samples,
+            wake_codebook_estimator=options.wake_codebook_estimator,
         )
 
         check_finite_values(

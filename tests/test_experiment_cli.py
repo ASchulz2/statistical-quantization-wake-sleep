@@ -158,3 +158,16 @@ def test_main_runs_training_then_generates_artifacts(
     assert calls[0][0] == "training"
     assert calls[0][1]["options"].epochs == 3
     assert calls[1] == ("artifacts", expected_run)
+
+def test_parse_arguments_accepts_disabled_wake_estimator():
+    config = cli.parse_arguments(
+        [
+            "--wake-codebook-estimator",
+            "disabled",
+            "--codebook-update",
+            "online-moments",
+        ]
+    )
+
+    assert config.options.wake_codebook_estimator == "disabled"
+    assert config.options.codebook_update == "online-moments"

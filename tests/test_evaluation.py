@@ -7,6 +7,9 @@ import torch
 import statistical_wake_sleep.evaluation.metrics as evaluation_metrics
 from statistical_wake_sleep.evaluation import evaluate_model
 from statistical_wake_sleep.models import WakeSleepModel
+from statistical_wake_sleep.objectives.wake import (
+    expected_codebook_log_prob,
+)
 
 
 @pytest.fixture
@@ -136,6 +139,80 @@ def test_validation_metrics_match_manual_calculation(model, observations):
         aggregate_entropy,
     )
     assert metrics.hard_component_counts == tuple(expected_counts.tolist())
+
+
+@pytest.mark.parametrize(
+    ("estimator", "include_expected_codebook"),
+    [
+        ("analytic", True),
+        ("disabled", False),
+    ],
+)
+def test_validation_wake_loss_respects_codebook_estimator(
+    model,
+    observations,
+    estimator,
+    include_expected_codebook,
+):
+    seed = 23
+    num_posterior_samples = 2
+    generator = torch.Generator(device="cpu").manual_seed(seed)
+
+    with torch.no_grad():
+        logits, posterior_means, posterior_variances = (
+            model.recognition(observations)
+        )
+        responsibilities = torch.softmax(logits, dim=-1)
+
+        expected_codebook = expected_codebook_log_prob(
+            model.generative.codebook,
+            responsibilities,
+            posterior_means,
+            posterior_variances,
+        )
+
+        wake_loss_sum = 0.0
+
+        for _ in range(num_posterior_samples):
+            component_indices, latent_vectors = (
+                model.recognition.sample_from_parameters(
+                    logits,
+                    posterior_means,
+                    posterior_variances,
+                    generator=generator,
+                )
+            )
+
+            log_prob = (
+                model.generative.codebook.log_prior(component_indices)
+                + model.generative.decoder.log_prob(
+                    observations,
+                    latent_vectors,
+                )
+            )
+
+            if include_expected_codebook:
+                log_prob = log_prob + expected_codebook
+
+            wake_loss_sum += -log_prob.sum().item()
+
+    metrics = evaluate_model(
+        model,
+        [observations],
+        device="cpu",
+        seed=seed,
+        num_posterior_samples=num_posterior_samples,
+        wake_codebook_estimator=estimator,
+    )
+
+    expected_wake_loss = wake_loss_sum / (
+        observations.shape[0] * num_posterior_samples
+    )
+
+    assert metrics.validation_wake_loss == pytest.approx(
+        expected_wake_loss,
+        rel=1e-6,
+    )
 
 
 def test_validation_is_reproducible(model, observations):
@@ -288,3 +365,72 @@ def test_old_validation_metrics_can_be_loaded(model, observations):
     assert restored.aggregate_posterior_prior_kl_nats == pytest.approx(
         metrics.aggregate_posterior_prior_kl_nats,
     )
+
+def test_posterior_variance_decomposition_matches_manual_calculation(
+    model,
+    observations,
+):
+    with torch.no_grad():
+        logits, means, variances = model.recognition(observations)
+
+        weights = torch.softmax(logits, dim=-1).double()
+        means = means.double()
+        variances = variances.double()
+
+        mass = weights.sum(dim=0).unsqueeze(-1)
+
+        posterior_mean = (
+            weights.unsqueeze(-1) * means
+        ).sum(dim=0) / mass
+
+        within = (
+            weights.unsqueeze(-1) * variances
+        ).sum(dim=0) / mass
+
+        between = (
+            (
+                weights.unsqueeze(-1) * means.square()
+            ).sum(dim=0) / mass
+            - posterior_mean.square()
+        ).clamp_min(0.0)
+
+        total = within + between
+
+        mean_rms = torch.sqrt(
+            (
+                weights.unsqueeze(-1) * means.square()
+            ).sum()
+            / (observations.shape[0] * model.latent_dim)
+        )
+
+    metrics = evaluate_model(
+        model,
+        [observations[:3], observations[3:]],
+        device="cpu",
+    )
+
+    assert metrics.recognition_posterior_mean_rms == pytest.approx(
+        mean_rms.item(),
+        rel=1e-6,
+    )
+
+    assert metrics.recognition_within_component_variance_mean == pytest.approx(
+        within.mean().item(),
+        rel=1e-6,
+    )
+
+    assert metrics.recognition_between_observation_variance_mean == pytest.approx(
+        between.mean().item(),
+        rel=1e-6,
+    )
+
+    assert metrics.recognition_total_posterior_variance_mean == pytest.approx(
+        total.mean().item(),
+        rel=1e-6,
+    )
+
+    assert sum(
+        metrics.recognition_within_component_variance_by_component
+    ) / model.num_components == pytest.approx(within.mean(dim=-1).mean().item())
+
+    assert metrics.codebook_mean_rms is not None

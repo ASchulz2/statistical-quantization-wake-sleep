@@ -81,3 +81,12 @@ def test_invalid_experiment_settings():
 
     with pytest.raises(ValueError, match="learning_rate"):
         ExperimentSettings(learning_rate=0.0)
+
+def test_disabled_wake_estimator_is_valid():
+    options = ExperimentOptions(
+        wake_codebook_estimator="disabled",
+        codebook_update="online-moments",
+    )
+
+    assert options.wake_codebook_estimator == "disabled"
+    assert options.codebook_update == "online-moments"

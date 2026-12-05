@@ -17,7 +17,7 @@ InitializationMode = Literal[
     "stage2-checkpoint",
 ]
 
-WakeCodebookEstimator = Literal["sampled", "analytic"]
+WakeCodebookEstimator = Literal["sampled", "analytic", "disabled"]
 CodebookUpdateMode = Literal["gradient", "online-moments"]
 
 
@@ -142,8 +142,15 @@ class ExperimentOptions:
                 "codebook_shrinkage_strength must be finite and nonnegative."
             )
 
-        if self.wake_codebook_estimator not in {"sampled", "analytic"}:
-            raise ValueError("Invalid Wake codebook estimator.")
+        if self.wake_codebook_estimator not in {
+            "sampled",
+            "analytic",
+            "disabled",
+        }:
+            raise ValueError(
+                "wake_codebook_estimator must be "
+                "'sampled', 'analytic', or 'disabled'."
+            )
 
         if self.codebook_update not in {"gradient", "online-moments"}:
             raise ValueError("Invalid codebook update mode.")

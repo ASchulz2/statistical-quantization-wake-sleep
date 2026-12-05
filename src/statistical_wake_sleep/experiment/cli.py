@@ -251,13 +251,6 @@ def build_parser() -> argparse.ArgumentParser:
         default=options_defaults.stage2_checkpoint,
         help="Stage 2 best-MI checkpoint used to initialize Stage 3.",
     )
-
-    parser.add_argument(
-        "--wake-codebook-estimator",
-        choices=("sampled", "analytic"),
-        default=options_defaults.wake_codebook_estimator,
-        help="Wake codebook estimator, independent of initialization.",
-    )
     parser.add_argument(
         "--codebook-update",
         choices=("gradient", "online-moments"),
@@ -281,6 +274,12 @@ def build_parser() -> argparse.ArgumentParser:
         type=positive_float,
         default=options_defaults.online_moments_variance_epsilon,
         help="Positive variance margin above the codebook variance floor.",
+    )
+    parser.add_argument(
+        "--wake-codebook-estimator",
+        choices=("sampled", "analytic", "disabled"),
+        default=options_defaults.wake_codebook_estimator,
+        help="Wake codebook estimator: sampled, analytic, or disabled.",
     )
 
     return parser

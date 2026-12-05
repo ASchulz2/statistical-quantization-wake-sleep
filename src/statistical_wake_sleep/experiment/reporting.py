@@ -121,6 +121,28 @@ def print_epoch_metrics(
         "  KL(q_bar(K) || p_pi(K)):    "
         f"{validation_metrics.aggregate_posterior_prior_kl_nats:.4f} nats"
     )
+    if validation_metrics.recognition_posterior_mean_rms is not None:
+        print("\nRecognition posterior variance")
+        print(
+            "  Posterior mean RMS:        "
+            f"{validation_metrics.recognition_posterior_mean_rms:.4f}"
+        )
+        print(
+            "  Within-component variance:"
+            f" {validation_metrics.recognition_within_component_variance_mean:.4f}"
+        )
+        print(
+            "  Between-observation variance:"
+            f" {validation_metrics.recognition_between_observation_variance_mean:.4f}"
+        )
+        print(
+            "  Total posterior variance:"
+            f" {validation_metrics.recognition_total_posterior_variance_mean:.4f}"
+        )
+        print(
+            "  Codebook mean RMS:         "
+            f"{validation_metrics.codebook_mean_rms:.4f}"
+        )
 
 
 def print_component_diagnostics(

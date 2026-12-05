@@ -43,6 +43,42 @@ def wake_objective(
 
     return -log_joint.mean()
 
+def wake_objective_without_codebook(
+    model: WakeSleepModel,
+    observations: Tensor,
+    generator: torch.Generator | None = None,
+    *,
+    posterior_parameters: tuple[Tensor, Tensor, Tensor] | None = None,
+) -> Tensor:
+    """Compute Wake loss without the Gaussian codebook log-density.
+
+    The categorical prior and decoder likelihood remain part of the
+    objective. Recognition parameters can be reused from an earlier
+    posterior evaluation.
+    """
+    with torch.no_grad():
+        if posterior_parameters is None:
+            posterior_parameters = model.recognition(observations)
+
+        logits, posterior_means, posterior_variances = posterior_parameters
+
+        component_indices, latent_vectors = (
+            model.recognition.sample_from_parameters(
+                logits,
+                posterior_means,
+                posterior_variances,
+                generator=generator,
+            )
+        )
+
+    log_prior = model.generative.codebook.log_prior(component_indices)
+
+    log_observation = model.generative.decoder.log_prob(
+        observations,
+        latent_vectors,
+    )
+
+    return -(log_prior + log_observation).mean()
 
 def expected_codebook_log_prob(
     codebook: StatisticalCodebook,

@@ -2,7 +2,11 @@ import pytest
 import torch
 
 from statistical_wake_sleep.models import WakeSleepModel
-from statistical_wake_sleep.objectives import sleep_objective, wake_objective
+from statistical_wake_sleep.objectives import (
+    sleep_objective,
+    wake_objective,
+    wake_objective_without_codebook,
+)
 
 
 @pytest.fixture
@@ -117,3 +121,57 @@ def test_sleep_objective_rejects_nonpositive_batch_size(model, batch_size):
 def test_sleep_objective_rejects_noninteger_batch_size(model, batch_size):
     with pytest.raises(TypeError, match="batch_size must be an integer"):
         sleep_objective(model, batch_size)
+
+def test_wake_objective_without_codebook_matches_manual_calculation(
+    model,
+    observations,
+):
+    actual_generator = torch.Generator().manual_seed(7)
+    expected_generator = torch.Generator().manual_seed(7)
+
+    with torch.no_grad():
+        posterior_parameters = model.recognition(observations)
+
+        indices, latent = model.recognition.sample_from_parameters(
+            *posterior_parameters,
+            generator=expected_generator,
+        )
+
+    expected = -(
+        model.generative.codebook.log_prior(indices)
+        + model.generative.decoder.log_prob(observations, latent)
+    ).mean()
+
+    actual = wake_objective_without_codebook(
+        model,
+        observations,
+        generator=actual_generator,
+    )
+
+    torch.testing.assert_close(actual, expected)
+
+
+def test_wake_objective_without_codebook_excludes_gaussian_gradients(
+    model,
+    observations,
+):
+    model.zero_grad(set_to_none=True)
+
+    loss = wake_objective_without_codebook(model, observations)
+    loss.backward()
+
+    codebook = model.generative.codebook
+
+    assert codebook.logits.grad is not None
+    assert codebook.means.grad is None
+    assert codebook.raw_variances.grad is None
+
+    assert all(
+        parameter.grad is not None
+        for parameter in model.generative.decoder.parameters()
+    )
+
+    assert all(
+        parameter.grad is None
+        for parameter in model.recognition_parameters()
+    )
