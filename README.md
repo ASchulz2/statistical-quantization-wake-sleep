@@ -28,10 +28,12 @@ If you are new to the repository, begin with the probabilistic model below, then
 - **Model:** a joint discrete–continuous latent-variable generative model.
 - **Codebook:** $M$ component-specific diagonal Gaussian distributions.
 - **Learning:** alternating Wake and Sleep updates with separate generative and recognition parameter groups.
+- **Wake estimator:** sampled, analytic, or disabled Gaussian codebook contribution.
 - **Codebook optimization:** gradient-based or online responsibility-weighted moment updates.
 - **Optional regularization:** mutual-information regularization of categorical assignments.
 - **Dataset:** MNIST, with dynamic binarization for training and deterministic binarization for validation and test.
 - **Experiment support:** initialization strategies, checkpoint selection, resumable training, metrics, CSV diagnostics, and plots.
+
 
 ## Probabilistic model
 
@@ -198,14 +200,15 @@ and
 
 The coefficient $\beta\geq 0$ controls the regularization strength. With $\beta=0$, this additional term is disabled.
 
-### Sampled and analytic Wake codebook estimators
+### Sampled, analytic, and disabled Wake codebook estimators
 
-Two estimators are implemented for the codebook contribution to the Wake objective:
+Three modes are implemented for the Gaussian codebook contribution to the Wake objective:
 
-- **Sampled:** evaluates the codebook log density at sampled categorical and continuous latent variables.
-- **Analytic:** integrates the codebook log density over the recognition posterior, conditional on its categorical responsibilities and component-conditioned Gaussian parameters.
+- **Sampled:** evaluates the Gaussian codebook log density at sampled categorical and continuous latent variables.
+- **Analytic:** integrates the Gaussian codebook log density over the recognition posterior, conditional on its categorical responsibilities and component-conditioned Gaussian parameters.
+- **Disabled:** omits the Gaussian codebook log density from the Wake objective. The categorical prior and decoder likelihood remain part of the objective.
 
-For a batch of size $B$, define
+For a batch of size \(B\), define
 
 ```math
 r_{nk}=q_\phi(k\mid x_n),
@@ -240,11 +243,32 @@ r_{nk}
 \end{aligned}
 ```
 
-This removes sampling variance from the codebook contribution. The categorical-prior and decoder contributions remain sampled, so this is a partially Rao–Blackwellized Wake estimator rather than a fully analytic Wake objective.
+The analytic estimator removes sampling variance from the codebook contribution. The categorical-prior and decoder contributions remain sampled, so this is a partially Rao–Blackwellized Wake estimator rather than a fully analytic Wake objective.
 
-The estimator is an independent experiment choice: it can be used with any supported initialization mode. It is also independent of the codebook update strategy described below. When online moment updates are selected, the codebook means and variances are frozen with respect to gradient optimization; the analytic expectation remains available as part of the Wake objective, but does not create codebook parameter gradients.
+With the disabled estimator, the Wake objective instead uses
 
-**Objective interpretation.** The implemented Wake loss is based on the sampled complete-data objective. It is not an exact marginal-likelihood objective and should not be described as an unbiased estimator of the marginal-likelihood gradient.
+```math
+\begin{aligned}
+\mathcal{L}_{\mathrm{W,no\text{-}cb}}
+=
+-\mathbb{E}_{\substack{x\sim p_{\mathrm{data}}\\
+(k,z)\sim q_\phi(k,z\mid x)}}
+\left[
+\log p_\pi(k)
++
+\log p_\theta(x\mid z)
+\right].
+\end{aligned}
+```
+
+**Important distinction:** disabling the Wake codebook contribution does not disable the Gaussian codebook itself. Its update behavior is controlled independently by the codebook update strategy.
+
+- With `online-moments`, the Gaussian codebook continues to update from recognition-posterior sufficient statistics, even when the Wake codebook estimator is disabled.
+- With `gradient`, disabling the codebook contribution removes its Gaussian log-density gradient from the Wake objective. Consequently, the Gaussian codebook receives no such gradient-based update.
+
+The estimator is independent of the initialization strategy and the codebook update strategy.
+
+**Objective interpretation.** The implemented Wake loss is based on the sampled complete-data objective or its partially Rao–Blackwellized variant. It is not an exact marginal-likelihood objective and should not be described as an unbiased estimator of the marginal-likelihood gradient.
 
 ## Implementation
 
@@ -470,7 +494,7 @@ The main options are:
 | --codebook-warmup-checkpoint | Configured path | Recognition warm-up checkpoint for posterior-codebook initialization |
 | --codebook-shrinkage-strength | 10.0 | Shrinkage pseudo-count for posterior moments |
 | --stage2-checkpoint | Configured path | Stage 2 checkpoint used for Stage 3 initialization |
-| --wake-codebook-estimator | sampled | sampled or analytic, independent of initialization |
+| --wake-codebook-estimator | sampled | sampled, analytic, or disabled; independent of initialization and codebook update strategy
 | --codebook-update | gradient | gradient or online-moments |
 | --online-moments-decay | 0.99 | EMA decay per reference batch |
 | --online-moments-min-effective-mass | 1.0 | Minimum decayed responsibility mass for updating a component |
@@ -486,6 +510,12 @@ ws-train --initialization random --wake-codebook-estimator analytic --epochs 20
 
 ```powershell
 ws-train --initialization random --codebook-update online-moments --wake-codebook-estimator analytic --online-moments-decay 0.99 --online-moments-min-effective-mass 1.0 --epochs 20
+```
+
+### Example: online codebook moments with disabled Wake estimation
+
+```powershell
+ws-train --initialization random --codebook-update online-moments --wake-codebook-estimator disabled --epochs 20
 ```
 
 ### Example: recognition-only initialization
@@ -548,7 +578,13 @@ Downloaded data and local checkpoints are intended to remain outside version con
 
 ## Evaluation and diagnostics
 
-Validation reports the Monte Carlo Wake loss and reconstruction negative log likelihood (NLL), using samples from the recognition posterior.
+Validation computes the Wake loss using the selected codebook estimator:
+
+- **Sampled:** Monte Carlo estimate of the complete-data Wake objective.
+- **Analytic:** analytic expectation of the Gaussian codebook contribution, with the remaining contributions estimated using posterior samples.
+- **Disabled:** Wake objective without the Gaussian codebook log-density contribution.
+
+The reconstruction negative log likelihood (NLL) is evaluated using posterior latent samples.
 
 Categorical and codebook diagnostics include:
 
@@ -556,9 +592,19 @@ Categorical and codebook diagnostics include:
 - Aggregate posterior entropy and perplexity.
 - Hard component assignments and component utilization.
 - Prior entropy and prior perplexity.
-- Mutual information $I_q(X;K)$.
-- Divergence $D_{\mathrm{KL}}(\bar q(K)\Vert p_\pi(K))$.
+- Mutual information \(I_q(X;K)\).
+- Divergence \(D_{\mathrm{KL}}(\bar q(K)\Vert p_\pi(K))\).
 - Minimum, mean, and maximum codebook variances.
+
+Recognition-posterior variance diagnostics provide additional information about the continuous latent representation:
+
+- **Posterior mean RMS:** root-mean-square magnitude of the recognition posterior means.
+- **Within-component variance:** average conditional variance within recognition Gaussian components.
+- **Between-observation variance:** variation associated with posterior means across observations.
+- **Total posterior variance:** combined within-component and between-observation variance.
+- **Codebook mean RMS:** root-mean-square magnitude of the Gaussian codebook means.
+
+Per-component variance decomposition values are also stored in the experiment history. These diagnostics help distinguish uncertainty within individual recognition distributions from variation in their means across observations.
 
 The validation Wake loss is not a marginal log likelihood. The reconstruction NLL is evaluated using posterior latent samples and should not be interpreted as an exact marginal data likelihood.
 
