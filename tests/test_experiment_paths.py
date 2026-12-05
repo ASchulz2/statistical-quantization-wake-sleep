@@ -73,7 +73,7 @@ def test_online_moments_hyperparameters_are_part_of_experiment_path():
     paths = ExperimentPaths.create(options, ExperimentSettings())
 
     assert paths.checkpoint_dir.name == (
-        "mnist_ws_seed42_codebook_online_d0p95_mass2_vareps1e-05"
+        "mnist_ws_seed42_codebook_online_bs128_d0p95_mass2_vareps1e-05"
     )
 
 

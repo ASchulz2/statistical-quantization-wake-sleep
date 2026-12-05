@@ -63,8 +63,8 @@ class ExperimentPaths:
                 .replace(".", "p")
             )
             name += (
-                f"_codebook_online_d{decay}"
-                f"_mass{min_mass}_vareps{variance_epsilon}"
+                f"_codebook_online_bs{settings.batch_size}"
+                f"_d{decay}_mass{min_mass}_vareps{variance_epsilon}"
             )
 
         return cls(checkpoint_dir=root / name)
