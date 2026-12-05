@@ -90,8 +90,8 @@ def test_online_moments_use_batch_size_adjusted_ema_decay():
 
     batch_decay = 0.81 ** 0.5
     expected_mass = (
-        batch_decay * torch.tensor([1.0, 0.0])
-        + (1.0 - batch_decay) * torch.tensor([0.0, 1.0])
+        batch_decay * torch.tensor([2.0, 0.0])
+        + torch.tensor([0.0, 1.0])
     )
     torch.testing.assert_close(
         updater._mass_ema,

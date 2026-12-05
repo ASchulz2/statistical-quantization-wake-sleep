@@ -10,10 +10,10 @@ from statistical_wake_sleep.models.codebook import StatisticalCodebook
 
 
 class OnlineCodebookMomentUpdater:
-    """Track responsibility-weighted posterior moments with exponential averages.
+    """Track exponentially decayed responsibility-weighted posterior moments.
 
-    The updater maintains estimates of E[r_k], E[r_k m_k], and
-    E[r_k (s_k^2 + m_k^2)] over mini-batches. Their ratios give the component
+    The updater maintains decayed sums of r_k, r_k m_k, and
+    r_k (s_k^2 + m_k^2) over mini-batches. Their ratios give the component
     means and diagonal variances of the aggregate recognition posterior.
     """
 
@@ -128,12 +128,14 @@ class OnlineCodebookMomentUpdater:
         ):
             raise ValueError("Each responsibility row must sum to one.")
 
-        # Normalize by batch size so partial final batches are comparable.
-        batch_mass = weights.mean(dim=0)
-        batch_first = (weights.unsqueeze(-1) * means).mean(dim=0)
+        # Accumulate decayed sufficient-statistic sums. Their ratios give
+        # component moments, while the responsibility sum is directly
+        # interpretable as effective assignment mass in the EMA window.
+        batch_mass = weights.sum(dim=0)
+        batch_first = (weights.unsqueeze(-1) * means).sum(dim=0)
         batch_second = (
             weights.unsqueeze(-1) * (variances + means.square())
-        ).mean(dim=0)
+        ).sum(dim=0)
 
         # Decay is specified per reference batch. A smaller final batch
         # therefore has proportionally less influence on the EMA.
@@ -152,27 +154,14 @@ class OnlineCodebookMomentUpdater:
             ):
                 raise RuntimeError("Online moment state is incomplete.")
 
-            self._mass_ema.mul_(batch_decay).add_(
-                batch_mass,
-                alpha=1.0 - batch_decay,
-            )
-            self._first_moment_ema.mul_(batch_decay).add_(
-                batch_first,
-                alpha=1.0 - batch_decay,
-            )
-            self._second_moment_ema.mul_(batch_decay).add_(
-                batch_second,
-                alpha=1.0 - batch_decay,
-            )
+            self._mass_ema.mul_(batch_decay).add_(batch_mass)
+            self._first_moment_ema.mul_(batch_decay).add_(batch_first)
+            self._second_moment_ema.mul_(batch_decay).add_(batch_second)
 
         self.num_updates += 1
 
-        # Approximate assignments in the EMA memory horizon.
-        effective_mass = (
-            self._mass_ema
-            * self.reference_batch_size
-            / max(1.0 - self.decay, torch.finfo(torch.float64).eps)
-        )
+        # The decayed responsibility sum is the effective component mass.
+        effective_mass = self._mass_ema
         safe_mass = self._mass_ema.clamp_min(
             torch.finfo(torch.float64).tiny
         )
