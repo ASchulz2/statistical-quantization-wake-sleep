@@ -146,8 +146,10 @@ def test_online_moment_state_round_trip_preserves_next_update():
     source.update(source_codebook, responsibilities, means, variances)
     target.load_state_dict(source.state_dict(), target_codebook)
 
+    target_mass_before = target._mass_ema.clone()
     next_means = means + 0.5
     source.update(source_codebook, responsibilities, next_means, variances)
+    torch.testing.assert_close(target._mass_ema, target_mass_before)
     target.update(target_codebook, responsibilities, next_means, variances)
 
     torch.testing.assert_close(source_codebook.means, target_codebook.means)

@@ -218,17 +218,17 @@ class OnlineCodebookMomentUpdater:
             "variance_epsilon": self.variance_epsilon,
             "num_updates": self.num_updates,
             "mass_ema": (
-                None if self._mass_ema is None else self._mass_ema.detach().cpu()
+                None if self._mass_ema is None else self._mass_ema.detach().cpu().clone()
             ),
             "first_moment_ema": (
                 None
                 if self._first_moment_ema is None
-                else self._first_moment_ema.detach().cpu()
+                else self._first_moment_ema.detach().cpu().clone()
             ),
             "second_moment_ema": (
                 None
                 if self._second_moment_ema is None
-                else self._second_moment_ema.detach().cpu()
+                else self._second_moment_ema.detach().cpu().clone()
             ),
         }
 
@@ -293,13 +293,13 @@ class OnlineCodebookMomentUpdater:
             raise ValueError("Online moment mass must be nonnegative.")
 
         device = codebook.means.device
-        self._mass_ema = mass.detach().to(device=device, dtype=torch.float64)
+        self._mass_ema = mass.detach().to(device=device, dtype=torch.float64).clone()
         self._first_moment_ema = first.detach().to(
             device=device,
             dtype=torch.float64,
-        )
+        ).clone()
         self._second_moment_ema = second.detach().to(
             device=device,
             dtype=torch.float64,
-        )
+        ).clone()
         self.num_updates = num_updates
