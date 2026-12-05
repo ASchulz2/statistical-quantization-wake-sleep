@@ -209,13 +209,16 @@ def test_training_config_rejects_invalid_codebook_estimator(estimator):
         TrainingConfig(wake_codebook_estimator=estimator)
 
 
+@pytest.mark.parametrize("estimator", ["sampled", "analytic"])
 def test_train_step_with_online_moment_codebook_update(
     model,
     observations,
+    estimator,
 ):
     config = TrainingConfig(
         epochs=1,
         learning_rate=1e-3,
+        wake_codebook_estimator=estimator,
         codebook_update="online-moments",
         online_moments_decay=0.0,
         online_moments_min_effective_mass=0.1,

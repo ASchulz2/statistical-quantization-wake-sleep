@@ -116,6 +116,29 @@ def test_factory_allows_analytic_estimator_with_random_initialization(monkeypatc
     assert components.experiment_config["wake_codebook_estimator"] == "analytic"
 
 
+def test_factory_wires_online_moments_and_analytic_wake_together(monkeypatch):
+    install_fake_data(monkeypatch)
+
+    components = factory.create_experiment_components(
+        ExperimentOptions(
+            initialization="random",
+            wake_codebook_estimator="analytic",
+            codebook_update="online-moments",
+            online_moments_decay=0.95,
+            online_moments_min_effective_mass=2.0,
+            online_moments_variance_epsilon=1e-5,
+        ),
+        make_settings(),
+    )
+
+    config = components.trainer.config
+    assert config.wake_codebook_estimator == "analytic"
+    assert config.codebook_update == "online-moments"
+    assert config.online_moments_decay == 0.95
+    assert config.online_moments_min_effective_mass == 2.0
+    assert config.online_moments_variance_epsilon == 1e-5
+
+
 def test_factory_applies_stage1_initialization(monkeypatch):
     install_fake_data(monkeypatch)
 
