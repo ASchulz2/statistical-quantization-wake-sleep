@@ -109,6 +109,17 @@ def parse_arguments() -> argparse.Namespace:
         ),
     )
 
+    parser.add_argument(
+        "--initialization",
+        choices=("random", "stage1", "pixel-bias", "recognition-only"),
+        default="random",
+        help=(
+            "Initialization strategy: random baseline, full Stage 1 "
+            "decoder and recognition initialization, or pixel-bias-only "
+            "initialization (default: random)."
+        ),
+    )
+
     return parser.parse_args()
 
 
@@ -326,6 +337,12 @@ def main() -> None:
             f"{args.mutual_information_weight:g}".replace(".", "p")
         )
         experiment_name += f"_mi_{weight_label}"
+    if args.initialization == "stage1":
+        experiment_name += "_init_stage1"
+    elif args.initialization == "pixel-bias":
+        experiment_name += "_init_pixel_bias"
+    elif args.initialization == "recognition-only":
+        experiment_name += "_init_recognition_only"
 
     checkpoint_dir = Path("checkpoints") / experiment_name
 
@@ -399,6 +416,42 @@ def main() -> None:
         learnable_prior=prior_is_learnable
     )
 
+    if args.initialization == "stage1":
+        model.initialize_stage1(data.pixel_means)
+
+        print("\nApplied Stage 1 initialization")
+        print(
+            "  Pixel mean range:          "
+            f"{data.pixel_means.min().item():.4f} / "
+            f"{data.pixel_means.max().item():.4f}"
+        )
+        print(
+            "  Mean initial decoder bias: "
+            f"{model.generative.decoder.network[-1].bias.mean().item():.4f}"
+        )
+    elif args.initialization == "pixel-bias":
+        model.initialize_pixel_bias(data.pixel_means)
+
+        print("\nApplied pixel-bias initialization")
+
+        print(
+            "  Pixel mean range:          "
+            f"{data.pixel_means.min().item():.4f} / "
+            f"{data.pixel_means.max().item():.4f}"
+        )
+        print(
+            "  Mean initial decoder bias: "
+            f"{model.generative.decoder.network[-1].bias.mean().item():.4f}"
+        )
+    elif args.initialization == "recognition-only":
+        model.initialize_recognition_only()
+
+        print("\nApplied recognition-only initialization")
+        print("  Recognition head weight std: 0.01")
+        print("  Decoder: unchanged")
+        print("  Statistical codebook: unchanged")
+        print("  Categorical prior: unchanged")
+
     trainer = WakeSleepTrainer(
         model,
         TrainingConfig(
@@ -428,6 +481,7 @@ def main() -> None:
         "device": str(trainer.device),
         "categorical_prior": args.categorical_prior,
         "mutual_information_weight": args.mutual_information_weight,
+        "initialization": args.initialization,
     }
 
     validation_history: list[dict] = []
@@ -451,11 +505,19 @@ def main() -> None:
 
         saved_extra_state = checkpoint_info["extra_state"]
 
-        if saved_extra_state.get("experiment_config") != experiment_config:
+        saved_experiment_config = dict(
+            saved_extra_state.get("experiment_config", {})
+        )
+
+        # Older checkpoints predate the explicit initialization setting.
+        saved_experiment_config.setdefault("initialization", "random")
+
+        if saved_experiment_config != experiment_config:
             raise ValueError(
                 "The current experiment configuration differs from the "
                 "checkpoint. Restore the original configuration before resuming."
             )
+        
         best_validation_mutual_information = float(
             saved_extra_state.get(
                 "best_validation_mutual_information",

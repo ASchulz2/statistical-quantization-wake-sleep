@@ -80,3 +80,122 @@ def test_decoder_rejects_invalid_dimensions():
 
     with pytest.raises(ValueError):
         BernoulliDecoder(latent_dim=2, hidden_dims=())
+
+def test_decoder_initialization_uses_pixel_frequency_logits():
+    decoder = BernoulliDecoder(
+        latent_dim=2,
+        observation_dim=4,
+        hidden_dims=(8,),
+    )
+    pixel_means = torch.tensor([0.0, 0.25, 0.75, 1.0])
+
+    decoder.initialize_from_pixel_means(pixel_means)
+
+    expected_bias = torch.logit(pixel_means.clamp(1e-4, 1.0 - 1e-4))
+
+    torch.testing.assert_close(
+        decoder.network[-1].bias,
+        expected_bias,
+    )
+
+def test_decoder_initialization_keeps_small_nonzero_output_weights():
+    decoder = BernoulliDecoder(
+        latent_dim=2,
+        observation_dim=4,
+        hidden_dims=(8,),
+    )
+
+    decoder.initialize_from_pixel_means(torch.full((4,), 0.5))
+
+    output_weights = decoder.network[-1].weight
+
+    assert torch.isfinite(output_weights).all()
+    assert torch.count_nonzero(output_weights) > 0
+    assert output_weights.std().item() < 0.01
+
+def test_decoder_initialization_rejects_invalid_pixel_means():
+    decoder = BernoulliDecoder(
+        latent_dim=2,
+        observation_dim=4,
+        hidden_dims=(8,),
+    )
+
+    with pytest.raises(ValueError, match="shape"):
+        decoder.initialize_from_pixel_means(torch.zeros(3))
+
+    with pytest.raises(ValueError, match="finite"):
+        decoder.initialize_from_pixel_means(
+            torch.tensor([0.1, 0.2, float("nan"), 0.4])
+        )
+
+    with pytest.raises(ValueError, match=r"\[0, 1\]"):
+        decoder.initialize_from_pixel_means(
+            torch.tensor([0.1, 0.2, -0.1, 0.4])
+        )
+
+def test_decoder_initialization_rejects_invalid_parameters():
+    decoder = BernoulliDecoder(
+        latent_dim=2,
+        observation_dim=4,
+        hidden_dims=(8,),
+    )
+    pixel_means = torch.full((4,), 0.5)
+
+    with pytest.raises(ValueError, match="epsilon"):
+        decoder.initialize_from_pixel_means(pixel_means, epsilon=0.5)
+
+    with pytest.raises(ValueError, match="output_weight_std"):
+        decoder.initialize_from_pixel_means(
+            pixel_means,
+            output_weight_std=0.0,
+        )
+
+def test_initialize_output_bias_from_pixel_means_preserves_weights():
+    decoder = BernoulliDecoder(latent_dim=2, observation_dim=4)
+
+    original_parameters = {
+        name: parameter.detach().clone()
+        for name, parameter in decoder.named_parameters()
+    }
+
+    pixel_means = torch.tensor([0.0, 0.25, 0.5, 0.75])
+    epsilon = 1e-4
+
+    decoder.initialize_output_bias_from_pixel_means(
+        pixel_means,
+        epsilon=epsilon,
+    )
+
+    expected_bias = torch.logit(
+        pixel_means.clamp(epsilon, 1.0 - epsilon)
+    )
+
+    assert torch.allclose(
+        decoder.network[-1].bias,
+        expected_bias,
+    )
+
+    for name, parameter in decoder.named_parameters():
+        if name == "network.4.bias":
+            continue
+
+        assert torch.equal(parameter, original_parameters[name])
+
+
+def test_initialize_output_bias_rejects_invalid_pixel_means():
+    decoder = BernoulliDecoder(latent_dim=2, observation_dim=4)
+
+    with pytest.raises(ValueError, match="one-dimensional"):
+        decoder.initialize_output_bias_from_pixel_means(
+            torch.zeros(2, 2)
+        )
+
+    with pytest.raises(ValueError, match="match the decoder output"):
+        decoder.initialize_output_bias_from_pixel_means(
+            torch.zeros(3)
+        )
+
+    with pytest.raises(ValueError, match=r"\[0, 1\]"):
+        decoder.initialize_output_bias_from_pixel_means(
+            torch.tensor([0.0, 0.25, 0.5, 1.5])
+        )

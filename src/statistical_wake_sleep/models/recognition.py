@@ -93,6 +93,32 @@ class RecognitionModel(nn.Module):
         nn.init.zeros_(self.raw_variance_head.weight)
         nn.init.constant_(self.raw_variance_head.bias, raw_initial)
 
+    @torch.no_grad()
+    def initialize_heads(self, *, weight_std: float = 1e-2) -> None:
+        """Initialize categorical and Gaussian-mean heads conservatively.
+
+        Zero biases give uniform categorical logits and zero Gaussian means
+        at zero encoder features. Small, nonzero weights retain input
+        dependence and allow gradients to reach the shared encoder.
+        The variance head is deliberately left unchanged.
+        """
+        if not math.isfinite(weight_std) or weight_std <= 0.0:
+            raise ValueError("weight_std must be finite and positive.")
+
+        nn.init.normal_(
+            self.component_head.weight,
+            mean=0.0,
+            std=weight_std,
+        )
+        nn.init.zeros_(self.component_head.bias)
+
+        nn.init.normal_(
+            self.mean_head.weight,
+            mean=0.0,
+            std=weight_std,
+        )
+        nn.init.zeros_(self.mean_head.bias)
+
     def forward(
         self,
         x: torch.Tensor,

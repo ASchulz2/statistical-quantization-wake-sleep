@@ -16,12 +16,10 @@ def model() -> RecognitionModel:
         hidden_dims=(16, 8),
     )
 
-
 @pytest.fixture
 def batch() -> torch.Tensor:
     torch.manual_seed(123)
     return torch.rand(5, 12)
-
 
 def test_forward_shapes(model, batch):
     logits, means, variances = model(batch)
@@ -29,7 +27,6 @@ def test_forward_shapes(model, batch):
     assert logits.shape == (5, 4)
     assert means.shape == (5, 4, 2)
     assert variances.shape == (5, 4, 2)
-
 
 def test_single_observation_shapes(model):
     x = torch.rand(12)
@@ -40,7 +37,6 @@ def test_single_observation_shapes(model):
     assert means.shape == (4, 2)
     assert variances.shape == (4, 2)
 
-
 def test_component_probabilities_are_normalized(model, batch):
     probabilities = model.component_probs(batch)
 
@@ -50,7 +46,6 @@ def test_component_probabilities_are_normalized(model, batch):
         torch.ones(5),
     )
 
-
 def test_variances_are_positive_and_initialized_correctly(model, batch):
     _, _, variances = model(batch)
 
@@ -59,7 +54,6 @@ def test_variances_are_positive_and_initialized_correctly(model, batch):
         variances,
         torch.ones_like(variances),
     )
-
 
 def test_categorical_log_prob_matches_log_softmax(model, batch):
     logits, _, _ = model(batch)
@@ -73,12 +67,10 @@ def test_categorical_log_prob_matches_log_softmax(model, batch):
 
     torch.testing.assert_close(actual, expected)
 
-
 def test_categorical_log_prob_supports_scalar_index(model, batch):
     actual = model.log_prob_component(batch, 2)
 
     assert actual.shape == (5,)
-
 
 def test_sample_components_has_correct_shape_and_range(model, batch):
     indices = model.sample_components(batch)
@@ -87,7 +79,6 @@ def test_sample_components_has_correct_shape_and_range(model, batch):
     assert indices.dtype == torch.long
     assert torch.all((indices >= 0) & (indices < 4))
 
-
 def test_sample_given_components_has_correct_shape(model, batch):
     indices = torch.tensor([0, 1, 2, 3, 1])
 
@@ -95,13 +86,11 @@ def test_sample_given_components_has_correct_shape(model, batch):
 
     assert latent.shape == (5, 2)
 
-
 def test_sample_returns_expected_shapes(model, batch):
     indices, latent = model.sample(batch)
 
     assert indices.shape == (5,)
     assert latent.shape == (5, 2)
-
 
 def test_sampling_is_reproducible_with_generator(model, batch):
     generator_a = torch.Generator().manual_seed(42)
@@ -112,7 +101,6 @@ def test_sampling_is_reproducible_with_generator(model, batch):
 
     torch.testing.assert_close(indices_a, indices_b)
     torch.testing.assert_close(latent_a, latent_b)
-
 
 def test_component_log_probs_match_diagonal_gaussian_formula(model, batch):
     _, means, variances = model(batch)
@@ -130,7 +118,6 @@ def test_component_log_probs_match_diagonal_gaussian_formula(model, batch):
     assert actual.shape == (5, 4)
     torch.testing.assert_close(actual, expected)
 
-
 def test_selected_component_log_prob_matches_full_density(model, batch):
     indices = torch.tensor([0, 1, 2, 3, 1])
     latent = torch.randn(5, 2)
@@ -145,7 +132,6 @@ def test_selected_component_log_prob_matches_full_density(model, batch):
 
     torch.testing.assert_close(selected, expected)
 
-
 def test_scalar_component_index_broadcasts(model, batch):
     latent = torch.randn(5, 2)
 
@@ -153,7 +139,6 @@ def test_scalar_component_index_broadcasts(model, batch):
     expected = model.component_log_probs(batch, latent)[:, 2]
 
     torch.testing.assert_close(selected, expected)
-
 
 def test_reparameterized_sampling_supports_gradients(model, batch):
     indices = torch.tensor([0, 1, 2, 3, 1])
@@ -166,7 +151,6 @@ def test_reparameterized_sampling_supports_gradients(model, batch):
     assert model.raw_variance_head.weight.grad is not None
     assert torch.isfinite(model.mean_head.weight.grad).all()
     assert torch.isfinite(model.raw_variance_head.weight.grad).all()
-
 
 def test_selected_component_density_only_updates_selected_head_outputs(
     model,
@@ -194,16 +178,13 @@ def test_selected_component_density_only_updates_selected_head_outputs(
             torch.zeros(2),
         )
 
-
 def test_invalid_observation_dimension_is_rejected(model):
     with pytest.raises(ValueError, match="final dimension"):
         model(torch.rand(5, 10))
 
-
 def test_invalid_latent_shape_is_rejected(model, batch):
     with pytest.raises(ValueError, match="Expected latent shape"):
         model.component_log_probs(batch, torch.rand(5, 3))
-
 
 def test_out_of_range_component_is_rejected(model, batch):
     with pytest.raises(ValueError, match="out of range"):
@@ -212,14 +193,12 @@ def test_out_of_range_component_is_rejected(model, batch):
     with pytest.raises(ValueError, match="out of range"):
         model.log_prob_component(batch, 4)
 
-
 def test_incompatible_component_indices_are_rejected(model, batch):
     with pytest.raises(ValueError, match="broadcastable"):
         model.sample_given_components(batch, torch.tensor([0, 1]))
 
     with pytest.raises(ValueError, match="broadcastable"):
         model.log_prob_component(batch, torch.tensor([0, 1]))
-
 
 def test_invalid_dimensions_are_rejected():
     with pytest.raises(ValueError):
@@ -239,3 +218,48 @@ def test_invalid_dimensions_are_rejected():
 
     with pytest.raises(ValueError):
         RecognitionModel(variance_floor=0.1, initial_variance=0.1)
+
+def test_head_initialization_is_conservative(model, batch):
+    model.initialize_heads(weight_std=1e-2)
+
+    logits, means, variances = model(batch)
+
+    # Categorical head starts close to uniform.
+    probabilities = torch.softmax(logits, dim=-1)
+    expected_probs = torch.full_like(probabilities, 1.0 / model.num_components)
+
+    assert torch.allclose(
+        probabilities,
+        expected_probs,
+        atol=1e-2,
+        rtol=0.0,
+    )
+
+    # Gaussian means start close to zero.
+    assert means.abs().max().item() < 0.1
+
+    # Existing unit-variance initialization is preserved.
+    torch.testing.assert_close(
+        variances,
+        torch.ones_like(variances),
+    )
+
+    # The heads have nonzero weights and zero biases.
+    assert torch.count_nonzero(model.component_head.weight) > 0
+    assert torch.count_nonzero(model.mean_head.weight) > 0
+
+    torch.testing.assert_close(
+        model.component_head.bias,
+        torch.zeros_like(model.component_head.bias),
+    )
+    torch.testing.assert_close(
+        model.mean_head.bias,
+        torch.zeros_like(model.mean_head.bias),
+    )
+
+def test_head_initialization_rejects_invalid_weight_std(model):
+    with pytest.raises(ValueError, match="weight_std"):
+        model.initialize_heads(weight_std=0.0)
+
+    with pytest.raises(ValueError, match="weight_std"):
+        model.initialize_heads(weight_std=float("nan"))

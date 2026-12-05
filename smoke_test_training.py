@@ -1,5 +1,6 @@
 
 import math
+
 import torch
 
 from statistical_wake_sleep.config import TrainingConfig

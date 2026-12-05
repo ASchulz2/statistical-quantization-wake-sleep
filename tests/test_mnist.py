@@ -202,3 +202,51 @@ def test_mnist_config_rejects_invalid_worker_count():
 def test_mnist_config_rejects_invalid_pin_memory():
     with pytest.raises(TypeError, match="pin_memory"):
         MNISTConfig(pin_memory="yes")
+
+def test_pixel_means_use_raw_training_split(monkeypatch, tmp_path):
+    monkeypatch.setattr(mnist.datasets, "MNIST", TinyMNIST)
+
+    loaders = create_mnist_dataloaders(
+        MNISTConfig(
+            data_dir=tmp_path,
+            validation_fraction=0.2,
+            seed=42,
+            download=False,
+            pin_memory=False,
+        )
+    )
+
+    train_indices = loaders.train.dataset.dataset.indices
+
+    expected_mean = sum(
+        (index + 1) / 11.0
+        for index in train_indices
+    ) / len(train_indices)
+
+    expected = torch.full((784,), expected_mean)
+
+    assert loaders.pixel_means.shape == (784,)
+    torch.testing.assert_close(loaders.pixel_means, expected)
+
+def test_pixel_mean_estimation_does_not_consume_global_rng(
+    monkeypatch,
+    tmp_path,
+):
+    monkeypatch.setattr(mnist.datasets, "MNIST", TinyMNIST)
+
+    torch.manual_seed(1234)
+    expected = torch.rand(5)
+
+    torch.manual_seed(1234)
+
+    create_mnist_dataloaders(
+        MNISTConfig(
+            data_dir=tmp_path,
+            download=False,
+            pin_memory=False,
+        )
+    )
+
+    actual = torch.rand(5)
+
+    torch.testing.assert_close(actual, expected)

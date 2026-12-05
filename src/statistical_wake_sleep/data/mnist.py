@@ -122,6 +122,7 @@ class MNISTDataLoaders:
     train: DataLoader
     validation: DataLoader
     test: DataLoader
+    pixel_means: Tensor
 
 
 def create_mnist_dataloaders(
@@ -163,6 +164,40 @@ def create_mnist_dataloaders(
 
     training_subset = Subset(full_train_dataset, training_indices)
     validation_subset = Subset(full_train_dataset, validation_indices)
+
+    # Estimate Bernoulli pixel probabilities from the raw grayscale
+    # training images, before dynamic binarization.
+    pixel_mean_generator = torch.Generator().manual_seed(
+        config.seed + 4_000_000
+    )
+
+    pixel_mean_loader = DataLoader(
+        training_subset,
+        batch_size=config.batch_size,
+        shuffle=False,
+        num_workers=0,
+        generator=pixel_mean_generator,
+    )
+
+    pixel_sum: Tensor | None = None
+
+    for images, _ in pixel_mean_loader:
+        flattened_images = images.to(dtype=torch.float64).flatten(
+            start_dim=1
+        )
+        batch_sum = flattened_images.sum(dim=0)
+
+        if pixel_sum is None:
+            pixel_sum = batch_sum
+        else:
+            pixel_sum += batch_sum
+
+    if pixel_sum is None:
+        raise RuntimeError("Cannot estimate pixel means from an empty dataset.")
+
+    pixel_means = (
+        pixel_sum / len(training_subset)
+    ).to(dtype=torch.float32)
 
     training_dataset = DynamicBinarizationDataset(training_subset)
     validation_dataset = FixedBinarizationDataset(
@@ -220,4 +255,5 @@ def create_mnist_dataloaders(
         train=train_loader,
         validation=validation_loader,
         test=test_loader,
+        pixel_means=pixel_means,
     )

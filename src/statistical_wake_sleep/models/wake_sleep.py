@@ -62,6 +62,50 @@ class WakeSleepModel(nn.Module):
         self.latent_dim = latent_dim
         self.observation_dim = observation_dim
 
+    @torch.no_grad()
+    def initialize_stage1(
+        self,
+        pixel_means: torch.Tensor,
+        *,
+        decoder_epsilon: float = 1e-4,
+        decoder_output_weight_std: float = 1e-3,
+        recognition_weight_std: float = 1e-2,
+    ) -> None:
+        """Apply the Stage 1 decoder and recognition initialization."""
+        self.generative.decoder.initialize_from_pixel_means(
+            pixel_means,
+            epsilon=decoder_epsilon,
+            output_weight_std=decoder_output_weight_std,
+        )
+
+        self.recognition.initialize_heads(
+            weight_std=recognition_weight_std,
+        )
+
+    @torch.no_grad()
+    def initialize_pixel_bias(
+        self,
+        pixel_means: torch.Tensor,
+        *,
+        decoder_epsilon: float = 1e-4,
+    ) -> None:
+        """Initialize only the decoder output bias from empirical pixel means."""
+        self.generative.decoder.initialize_output_bias_from_pixel_means(
+            pixel_means,
+            epsilon=decoder_epsilon,
+        )
+
+    @torch.no_grad()
+    def initialize_recognition_only(
+        self,
+        *,
+        recognition_weight_std: float = 1e-2,
+    ) -> None:
+        """Initialize recognition heads without modifying the generative model."""
+        self.recognition.initialize_heads(
+            weight_std=recognition_weight_std,
+        )
+
     def sample_posterior(
         self,
         x: torch.Tensor,

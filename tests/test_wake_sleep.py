@@ -110,3 +110,103 @@ def test_generating_and_recognition_parameters_receive_gradients(
         parameter.grad is not None
         for parameter in model.recognition_parameters()
     )
+
+def test_stage1_initialization_updates_decoder_and_recognition(model, batch):
+    pixel_means = torch.linspace(0.1, 0.9, model.observation_dim)
+
+    model.initialize_stage1(pixel_means)
+
+    output_layer = model.generative.decoder.network[-1]
+
+    expected_bias = torch.logit(
+        pixel_means.clamp(1e-4, 1.0 - 1e-4)
+    )
+
+    torch.testing.assert_close(output_layer.bias, expected_bias)
+
+    # Recognition variances remain initialized to one.
+    _, means, variances = model.recognition(batch)
+
+    torch.testing.assert_close(
+        variances,
+        torch.ones_like(variances),
+    )
+
+    # The model remains operational after initialization.
+    indices, latent = model.sample_posterior(batch)
+
+    assert indices.shape == (batch.shape[0],)
+    assert latent.shape == (batch.shape[0], model.latent_dim)
+
+
+def test_stage1_initialization_does_not_change_codebook(model):
+    means_before = model.generative.codebook.means.detach().clone()
+    variances_before = model.generative.codebook.variances.detach().clone()
+
+    pixel_means = torch.full((model.observation_dim,), 0.5)
+    model.initialize_stage1(pixel_means)
+
+    torch.testing.assert_close(
+        model.generative.codebook.means,
+        means_before,
+    )
+    torch.testing.assert_close(
+        model.generative.codebook.variances,
+        variances_before,
+    )
+
+def test_pixel_bias_initialization_preserves_all_other_parameters(model):
+    original_parameters = {
+        name: parameter.detach().clone()
+        for name, parameter in model.named_parameters()
+    }
+
+    output_bias = model.generative.decoder.network[-1].bias
+    output_bias_id = id(output_bias)
+
+    pixel_means = torch.linspace(0.1, 0.9, model.observation_dim)
+
+    model.initialize_pixel_bias(pixel_means)
+
+    expected_bias = torch.logit(pixel_means)
+
+    torch.testing.assert_close(output_bias, expected_bias)
+
+    for name, parameter in model.named_parameters():
+        if id(parameter) == output_bias_id:
+            continue
+
+        assert torch.equal(parameter, original_parameters[name])
+
+def test_recognition_only_initialization_preserves_generative_parameters(
+    model,
+):
+    original_parameters = {
+        name: parameter.detach().clone()
+        for name, parameter in model.named_parameters()
+    }
+
+    model.initialize_recognition_only()
+
+    for name, parameter in model.named_parameters():
+        if name.startswith("generative."):
+            assert torch.equal(parameter, original_parameters[name])
+
+        elif not name.startswith(
+            (
+                "recognition.component_head.",
+                "recognition.mean_head.",
+            )
+        ):
+            assert torch.equal(parameter, original_parameters[name])
+
+    assert torch.all(model.recognition.component_head.bias == 0)
+    assert torch.all(model.recognition.mean_head.bias == 0)
+
+    assert torch.count_nonzero(
+        model.recognition.component_head.weight
+    ) > 0
+
+    assert torch.count_nonzero(
+        model.recognition.mean_head.weight
+    ) > 0
