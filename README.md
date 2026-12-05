@@ -28,6 +28,7 @@ If you are new to the repository, begin with the probabilistic model below, then
 - **Model:** a joint discrete–continuous latent-variable generative model.
 - **Codebook:** $M$ component-specific diagonal Gaussian distributions.
 - **Learning:** alternating Wake and Sleep updates with separate generative and recognition parameter groups.
+- **Codebook optimization:** gradient-based or online responsibility-weighted moment updates.
 - **Optional regularization:** mutual-information regularization of categorical assignments.
 - **Dataset:** MNIST, with dynamic binarization for training and deterministic binarization for validation and test.
 - **Experiment support:** initialization strategies, checkpoint selection, resumable training, metrics, CSV diagnostics, and plots.
@@ -596,7 +597,9 @@ statistical-quantization-wake-sleep/
 │   ├── experiment/           # Experiment orchestration and CLI
 │   ├── models/               # Codebook, generative, and recognition models
 │   ├── objectives/           # Wake and Sleep objectives
-│   ├── training/             # Alternating Wake–Sleep trainer and online codebook updates
+│   ├── training/
+│   │   ├── ...               # Alternating Wake–Sleep trainer
+│   │   └── codebook_moments.py # Online responsibility-weighted Gaussian updates
 │   ├── checkpointing.py      # Checkpoint serialization and restoration
 │   ├── config.py             # Training configuration
 │   ├── initialization.py     # Initialization and warm-start procedures
@@ -623,6 +626,8 @@ The experiment package is split into focused modules:
 | artifacts.py | Evaluation plots and component-digit diagnostic tables |
 | cli.py | Command-line parsing and experiment execution |
 | __main__.py | Enables python -m statistical_wake_sleep.experiment |
+
+The online moment updater lives in `training/codebook_moments.py`. It is independent of the experiment initialization and Wake codebook estimator.
 
 This separation keeps experiment orchestration distinct from the model, objectives, and training implementation. It also makes individual responsibilities easier to test and maintain.
 
