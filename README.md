@@ -274,48 +274,48 @@ The Gaussian codebook can be updated either by gradient optimization or by onlin
 
 For a mini-batch of size $B_t$, the updater accumulates the responsibility-weighted sufficient-statistic sums
 
-~~~math
+```math
 N_{k,t}
 =
 \delta_t N_{k,t-1}
 +
 \sum_{n\in\mathcal{B}_t} r_{nk},
-~~~
+```
 
-~~~math
+```math
 A_{k,t}
 =
 \delta_t A_{k,t-1}
 +
 \sum_{n\in\mathcal{B}_t} r_{nk}m_{nk},
-~~~
+```
 
-~~~math
+```math
 C_{k,t}
 =
 \delta_t C_{k,t-1}
 +
 \sum_{n\in\mathcal{B}_t}
 r_{nk}\left(s_{nk}^{2}+m_{nk}^{2}\right).
-~~~
+```
 
 The codebook parameters are then obtained from
 
-~~~math
+```math
 \mu_{k,t}=\frac{A_{k,t}}{N_{k,t}},
 \qquad
 v_{k,t}
 =
 \frac{C_{k,t}}{N_{k,t}}-\mu_{k,t}^{2}.
-~~~
+```
 
 The second moment includes both conditional recognition uncertainty and variation between posterior means. The effective component mass is the decayed responsibility sum $N_{k,t}$. Components below the configured minimum effective mass retain their previous Gaussian parameters. Variances are kept above the codebook variance floor.
 
 The decay is specified per reference batch. For a batch of size $B_t$ and reference size $B_{\mathrm{ref}}$, the implementation uses
 
-~~~math
+```math
 \delta_t=\delta^{B_t/B_{\mathrm{ref}}}.
-~~~
+```
 
 The reference batch size is the configured training batch size. The sufficient statistics and update counter are saved in resumable checkpoints.
 
