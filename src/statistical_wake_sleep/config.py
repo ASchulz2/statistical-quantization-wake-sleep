@@ -12,6 +12,7 @@ class TrainingConfig:
     epochs: int = 10
     learning_rate: float = 1e-3
     mutual_information_weight: float = 0.0
+    wake_codebook_estimator: str = "sampled"
     seed: int = 42
     device: str = "auto"
 
@@ -45,4 +46,8 @@ class TrainingConfig:
         ):
             raise ValueError(
                 "mutual_information_weight must be a nonnegative finite number."
+            )
+        if self.wake_codebook_estimator not in {"sampled", "analytic"}:
+            raise ValueError(
+                "wake_codebook_estimator must be 'sampled' or 'analytic'."
             )

@@ -202,3 +202,91 @@ def test_load_recognition_warmup_checkpoint_rejects_missing_file(
             model,
             tmp_path / "missing.pt",
         )
+
+def _stage2_checkpoint_payload(model, **config_overrides):
+    config = {
+        "dataset": "MNIST",
+        "seed": 42,
+        "num_components": model.num_components,
+        "latent_dim": model.latent_dim,
+        "observation_dim": model.observation_dim,
+        "categorical_prior": "learned",
+        "mutual_information_weight": 0.5,
+        "initialization": "posterior-codebook",
+    }
+    config.update(config_overrides)
+
+    return {
+        "completed_epochs": 19,
+        "model_state_dict": model.state_dict(),
+        "extra_state": {
+            "experiment_config": config,
+            "best_mutual_information_epoch": 19,
+            "best_validation_mutual_information": 3.381625,
+        },
+    }
+
+
+def test_load_stage2_checkpoint_restores_model_without_optimizer_state(
+    model,
+    tmp_path,
+):
+    from statistical_wake_sleep.initialization import load_stage2_checkpoint
+
+    torch.manual_seed(456)
+    source_model = WakeSleepModel(
+        num_components=3,
+        latent_dim=2,
+        observation_dim=4,
+        decoder_hidden_dims=(8, 8),
+        recognition_hidden_dims=(8, 8),
+    )
+
+    path = tmp_path / "stage2_best_mi.pt"
+    torch.save(_stage2_checkpoint_payload(source_model), path)
+
+    result = load_stage2_checkpoint(model, path)
+
+    for name, parameter in model.state_dict().items():
+        torch.testing.assert_close(
+            parameter,
+            source_model.state_dict()[name],
+        )
+
+    assert result["completed_epochs"] == 19
+    assert result["best_mutual_information_epoch"] == 19
+    assert result["best_validation_mutual_information"] == pytest.approx(
+        3.381625
+    )
+
+
+def test_load_stage2_checkpoint_rejects_incompatible_configuration(
+    model,
+    tmp_path,
+):
+    from statistical_wake_sleep.initialization import load_stage2_checkpoint
+
+    path = tmp_path / "stage2.pt"
+    torch.save(
+        _stage2_checkpoint_payload(model, mutual_information_weight=0.0),
+        path,
+    )
+
+    with pytest.raises(ValueError, match="mutual_information_weight"):
+        load_stage2_checkpoint(model, path)
+
+
+def test_load_stage2_checkpoint_requires_best_mi_checkpoint(
+    model,
+    tmp_path,
+):
+    from statistical_wake_sleep.initialization import load_stage2_checkpoint
+
+    payload = _stage2_checkpoint_payload(model)
+    payload["extra_state"]["best_mutual_information_epoch"] = 14
+
+    path = tmp_path / "stage2.pt"
+    torch.save(payload, path)
+
+    with pytest.raises(ValueError, match="not the best-MI Stage 2 checkpoint"):
+        load_stage2_checkpoint(model, path)

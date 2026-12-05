@@ -35,6 +35,7 @@ from statistical_wake_sleep.evaluation import (
 from statistical_wake_sleep.initialization import (
     collect_posterior_statistics,
     load_recognition_warmup_checkpoint,
+    load_stage2_checkpoint,
 )
 from statistical_wake_sleep.models import WakeSleepModel
 from statistical_wake_sleep.reproducibility import seed_everything
@@ -123,6 +124,8 @@ def parse_arguments() -> argparse.Namespace:
             "pixel-bias",
             "recognition-only",
             "posterior-codebook",
+            "posterior-codebook",
+            "stage2-checkpoint",
         ),
         default="random",
         help=(
@@ -150,6 +153,23 @@ def parse_arguments() -> argparse.Namespace:
         help="Pseudo-count controlling codebook moment shrinkage (default: 10).",
     )
 
+    parser.add_argument(
+        "--wake-codebook-estimator",
+        choices=("sampled", "analytic"),
+        default="sampled",
+        help="Wake codebook estimator (default: sampled).",
+    )
+
+    parser.add_argument(
+        "--stage2-checkpoint",
+        type=Path,
+        default=Path(
+            "checkpoints/mnist_ws_seed42_mi_0p5_init_posterior_codebook/"
+            "best_mutual_information.pt"
+        ),
+        help="Stage 2 best-MI checkpoint used to initialize Stage 3.",
+    )
+
     args = parser.parse_args()
 
     if args.initialization == "posterior-codebook":
@@ -169,6 +189,33 @@ def parse_arguments() -> argparse.Namespace:
                 "posterior-codebook initialization currently requires "
                 "--mutual-information-weight 0.5."
             )
+
+    # Independent Stage 3 validation
+    if args.initialization == "stage2-checkpoint":
+        if args.categorical_prior != "learned":
+            parser.error("Stage 3 requires a learned categorical prior.")
+
+        if not math.isclose(
+            args.mutual_information_weight,
+            0.5,
+            rel_tol=0.0,
+            abs_tol=1e-12,
+        ):
+            parser.error(
+                "Stage 3 requires --mutual-information-weight 0.5."
+            )
+
+    elif args.wake_codebook_estimator != "sampled":
+        parser.error(
+            "The analytic estimator currently requires "
+            "--initialization stage2-checkpoint."
+        )
+
+    elif args.wake_codebook_estimator != "sampled":
+        parser.error(
+            "The analytic estimator currently requires "
+            "--initialization stage2-checkpoint."
+        )
 
     return args
 
@@ -395,6 +442,8 @@ def main() -> None:
         experiment_name += "_init_recognition_only"
     elif args.initialization == "posterior-codebook":
         experiment_name += "_init_posterior_codebook"
+    elif args.initialization == "stage2-checkpoint":
+        experiment_name += f"_stage3_{args.wake_codebook_estimator}"
 
     checkpoint_dir = Path("checkpoints") / experiment_name
 
@@ -589,6 +638,36 @@ def main() -> None:
                 f"{model.generative.codebook.variances.mean().item():.4f} / "
                 f"{model.generative.codebook.variances.max().item():.4f}",
             )
+    elif args.initialization == "stage2-checkpoint":
+        if args.resume:
+            print(
+                "\nResume requested: Stage 3 initialization "
+                "will be restored from its checkpoint."
+            )
+        else:
+            print("\nLoading Stage 2 best-MI checkpoint")
+
+            initialization_device = torch.device(
+                "cuda" if torch.cuda.is_available() else "cpu"
+            )
+            model.to(initialization_device)
+
+            stage2_info = load_stage2_checkpoint(
+                model,
+                args.stage2_checkpoint,
+            )
+
+            print("  Source checkpoint:", stage2_info["checkpoint_path"])
+            print(
+                "  Source best-MI epoch:",
+                stage2_info["best_mutual_information_epoch"],
+            )
+            print(
+                "  Source validation MI:",
+                f"{stage2_info['best_validation_mutual_information']:.6f}",
+                "nats",
+            )
+            print("  Optimizers: initialized fresh")
 
 
     trainer = WakeSleepTrainer(
@@ -597,6 +676,7 @@ def main() -> None:
             epochs=args.epochs,
             learning_rate=learning_rate,
             mutual_information_weight=args.mutual_information_weight,
+            wake_codebook_estimator=args.wake_codebook_estimator,
             seed=seed,
             device="auto",
         ),
@@ -621,6 +701,7 @@ def main() -> None:
         "categorical_prior": args.categorical_prior,
         "mutual_information_weight": args.mutual_information_weight,
         "initialization": args.initialization,
+        "wake_codebook_estimator": args.wake_codebook_estimator,
     }
     if args.initialization == "posterior-codebook":
         experiment_config["codebook_initialization"] = {
@@ -632,6 +713,10 @@ def main() -> None:
             "posterior_binarization": "fixed",
             "posterior_samples": len(data.codebook_initialization.dataset),
         }
+    if args.initialization == "stage2-checkpoint":
+        experiment_config["stage2_checkpoint"] = str(
+            args.stage2_checkpoint
+        )
 
     validation_history: list[dict] = []
     best_validation_wake_loss = math.inf
@@ -660,6 +745,10 @@ def main() -> None:
 
         # Older checkpoints predate the explicit initialization setting.
         saved_experiment_config.setdefault("initialization", "random")
+        saved_experiment_config.setdefault(
+            "wake_codebook_estimator",
+            "sampled",
+        )
 
         if saved_experiment_config != experiment_config:
             raise ValueError(

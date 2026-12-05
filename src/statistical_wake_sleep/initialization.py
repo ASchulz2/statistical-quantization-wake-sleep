@@ -281,3 +281,99 @@ def load_recognition_warmup_checkpoint(
         "best_mutual_information_epoch": best_mi_epoch,
         "best_validation_mutual_information": float(best_mi),
     }
+
+
+def load_stage2_checkpoint(
+    model: WakeSleepModel,
+    checkpoint_path: str | Path,
+) -> dict[str, str | int | float]:
+    """Load a compatible best-MI Stage 2 checkpoint for Stage 3.
+
+    Only model parameters are restored. Optimizer states are deliberately
+    not inherited because Stage 3 starts a new training procedure.
+    """
+    path = Path(checkpoint_path)
+
+    if not path.is_file():
+        raise FileNotFoundError(
+            f"Stage 2 checkpoint does not exist: {path}"
+        )
+
+    checkpoint = torch.load(
+        path,
+        map_location="cpu",
+        weights_only=True,
+    )
+
+    if not isinstance(checkpoint, dict):
+        raise ValueError("Invalid Stage 2 checkpoint format.")
+
+    extra_state = checkpoint.get("extra_state")
+    if not isinstance(extra_state, dict):
+        raise ValueError("Stage 2 checkpoint has no valid extra_state.")
+
+    config = extra_state.get("experiment_config")
+    if not isinstance(config, dict):
+        raise ValueError("Stage 2 checkpoint has no experiment configuration.")
+
+    expected_config = {
+        "dataset": "MNIST",
+        "seed": 42,
+        "num_components": model.num_components,
+        "latent_dim": model.latent_dim,
+        "observation_dim": model.observation_dim,
+        "categorical_prior": "learned",
+        "mutual_information_weight": 0.5,
+        "initialization": "posterior-codebook",
+    }
+
+    mismatches = {
+        key: (expected, config.get(key))
+        for key, expected in expected_config.items()
+        if config.get(key) != expected
+    }
+
+    if mismatches:
+        details = "; ".join(
+            f"{key}: expected {expected!r}, received {actual!r}"
+            for key, (expected, actual) in mismatches.items()
+        )
+        raise ValueError(
+            "Incompatible Stage 2 checkpoint configuration: " + details
+        )
+
+    completed_epochs = checkpoint.get("completed_epochs")
+    best_mi_epoch = extra_state.get("best_mutual_information_epoch")
+    best_mi = extra_state.get("best_validation_mutual_information")
+
+    if (
+        isinstance(completed_epochs, bool)
+        or not isinstance(completed_epochs, int)
+        or completed_epochs <= 0
+    ):
+        raise ValueError("Invalid completed epoch count in Stage 2 checkpoint.")
+
+    if best_mi_epoch != completed_epochs:
+        raise ValueError(
+            "The supplied checkpoint is not the best-MI Stage 2 checkpoint."
+        )
+
+    if (
+        isinstance(best_mi, bool)
+        or not isinstance(best_mi, (int, float))
+        or not math.isfinite(best_mi)
+    ):
+        raise ValueError("Invalid Stage 2 validation mutual information.")
+
+    model_state = checkpoint.get("model_state_dict")
+    if not isinstance(model_state, dict):
+        raise ValueError("Stage 2 checkpoint has no model state dictionary.")
+
+    model.load_state_dict(model_state, strict=True)
+
+    return {
+        "checkpoint_path": str(path),
+        "completed_epochs": completed_epochs,
+        "best_mutual_information_epoch": best_mi_epoch,
+        "best_validation_mutual_information": float(best_mi),
+    }

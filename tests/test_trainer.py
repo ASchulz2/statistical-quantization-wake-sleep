@@ -165,3 +165,57 @@ def test_training_config_accepts_mutual_information_weight():
     config = TrainingConfig(mutual_information_weight=0.5)
 
     assert config.mutual_information_weight == 0.5
+
+@pytest.mark.parametrize("estimator", ["sampled", "analytic"])
+def test_training_config_accepts_codebook_estimator(estimator):
+    config = TrainingConfig(wake_codebook_estimator=estimator)
+
+    assert config.wake_codebook_estimator == estimator
+
+
+@pytest.mark.parametrize(
+    "estimator",
+    ["unknown", "", None],
+)
+def test_training_config_rejects_invalid_codebook_estimator(estimator):
+    with pytest.raises(ValueError, match="wake_codebook_estimator"):
+        TrainingConfig(wake_codebook_estimator=estimator)
+
+
+def test_train_step_with_analytic_codebook_estimator(
+    model,
+    observations,
+):
+    config = TrainingConfig(
+        epochs=1,
+        learning_rate=1e-3,
+        mutual_information_weight=0.5,
+        wake_codebook_estimator="analytic",
+        seed=42,
+        device="cpu",
+    )
+
+    trainer = WakeSleepTrainer(model, config)
+
+    means_before = model.generative.codebook.means.detach().clone()
+    variances_before = (
+        model.generative.codebook.raw_variances.detach().clone()
+    )
+
+    metrics = trainer.train_step(observations)
+
+    assert metrics.batch_size == observations.shape[0]
+    assert torch.isfinite(torch.tensor(metrics.wake_loss))
+    assert torch.isfinite(torch.tensor(metrics.sleep_loss))
+    assert torch.isfinite(torch.tensor(metrics.mutual_information))
+
+    assert not torch.equal(
+        means_before,
+        model.generative.codebook.means,
+    )
+    assert not torch.equal(
+        variances_before,
+        model.generative.codebook.raw_variances,
+    )
+
+    assert all(parameter.grad is None for parameter in model.parameters())

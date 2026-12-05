@@ -11,6 +11,7 @@ from statistical_wake_sleep.config import TrainingConfig
 from statistical_wake_sleep.models import WakeSleepModel
 from statistical_wake_sleep.objectives import (
     categorical_mutual_information,
+    rao_blackwellized_wake_objective,
     sleep_objective,
     wake_objective,
 )
@@ -139,11 +140,18 @@ class WakeSleepTrainer:
         self._zero_gradients()
 
         # Wake: update only the generative model.
-        wake_loss = wake_objective(
-            self.model,
-            observations,
-            generator=self.generator,
-        )
+        if self.config.wake_codebook_estimator == "analytic":
+            wake_loss = rao_blackwellized_wake_objective(
+                self.model,
+                observations,
+                generator=self.generator,
+            )
+        else:
+            wake_loss = wake_objective(
+                self.model,
+                observations,
+                generator=self.generator,
+            )
         wake_loss.backward()
         self.generative_optimizer.step()
 

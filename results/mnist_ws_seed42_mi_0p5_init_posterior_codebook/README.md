@@ -1,4 +1,3 @@
-@'
 # MNIST: Posterior-Moment Codebook Initialization
 
 ## Experiment configuration
@@ -101,4 +100,3 @@ directory. They are intentionally not included in this results archive.
 
 The experiment was implemented in the repository
 `ASchulz2/statistical-quantization-wake-sleep`.
-'@ | Set-Content "$dst\README.md" -Encoding UTF8
