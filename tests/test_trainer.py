@@ -5,6 +5,7 @@ import torch
 from statistical_wake_sleep.config import TrainingConfig
 from statistical_wake_sleep.models import WakeSleepModel
 from statistical_wake_sleep.training import WakeSleepTrainer
+from statistical_wake_sleep.training import trainer as trainer_module
 
 
 @pytest.fixture
@@ -301,3 +302,105 @@ def test_train_step_with_analytic_codebook_estimator(
     )
 
     assert all(parameter.grad is None for parameter in model.parameters())
+
+@pytest.mark.parametrize("estimator", ["sampled", "analytic"])
+def test_online_moments_reuses_posterior_before_wake_and_sleep(
+    model,
+    observations,
+    monkeypatch,
+    estimator,
+):
+    config = TrainingConfig(
+        epochs=1,
+        learning_rate=1e-3,
+        wake_codebook_estimator=estimator,
+        codebook_update="online-moments",
+        online_moments_decay=0.0,
+        online_moments_min_effective_mass=0.1,
+        online_moments_reference_batch_size=observations.shape[0],
+        seed=42,
+        device="cpu",
+    )
+    trainer = WakeSleepTrainer(model, config)
+
+    events = []
+    posterior_parameters_seen = []
+    recognition_calls = []
+
+    original_forward = model.recognition.forward
+
+    def tracked_forward(inputs):
+        events.append("recognition")
+        result = original_forward(inputs)
+        recognition_calls.append(result)
+        return result
+
+    monkeypatch.setattr(
+        model.recognition,
+        "forward",
+        tracked_forward,
+    )
+
+    original_update = trainer._update_codebook_from_posterior
+
+    def tracked_update(posterior_parameters):
+        events.append("codebook")
+        posterior_parameters_seen.append(posterior_parameters)
+        original_update(posterior_parameters)
+
+    monkeypatch.setattr(
+        trainer,
+        "_update_codebook_from_posterior",
+        tracked_update,
+    )
+
+    wake_name = (
+        "rao_blackwellized_wake_objective"
+        if estimator == "analytic"
+        else "wake_objective"
+    )
+
+    original_wake = getattr(trainer_module, wake_name)
+
+    def tracked_wake(*args, **kwargs):
+        events.append("wake")
+        posterior_parameters_seen.append(
+            kwargs.get("posterior_parameters")
+        )
+        return original_wake(*args, **kwargs)
+
+    monkeypatch.setattr(
+        trainer_module,
+        wake_name,
+        tracked_wake,
+    )
+
+    original_sleep = trainer_module.sleep_objective
+
+    def tracked_sleep(*args, **kwargs):
+        events.append("sleep")
+        return original_sleep(*args, **kwargs)
+
+    monkeypatch.setattr(
+        trainer_module,
+        "sleep_objective",
+        tracked_sleep,
+    )
+
+    trainer.train_step(observations)
+
+    assert events == [
+        "recognition",
+        "codebook",
+        "wake",
+        "sleep",
+        "recognition",
+        "recognition",
+    ]
+
+    assert len(recognition_calls) == 3
+    assert len(posterior_parameters_seen) == 2
+
+    # The initial recognition output is reused by both operations.
+    assert posterior_parameters_seen[0] is recognition_calls[0]
+    assert posterior_parameters_seen[1] is posterior_parameters_seen[0]

@@ -14,17 +14,26 @@ def wake_objective(
     model: WakeSleepModel,
     observations: Tensor,
     generator: torch.Generator | None = None,
+    *,
+    posterior_parameters: tuple[Tensor, Tensor, Tensor] | None = None,
 ) -> Tensor:
     """Compute the sampled negative joint log-density for a Wake phase.
 
-    Posterior samples are generated without gradient tracking. Gradients
-    therefore flow only through the generative model.
+    Optionally reuses recognition parameters computed before the Wake phase.
     """
     with torch.no_grad():
-        component_indices, latent_vectors = model.sample_posterior(
-            observations,
-            generator=generator,
-        )
+        if posterior_parameters is None:
+            component_indices, latent_vectors = model.sample_posterior(
+                observations,
+                generator=generator,
+            )
+        else:
+            component_indices, latent_vectors = (
+                model.recognition.sample_from_parameters(
+                    *posterior_parameters,
+                    generator=generator,
+                )
+            )
 
     log_joint = model.log_joint(
         observations,
@@ -138,53 +147,27 @@ def rao_blackwellized_wake_objective(
     model: WakeSleepModel,
     observations: Tensor,
     generator: torch.Generator | None = None,
+    *,
+    posterior_parameters: tuple[Tensor, Tensor, Tensor] | None = None,
 ) -> Tensor:
     """Compute a Wake objective with an analytical codebook expectation.
 
-    The categorical prior and decoder contributions remain sampled.
-    The codebook contribution is integrated analytically over
-    q_phi(k, z | x), removing its posterior sampling variance.
+    Optionally reuses recognition parameters computed before the Wake phase.
     """
     with torch.no_grad():
-        logits, posterior_means, posterior_variances = (
-            model.recognition(observations)
-        )
+        if posterior_parameters is None:
+            posterior_parameters = model.recognition(observations)
+
+        logits, posterior_means, posterior_variances = posterior_parameters
         responsibilities = torch.softmax(logits, dim=-1)
 
-        component_indices = torch.multinomial(
-            responsibilities,
-            num_samples=1,
-            replacement=True,
-            generator=generator,
-        ).squeeze(-1)
-
-        gather_indices = component_indices[:, None, None].expand(
-            -1,
-            1,
-            model.latent_dim,
-        )
-
-        selected_means = torch.gather(
-            posterior_means,
-            dim=1,
-            index=gather_indices,
-        ).squeeze(1)
-
-        selected_variances = torch.gather(
-            posterior_variances,
-            dim=1,
-            index=gather_indices,
-        ).squeeze(1)
-
-        noise = torch.randn(
-            selected_means.shape,
-            dtype=selected_means.dtype,
-            device=selected_means.device,
-            generator=generator,
-        )
-
-        latent_vectors = selected_means + (
-            torch.sqrt(selected_variances) * noise
+        component_indices, latent_vectors = (
+            model.recognition.sample_from_parameters(
+                logits,
+                posterior_means,
+                posterior_variances,
+                generator=generator,
+            )
         )
 
     log_prior = model.generative.codebook.log_prior(component_indices)

@@ -281,6 +281,72 @@ class RecognitionModel(nn.Module):
 
         return selected_means + torch.sqrt(selected_variances) * noise
 
+    def sample_from_parameters(
+        self,
+        logits: torch.Tensor,
+        means: torch.Tensor,
+        variances: torch.Tensor,
+        *,
+        generator: torch.Generator | None = None,
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """Sample (k, z) using already computed recognition parameters."""
+        if logits.ndim < 1 or logits.shape[-1] != self.num_components:
+            raise ValueError("logits have an incompatible shape.")
+
+        expected_shape = (
+            *logits.shape[:-1],
+            self.num_components,
+            self.latent_dim,
+        )
+
+        if means.shape != expected_shape:
+            raise ValueError(f"means must have shape {expected_shape}.")
+
+        if variances.shape != expected_shape:
+            raise ValueError(f"variances must have shape {expected_shape}.")
+
+        probabilities = F.softmax(logits, dim=-1)
+        leading_shape = probabilities.shape[:-1]
+
+        flat_probabilities = probabilities.reshape(
+            -1,
+            self.num_components,
+        )
+
+        indices = torch.multinomial(
+            flat_probabilities,
+            num_samples=1,
+            replacement=True,
+            generator=generator,
+        )
+
+        component_indices = indices.reshape(leading_shape)
+
+        selected_means = self._select_components(
+            means,
+            component_indices,
+            leading_shape,
+        )
+
+        selected_variances = self._select_components(
+            variances,
+            component_indices,
+            leading_shape,
+        )
+
+        noise = torch.randn(
+            selected_means.shape,
+            dtype=selected_means.dtype,
+            device=selected_means.device,
+            generator=generator,
+        )
+
+        latent_vectors = selected_means + (
+            torch.sqrt(selected_variances) * noise
+        )
+
+        return component_indices, latent_vectors
+
     def sample(
         self,
         x: torch.Tensor,
@@ -288,17 +354,14 @@ class RecognitionModel(nn.Module):
         generator: torch.Generator | None = None,
     ) -> tuple[torch.Tensor, torch.Tensor]:
         """Sample (k, z) from q_phi(k, z | x)."""
-        component_indices = self.sample_components(
-            x,
-            generator=generator,
-        )
-        latent_vectors = self.sample_given_components(
-            x,
-            component_indices,
-            generator=generator,
-        )
+        logits, means, variances = self.forward(x)
 
-        return component_indices, latent_vectors
+        return self.sample_from_parameters(
+            logits,
+            means,
+            variances,
+            generator=generator,
+        )
 
     def component_log_probs(
         self,

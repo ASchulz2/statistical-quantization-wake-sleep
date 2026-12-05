@@ -157,15 +157,17 @@ class WakeSleepTrainer:
         self.recognition_optimizer.zero_grad(set_to_none=True)
 
     @torch.no_grad()
-    def _update_codebook_from_recognition(self, observations: Tensor) -> None:
-        """Apply one online moment update using the current recognition model."""
+    def _update_codebook_from_posterior(
+        self,
+        posterior_parameters: tuple[Tensor, Tensor, Tensor],
+    ) -> None:
+        """Update the codebook from previously computed recognition statistics."""
         if self.codebook_moment_updater is None:
             return
 
-        logits, posterior_means, posterior_variances = self.model.recognition(
-            observations
-        )
+        logits, posterior_means, posterior_variances = posterior_parameters
         responsibilities = torch.softmax(logits, dim=-1)
+
         self.codebook_moment_updater.update(
             self.model.generative.codebook,
             responsibilities,
@@ -200,32 +202,42 @@ class WakeSleepTrainer:
         )
 
     def train_step(self, batch: object) -> StepMetrics:
-        """Perform one Wake update followed by one Sleep update."""
+        """Perform recognition, codebook, Wake, and Sleep updates."""
         observations = self._prepare_observations(batch)
         batch_size = observations.shape[0]
 
         self.model.train()
         self._zero_gradients()
 
-        # Wake: update only the generative model.
+        # Recognition: estimate q_phi(k, z | x).
+        # In online-moments mode, these statistics are reused by Wake.
+        posterior_parameters = None
+
+        if self.codebook_moment_updater is not None:
+            with torch.no_grad():
+                posterior_parameters = self.model.recognition(observations)
+
+            # Statistical codebook update: q_phi -> p_eta.
+            self._update_codebook_from_posterior(posterior_parameters)
+
+        # Wake: update the remaining generative parameters.
         if self.config.wake_codebook_estimator == "analytic":
             wake_loss = rao_blackwellized_wake_objective(
                 self.model,
                 observations,
                 generator=self.generator,
+                posterior_parameters=posterior_parameters,
             )
         else:
             wake_loss = wake_objective(
                 self.model,
                 observations,
                 generator=self.generator,
+                posterior_parameters=posterior_parameters,
             )
+
         wake_loss.backward()
         self.generative_optimizer.step()
-
-        # Update the Gaussian codebook directly from posterior sufficient
-        # statistics instead of using gradient-based parameter optimization.
-        self._update_codebook_from_recognition(observations)
 
         # Clear gradients before the independent Sleep phase.
         self._zero_gradients()
