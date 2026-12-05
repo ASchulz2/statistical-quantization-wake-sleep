@@ -50,6 +50,33 @@ def test_stage3_experiment_paths():
         )
 
 
+def test_analytic_estimator_has_distinct_path_for_non_stage3_initialization():
+    paths = ExperimentPaths.create(
+        ExperimentOptions(
+            initialization="random",
+            wake_codebook_estimator="analytic",
+        ),
+        ExperimentSettings(),
+    )
+
+    assert paths.checkpoint_dir.name == "mnist_ws_seed42_wake_analytic"
+
+
+def test_online_moments_hyperparameters_are_part_of_experiment_path():
+    options = ExperimentOptions(
+        initialization="random",
+        codebook_update="online-moments",
+        online_moments_decay=0.95,
+        online_moments_min_effective_mass=2.0,
+        online_moments_variance_epsilon=1e-5,
+    )
+    paths = ExperimentPaths.create(options, ExperimentSettings())
+
+    assert paths.checkpoint_dir.name == (
+        "mnist_ws_seed42_codebook_online_d0p95_mass2_vareps1e-05"
+    )
+
+
 def test_checkpoint_files_include_temporary_paths():
     paths = ExperimentPaths.create(
         ExperimentOptions(),

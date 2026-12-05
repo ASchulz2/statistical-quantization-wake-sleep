@@ -99,6 +99,23 @@ def test_factory_creates_default_experiment(monkeypatch):
     assert components.initialization_summary["method"] == "random"
 
 
+def test_factory_allows_analytic_estimator_with_random_initialization(monkeypatch):
+    install_fake_data(monkeypatch)
+
+    components = factory.create_experiment_components(
+        ExperimentOptions(
+            initialization="random",
+            wake_codebook_estimator="analytic",
+        ),
+        make_settings(),
+    )
+
+    assert components.trainer.config.wake_codebook_estimator == "analytic"
+    assert components.trainer.config.codebook_update == "gradient"
+    assert components.experiment_config["initialization"] == "random"
+    assert components.experiment_config["wake_codebook_estimator"] == "analytic"
+
+
 def test_factory_applies_stage1_initialization(monkeypatch):
     install_fake_data(monkeypatch)
 

@@ -167,6 +167,33 @@ def test_training_config_accepts_mutual_information_weight():
     assert config.mutual_information_weight == 0.5
 
 @pytest.mark.parametrize("estimator", ["sampled", "analytic"])
+def test_training_config_accepts_codebook_update_mode():
+    config = TrainingConfig(
+        codebook_update="online-moments",
+        online_moments_decay=0.95,
+        online_moments_min_effective_mass=2.0,
+    )
+
+    assert config.codebook_update == "online-moments"
+    assert config.online_moments_decay == 0.95
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"codebook_update": "invalid"},
+        {"online_moments_decay": 1.0},
+        {"online_moments_decay": -0.1},
+        {"online_moments_min_effective_mass": 0.0},
+        {"online_moments_variance_epsilon": 0.0},
+        {"online_moments_reference_batch_size": 0},
+    ],
+)
+def test_training_config_rejects_invalid_online_moment_settings(kwargs):
+    with pytest.raises(ValueError):
+        TrainingConfig(**kwargs)
+
+
 def test_training_config_accepts_codebook_estimator(estimator):
     config = TrainingConfig(wake_codebook_estimator=estimator)
 
@@ -180,6 +207,57 @@ def test_training_config_accepts_codebook_estimator(estimator):
 def test_training_config_rejects_invalid_codebook_estimator(estimator):
     with pytest.raises(ValueError, match="wake_codebook_estimator"):
         TrainingConfig(wake_codebook_estimator=estimator)
+
+
+def test_train_step_with_online_moment_codebook_update(
+    model,
+    observations,
+):
+    config = TrainingConfig(
+        epochs=1,
+        learning_rate=1e-3,
+        codebook_update="online-moments",
+        online_moments_decay=0.0,
+        online_moments_min_effective_mass=0.1,
+        online_moments_reference_batch_size=observations.shape[0],
+        seed=42,
+        device="cpu",
+    )
+    trainer = WakeSleepTrainer(model, config)
+
+    means_before = model.generative.codebook.means.detach().clone()
+    decoder_before = model.generative.decoder.network[0].weight.detach().clone()
+
+    metrics = trainer.train_step(observations)
+
+    optimizer_parameters = {
+        id(parameter)
+        for group in trainer.generative_optimizer.param_groups
+        for parameter in group["params"]
+    }
+
+    assert metrics.batch_size == observations.shape[0]
+    assert trainer.codebook_moment_updater is not None
+    assert trainer.codebook_moment_updater.num_updates == 1
+    assert not model.generative.codebook.means.requires_grad
+    assert not model.generative.codebook.raw_variances.requires_grad
+    assert all(
+        id(parameter) not in optimizer_parameters
+        for parameter in (
+            model.generative.codebook.means,
+            model.generative.codebook.raw_variances,
+        )
+    )
+    assert all(
+        id(parameter) in optimizer_parameters
+        for parameter in model.generative.decoder.parameters()
+    )
+    assert not torch.equal(means_before, model.generative.codebook.means)
+    assert not torch.equal(
+        decoder_before,
+        model.generative.decoder.network[0].weight,
+    )
+    assert all(parameter.grad is None for parameter in model.parameters())
 
 
 def test_train_step_with_analytic_codebook_estimator(

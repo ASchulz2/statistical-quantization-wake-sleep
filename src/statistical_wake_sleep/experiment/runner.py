@@ -81,6 +81,10 @@ def _validate_resume_configuration(
     # Older checkpoints predate these explicit configuration fields.
     saved_config.setdefault("initialization", "random")
     saved_config.setdefault("wake_codebook_estimator", "sampled")
+    saved_config.setdefault("codebook_update", "gradient")
+    saved_config.setdefault("online_moments_decay", 0.99)
+    saved_config.setdefault("online_moments_min_effective_mass", 1.0)
+    saved_config.setdefault("online_moments_variance_epsilon", 1e-4)
 
     if saved_config != current_experiment_config:
         raise ValueError(
@@ -211,6 +215,14 @@ def _print_experiment_configuration(
     print("  Categorical prior:  ", options.categorical_prior)
     print("  Initialization:     ", options.initialization)
     print("  Wake codebook estimator:", options.wake_codebook_estimator)
+    print("  Codebook update:    ", options.codebook_update)
+    if options.codebook_update == "online-moments":
+        print("  Online moment decay:", options.online_moments_decay)
+        print(
+            "  Minimum effective mass:",
+            options.online_moments_min_effective_mass,
+        )
+        print("  Variance epsilon:  ", options.online_moments_variance_epsilon)
     print("  Checkpoint folder:  ", paths.checkpoint_dir)
 
 

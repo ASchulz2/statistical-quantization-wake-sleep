@@ -24,13 +24,17 @@ def test_default_experiment_options():
     assert options.learnable_prior
 
 
-def test_stage3_analytic_configuration_is_valid():
+@pytest.mark.parametrize(
+    "initialization",
+    ["random", "stage1", "pixel-bias", "recognition-only"],
+)
+def test_analytic_estimator_is_independent_of_initialization(initialization):
     options = ExperimentOptions(
-        initialization="stage2-checkpoint",
+        initialization=initialization,
         wake_codebook_estimator="analytic",
-        mutual_information_weight=0.5,
     )
 
+    assert options.initialization == initialization
     assert options.wake_codebook_estimator == "analytic"
 
 
@@ -41,8 +45,12 @@ def test_stage3_analytic_configuration_is_valid():
         {"categorical_prior": "uniform", "initialization": "stage2-checkpoint",
          "mutual_information_weight": 0.5},
         {"initialization": "stage2-checkpoint", "mutual_information_weight": 0.0},
-        {"wake_codebook_estimator": "analytic"},
         {"wake_codebook_estimator": "invalid"},
+        {"codebook_update": "invalid"},
+        {"online_moments_decay": 1.0},
+        {"online_moments_decay": -0.1},
+        {"online_moments_min_effective_mass": 0.0},
+        {"online_moments_variance_epsilon": 0.0},
         {"epochs": 0},
         {"mutual_information_weight": float("nan")},
     ],
@@ -50,6 +58,21 @@ def test_stage3_analytic_configuration_is_valid():
 def test_invalid_experiment_options(kwargs):
     with pytest.raises((ValueError, TypeError)):
         ExperimentOptions(**kwargs)
+
+
+def test_online_moments_configuration_is_valid():
+    options = ExperimentOptions(
+        codebook_update="online-moments",
+        online_moments_decay=0.95,
+        online_moments_min_effective_mass=2.0,
+        online_moments_variance_epsilon=1e-5,
+        wake_codebook_estimator="analytic",
+        initialization="random",
+    )
+
+    assert options.codebook_update == "online-moments"
+    assert options.online_moments_decay == 0.95
+    assert options.wake_codebook_estimator == "analytic"
 
 
 def test_invalid_experiment_settings():
