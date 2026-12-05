@@ -123,6 +123,7 @@ class MNISTDataLoaders:
     validation: DataLoader
     test: DataLoader
     pixel_means: Tensor
+    codebook_initialization: DataLoader
 
 
 def create_mnist_dataloaders(
@@ -230,6 +231,22 @@ def create_mnist_dataloaders(
         "persistent_workers": config.num_workers > 0,
     }
 
+    codebook_initialization_dataset = FixedBinarizationDataset(
+        training_subset,
+        seed=config.seed + 5_000_000,
+    )
+
+    codebook_initialization_generator = torch.Generator().manual_seed(
+        config.seed + 6_000_000
+    )
+
+    codebook_initialization_loader = DataLoader(
+        codebook_initialization_dataset,
+        shuffle=False,
+        generator=codebook_initialization_generator,
+        **common_loader_args,
+    )
+
     training_generator = torch.Generator().manual_seed(config.seed + 3_000_000)
 
     train_loader = DataLoader(
@@ -256,4 +273,5 @@ def create_mnist_dataloaders(
         validation=validation_loader,
         test=test_loader,
         pixel_means=pixel_means,
+        codebook_initialization=codebook_initialization_loader,
     )

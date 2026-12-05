@@ -1,4 +1,8 @@
 
+from statistical_wake_sleep.evaluation.associations import (
+    ComponentDigitAssociations,
+    evaluate_component_digit_associations,
+)
 from statistical_wake_sleep.evaluation.metrics import (
     ValidationMetrics,
     evaluate_model,
@@ -27,4 +31,6 @@ __all__ = [
     "plot_generations",
     "plot_prior_generation_comparison",
     "plot_reconstructions",
+    "ComponentDigitAssociations",
+    "evaluate_component_digit_associations",
 ]

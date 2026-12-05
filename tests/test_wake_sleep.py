@@ -210,3 +210,53 @@ def test_recognition_only_initialization_preserves_generative_parameters(
     assert torch.count_nonzero(
         model.recognition.mean_head.weight
     ) > 0
+
+def test_posterior_codebook_initialization_preserves_other_parameters(
+    model,
+):
+    original_parameters = {
+        name: parameter.detach().clone()
+        for name, parameter in model.named_parameters()
+    }
+
+    torch.manual_seed(123)
+
+    responsibilities = torch.softmax(torch.randn(9, model.num_components), dim=-1)
+    posterior_means = torch.randn(
+        9,
+        model.num_components,
+        model.latent_dim,
+    )
+    posterior_variances = torch.rand(
+        9,
+        model.num_components,
+        model.latent_dim,
+    ) + 0.5
+
+    masses = model.initialize_codebook_from_posterior(
+        responsibilities,
+        posterior_means,
+        posterior_variances,
+        shrinkage_strength=10.0,
+    )
+
+    torch.testing.assert_close(
+        masses,
+        responsibilities.sum(dim=0),
+    )
+
+    changed_parameters = {
+        "generative.codebook.means",
+        "generative.codebook.raw_variances",
+    }
+
+    for name, parameter in model.named_parameters():
+        if name in changed_parameters:
+            continue
+
+        assert torch.equal(parameter, original_parameters[name]), name
+
+    assert not torch.equal(
+        model.generative.codebook.means,
+        original_parameters["generative.codebook.means"],
+    )

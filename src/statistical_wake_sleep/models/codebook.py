@@ -243,3 +243,187 @@ class StatisticalCodebook(nn.Module):
         )
 
         return component_indices, latent_vectors
+
+    @torch.no_grad()
+    def initialize_from_posterior_moments(
+        self,
+        responsibilities: torch.Tensor,
+        posterior_means: torch.Tensor,
+        posterior_variances: torch.Tensor,
+        *,
+        shrinkage_strength: float = 10.0,
+        variance_epsilon: float = 1e-4,
+    ) -> torch.Tensor:
+        """Initialize Gaussian components by matching aggregated posterior moments.
+
+        Args:
+            responsibilities: q(k | x), shape (N, M).
+            posterior_means: Conditional means, shape (N, M, d).
+            posterior_variances: Conditional variances, shape (N, M, d).
+            shrinkage_strength: Global-moment pseudo-count for low-mass
+                components.
+            variance_epsilon: Positive variance increment above the floor.
+
+        Returns:
+            Effective component masses, shape (M,).
+        """
+        if responsibilities.ndim != 2:
+            raise ValueError("responsibilities must have shape (N, M).")
+
+        num_samples, num_components = responsibilities.shape
+
+        if num_samples == 0:
+            raise ValueError("At least one observation is required.")
+
+        if num_components != self.num_components:
+            raise ValueError("Responsibilities have the wrong component count.")
+
+        expected_shape = (
+            num_samples,
+            self.num_components,
+            self.latent_dim,
+        )
+
+        if posterior_means.shape != expected_shape:
+            raise ValueError(
+                f"posterior_means must have shape {expected_shape}."
+            )
+
+        if posterior_variances.shape != expected_shape:
+            raise ValueError(
+                f"posterior_variances must have shape {expected_shape}."
+            )
+
+        if not all(
+            torch.is_floating_point(tensor)
+            for tensor in (
+                responsibilities,
+                posterior_means,
+                posterior_variances,
+            )
+        ):
+            raise TypeError("All posterior inputs must be floating-point tensors.")
+
+        if (
+            not math.isfinite(shrinkage_strength)
+            or shrinkage_strength < 0.0
+        ):
+            raise ValueError("shrinkage_strength must be finite and nonnegative.")
+
+        if not math.isfinite(variance_epsilon) or variance_epsilon <= 0.0:
+            raise ValueError("variance_epsilon must be finite and positive.")
+
+        # Calculate sufficient statistics in float64 for numerical stability.
+        weights = responsibilities.detach().to(dtype=torch.float64)
+        means = posterior_means.detach().to(
+            device=weights.device,
+            dtype=torch.float64,
+        )
+        variances = posterior_variances.detach().to(
+            device=weights.device,
+            dtype=torch.float64,
+        )
+
+        if not torch.isfinite(weights).all():
+            raise ValueError("Responsibilities must be finite.")
+
+        if not torch.isfinite(means).all():
+            raise ValueError("Posterior means must be finite.")
+
+        if not torch.isfinite(variances).all():
+            raise ValueError("Posterior variances must be finite.")
+
+        if torch.any(weights < 0.0):
+            raise ValueError("Responsibilities must be nonnegative.")
+
+        if torch.any(variances <= 0.0):
+            raise ValueError("Posterior variances must be positive.")
+
+        row_sums = weights.sum(dim=-1)
+        expected_sums = torch.ones_like(row_sums)
+
+        if not torch.allclose(
+            row_sums,
+            expected_sums,
+            rtol=1e-4,
+            atol=1e-5,
+        ):
+            raise ValueError("Each responsibility row must sum to one.")
+
+        # Component-wise weighted first and second moments.
+        weighted_first = (weights.unsqueeze(-1) * means).sum(dim=0)
+
+        weighted_second = (
+            weights.unsqueeze(-1) * (variances + means.square())
+        ).sum(dim=0)
+
+        component_mass = weights.sum(dim=0)
+        total_mass = component_mass.sum()
+
+        global_mean = weighted_first.sum(dim=0) / total_mass
+
+        safe_mass = component_mass.clamp_min(
+            torch.finfo(torch.float64).tiny
+        )
+
+        component_means = weighted_first / safe_mass.unsqueeze(-1)
+
+        component_second = weighted_second / safe_mass.unsqueeze(-1)
+
+        component_variances = (
+            component_second - component_means.square()
+        ).clamp_min(0.0)
+
+        # Pool within-component variances, excluding between-component variation.
+        pooled_component_variance = (
+            component_mass.unsqueeze(-1) * component_variances
+        ).sum(dim=0) / total_mass
+
+        # Shrink low-mass components towards the global posterior moments.
+        if shrinkage_strength > 0.0:
+            shrinkage = shrinkage_strength / (
+                component_mass + shrinkage_strength
+            )
+        else:
+            shrinkage = torch.zeros_like(component_mass)
+
+        initialized_means = (
+            (1.0 - shrinkage.unsqueeze(-1)) * component_means
+            + shrinkage.unsqueeze(-1) * global_mean
+        )
+
+        initialized_variances = (
+            (1.0 - shrinkage.unsqueeze(-1)) * component_variances
+            + shrinkage.unsqueeze(-1) * pooled_component_variance
+        )
+
+        initialized_variances = initialized_variances.clamp_min(
+            self.variance_floor + variance_epsilon
+        )
+
+        # Convert effective variances back to the unconstrained parameters:
+        # variance = variance_floor + softplus(raw_variance).
+        variance_delta = initialized_variances - self.variance_floor
+
+        raw_variances = variance_delta + torch.log(
+            -torch.expm1(-variance_delta)
+        )
+
+        self.means.copy_(
+            initialized_means.to(
+                device=self.means.device,
+                dtype=self.means.dtype,
+            )
+        )
+
+        self.raw_variances.copy_(
+            raw_variances.to(
+                device=self.raw_variances.device,
+                dtype=self.raw_variances.dtype,
+            )
+        )
+
+        return component_mass.to(
+            device=self.means.device,
+            dtype=self.means.dtype,
+        )

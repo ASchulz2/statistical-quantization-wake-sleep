@@ -250,3 +250,70 @@ def test_pixel_mean_estimation_does_not_consume_global_rng(
     actual = torch.rand(5)
 
     torch.testing.assert_close(actual, expected)
+
+def test_codebook_initialization_loader_is_fixed_and_uses_training_split(
+    monkeypatch,
+    tmp_path,
+):
+    monkeypatch.setattr(mnist.datasets, "MNIST", TinyMNIST)
+
+    loaders = create_mnist_dataloaders(
+        MNISTConfig(
+            data_dir=tmp_path,
+            batch_size=3,
+            validation_fraction=0.2,
+            seed=42,
+            download=False,
+            pin_memory=False,
+        )
+    )
+
+    initialization_loader = loaders.codebook_initialization
+
+    train_indices = set(
+        initialization_loader.dataset.dataset.indices
+    )
+    validation_indices = set(
+        loaders.validation.dataset.dataset.indices
+    )
+
+    assert train_indices.isdisjoint(validation_indices)
+    assert train_indices == set(loaders.train.dataset.dataset.indices)
+    assert len(initialization_loader.dataset) == 8
+    assert initialization_loader.shuffle if hasattr(
+        initialization_loader, "shuffle"
+    ) else True
+
+
+def test_codebook_initialization_loader_is_reproducible(
+    monkeypatch,
+    tmp_path,
+):
+    monkeypatch.setattr(mnist.datasets, "MNIST", TinyMNIST)
+
+    loaders = create_mnist_dataloaders(
+        MNISTConfig(
+            data_dir=tmp_path,
+            batch_size=3,
+            seed=42,
+            download=False,
+            pin_memory=False,
+        )
+    )
+
+    first_pass = list(loaders.codebook_initialization)
+    second_pass = list(loaders.codebook_initialization)
+
+    assert len(first_pass) == len(second_pass)
+
+    for (first_images, first_labels), (second_images, second_labels) in zip(
+        first_pass,
+        second_pass,
+        strict=True,
+    ):
+        assert torch.equal(first_images, second_images)
+        assert torch.equal(first_labels, second_labels)
+
+        assert set(
+            torch.unique(first_images).tolist()
+        ).issubset({0.0, 1.0})

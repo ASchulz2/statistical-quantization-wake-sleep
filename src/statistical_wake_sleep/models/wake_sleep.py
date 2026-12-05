@@ -106,6 +106,25 @@ class WakeSleepModel(nn.Module):
             weight_std=recognition_weight_std,
         )
 
+    @torch.no_grad()
+    def initialize_codebook_from_posterior(
+        self,
+        responsibilities: torch.Tensor,
+        posterior_means: torch.Tensor,
+        posterior_variances: torch.Tensor,
+        *,
+        shrinkage_strength: float = 10.0,
+        variance_epsilon: float = 1e-4,
+    ) -> torch.Tensor:
+        """Initialize the statistical codebook from recognition posterior moments."""
+        return self.generative.codebook.initialize_from_posterior_moments(
+            responsibilities,
+            posterior_means,
+            posterior_variances,
+            shrinkage_strength=shrinkage_strength,
+            variance_epsilon=variance_epsilon,
+        )
+
     def sample_posterior(
         self,
         x: torch.Tensor,

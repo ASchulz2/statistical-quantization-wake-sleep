@@ -1,0 +1,204 @@
+import pytest
+import torch
+from torch.utils.data import DataLoader, TensorDataset
+
+from statistical_wake_sleep.initialization import (
+    collect_posterior_statistics,
+    load_recognition_warmup_checkpoint,
+)
+from statistical_wake_sleep.models import WakeSleepModel
+
+
+@pytest.fixture
+def model():
+    torch.manual_seed(42)
+    return WakeSleepModel(
+        num_components=3,
+        latent_dim=2,
+        observation_dim=4,
+        decoder_hidden_dims=(8, 8),
+        recognition_hidden_dims=(8, 8),
+    )
+
+
+@pytest.fixture
+def data_loader():
+    torch.manual_seed(123)
+    observations = torch.rand(11, 1, 2, 2)
+    labels = torch.arange(11)
+
+    return DataLoader(
+        TensorDataset(observations, labels),
+        batch_size=4,
+        shuffle=False,
+    )
+
+
+@pytest.mark.parametrize("initial_training", [True, False])
+def test_collect_posterior_statistics_shapes_and_model_mode(
+    model,
+    data_loader,
+    initial_training,
+):
+    model.train(initial_training)
+
+    statistics = collect_posterior_statistics(model, data_loader)
+
+    assert statistics.num_samples == 11
+    assert statistics.responsibilities.shape == (11, 3)
+    assert statistics.means.shape == (11, 3, 2)
+    assert statistics.variances.shape == (11, 3, 2)
+
+    assert model.training is initial_training
+
+    for tensor in (
+        statistics.responsibilities,
+        statistics.means,
+        statistics.variances,
+    ):
+        assert tensor.device.type == "cpu"
+        assert not tensor.requires_grad
+        assert torch.isfinite(tensor).all()
+
+    torch.testing.assert_close(
+        statistics.responsibilities.sum(dim=-1),
+        torch.ones(11),
+    )
+
+    assert torch.all(statistics.variances > 0.0)
+
+
+def test_collect_posterior_statistics_is_deterministic(
+    model,
+    data_loader,
+):
+    first = collect_posterior_statistics(model, data_loader)
+    second = collect_posterior_statistics(model, data_loader)
+
+    torch.testing.assert_close(
+        first.responsibilities,
+        second.responsibilities,
+    )
+    torch.testing.assert_close(first.means, second.means)
+    torch.testing.assert_close(first.variances, second.variances)
+
+
+def test_collect_posterior_statistics_rejects_empty_loader(model):
+    observations = torch.empty(0, 4)
+    loader = DataLoader(
+        TensorDataset(observations),
+        batch_size=4,
+    )
+
+    with pytest.raises(ValueError, match="no samples"):
+        collect_posterior_statistics(model, loader)
+
+
+def test_collect_posterior_statistics_rejects_wrong_observation_shape(
+    model,
+):
+    observations = torch.rand(5, 6)
+    loader = DataLoader(
+        TensorDataset(observations),
+        batch_size=2,
+    )
+
+    with pytest.raises(ValueError, match="Expected observation dimension"):
+        collect_posterior_statistics(model, loader)
+
+def _warmup_checkpoint_payload(model, **config_overrides):
+    config = {
+        "dataset": "MNIST",
+        "seed": 42,
+        "num_components": model.num_components,
+        "latent_dim": model.latent_dim,
+        "observation_dim": model.observation_dim,
+        "categorical_prior": "learned",
+        "mutual_information_weight": 0.5,
+        "initialization": "recognition-only",
+    }
+    config.update(config_overrides)
+
+    return {
+        "completed_epochs": 19,
+        "model_state_dict": model.state_dict(),
+        "extra_state": {
+            "experiment_config": config,
+            "best_mutual_information_epoch": 19,
+            "best_validation_mutual_information": 2.486393,
+        },
+    }
+
+
+def test_load_recognition_warmup_checkpoint_restores_model(
+    model,
+    tmp_path,
+):
+    torch.manual_seed(456)
+    source_model = WakeSleepModel(
+        num_components=3,
+        latent_dim=2,
+        observation_dim=4,
+        decoder_hidden_dims=(8, 8),
+        recognition_hidden_dims=(8, 8),
+    )
+
+    path = tmp_path / "warmup.pt"
+    torch.save(_warmup_checkpoint_payload(source_model), path)
+
+    result = load_recognition_warmup_checkpoint(model, path)
+
+    for name, parameter in model.state_dict().items():
+        torch.testing.assert_close(
+            parameter,
+            source_model.state_dict()[name],
+        )
+
+    assert result["completed_epochs"] == 19
+    assert result["best_mutual_information_epoch"] == 19
+    assert result["best_validation_mutual_information"] == pytest.approx(
+        2.486393
+    )
+
+
+def test_load_recognition_warmup_checkpoint_rejects_incompatible_config(
+    model,
+    tmp_path,
+):
+    path = tmp_path / "warmup.pt"
+
+    torch.save(
+        _warmup_checkpoint_payload(
+            model,
+            categorical_prior="uniform",
+        ),
+        path,
+    )
+
+    with pytest.raises(ValueError, match="categorical_prior"):
+        load_recognition_warmup_checkpoint(model, path)
+
+
+def test_load_recognition_warmup_checkpoint_requires_best_mi_epoch(
+    model,
+    tmp_path,
+):
+    payload = _warmup_checkpoint_payload(model)
+    payload["extra_state"]["best_mutual_information_epoch"] = 6
+
+    path = tmp_path / "warmup.pt"
+    torch.save(payload, path)
+
+    with pytest.raises(ValueError, match="not the best-MI epoch"):
+        load_recognition_warmup_checkpoint(model, path)
+
+
+def test_load_recognition_warmup_checkpoint_rejects_missing_file(
+    model,
+    tmp_path,
+):
+    with pytest.raises(FileNotFoundError, match="Warm-up checkpoint"):
+        load_recognition_warmup_checkpoint(
+            model,
+            tmp_path / "missing.pt",
+        )

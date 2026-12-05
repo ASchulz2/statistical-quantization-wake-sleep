@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import csv
 import json
 import math
 from dataclasses import asdict
@@ -20,6 +21,7 @@ from statistical_wake_sleep.data import (
 )
 from statistical_wake_sleep.evaluation import (
     ValidationMetrics,
+    evaluate_component_digit_associations,
     evaluate_model,
     plot_codebook_gaussians,
     plot_component_generations,
@@ -29,6 +31,10 @@ from statistical_wake_sleep.evaluation import (
     plot_generations,
     plot_prior_generation_comparison,
     plot_reconstructions,
+)
+from statistical_wake_sleep.initialization import (
+    collect_posterior_statistics,
+    load_recognition_warmup_checkpoint,
 )
 from statistical_wake_sleep.models import WakeSleepModel
 from statistical_wake_sleep.reproducibility import seed_everything
@@ -111,16 +117,60 @@ def parse_arguments() -> argparse.Namespace:
 
     parser.add_argument(
         "--initialization",
-        choices=("random", "stage1", "pixel-bias", "recognition-only"),
+        choices=(
+            "random",
+            "stage1",
+            "pixel-bias",
+            "recognition-only",
+            "posterior-codebook",
+        ),
         default="random",
         help=(
-            "Initialization strategy: random baseline, full Stage 1 "
-            "decoder and recognition initialization, or pixel-bias-only "
-            "initialization (default: random)."
+            "Initialization strategy: random baseline, full Stage 1, "
+            "pixel-bias-only, recognition-only, or posterior-codebook "
+            "initialization from recognition posterior moments "
+            "(default: random)."
         ),
     )
 
-    return parser.parse_args()
+    parser.add_argument(
+    "--codebook-warmup-checkpoint",
+    type=Path,
+    default=Path(
+        "checkpoints/mnist_ws_seed42_mi_0p5_init_recognition_only/"
+        "best_mutual_information.pt"
+    ),
+    help="Recognition warm-up checkpoint used for Stage 2.",
+)
+
+    parser.add_argument(
+        "--codebook-shrinkage-strength",
+        type=nonnegative_float,
+        default=10.0,
+        help="Pseudo-count controlling codebook moment shrinkage (default: 10).",
+    )
+
+    args = parser.parse_args()
+
+    if args.initialization == "posterior-codebook":
+        if args.categorical_prior != "learned":
+            parser.error(
+                "posterior-codebook initialization requires "
+                "--categorical-prior learned."
+            )
+
+        if not math.isclose(
+            args.mutual_information_weight,
+            0.5,
+            rel_tol=0.0,
+            abs_tol=1e-12,
+        ):
+            parser.error(
+                "posterior-codebook initialization currently requires "
+                "--mutual-information-weight 0.5."
+            )
+
+    return args
 
 
 def check_finite_values(
@@ -343,6 +393,8 @@ def main() -> None:
         experiment_name += "_init_pixel_bias"
     elif args.initialization == "recognition-only":
         experiment_name += "_init_recognition_only"
+    elif args.initialization == "posterior-codebook":
+        experiment_name += "_init_posterior_codebook"
 
     checkpoint_dir = Path("checkpoints") / experiment_name
 
@@ -451,6 +503,93 @@ def main() -> None:
         print("  Decoder: unchanged")
         print("  Statistical codebook: unchanged")
         print("  Categorical prior: unchanged")
+    elif args.initialization == "posterior-codebook":
+        if args.resume:
+            print(
+                "\nResume requested: Stage 2 initialization "
+                "will be restored from the experiment checkpoint."
+            )
+        else:
+            print("\nLoading recognition warm-up checkpoint")
+
+            initialization_device = torch.device(
+                "cuda" if torch.cuda.is_available() else "cpu"
+            )
+            model.to(initialization_device)
+
+            warmup_info = load_recognition_warmup_checkpoint(
+                model,
+                args.codebook_warmup_checkpoint,
+            )
+
+            print("  Source checkpoint:", warmup_info["checkpoint_path"])
+            print(
+                "  Source best-MI epoch:",
+                warmup_info["best_mutual_information_epoch"],
+            )
+            print(
+                "  Source validation MI:",
+                f"{warmup_info['best_validation_mutual_information']:.6f}",
+                "nats",
+            )
+
+            print("\nCollecting recognition posterior statistics")
+
+            statistics = collect_posterior_statistics(
+                model,
+                data.codebook_initialization,
+            )
+
+            masses = model.initialize_codebook_from_posterior(
+                statistics.responsibilities,
+                statistics.means,
+                statistics.variances,
+                shrinkage_strength=args.codebook_shrinkage_strength,
+                variance_epsilon=1e-4,
+            )
+
+            probabilities = statistics.responsibilities.mean(dim=0)
+
+            hard_counts = torch.bincount(
+                statistics.responsibilities.argmax(dim=-1),
+                minlength=num_components,
+            )
+
+            shrinkage = (
+                args.codebook_shrinkage_strength
+                / (masses + args.codebook_shrinkage_strength)
+            )
+
+            entropy = -(
+                probabilities
+                * probabilities.clamp_min(torch.finfo(probabilities.dtype).tiny).log()
+            ).sum()
+
+            print("\nApplied posterior-moment codebook initialization")
+            print("  Observations:", statistics.num_samples)
+            print("  Components:", num_components)
+            print("  Aggregate perplexity:", f"{entropy.exp().item():.3f}")
+            print(
+                "  Hard components used:",
+                int((hard_counts > 0).sum()),
+                "/",
+                num_components,
+            )
+            print(
+                "  Shrinkage strength:",
+                args.codebook_shrinkage_strength,
+            )
+            print(
+                "  Components with shrinkage >= 0.5:",
+                int((shrinkage >= 0.5).sum()),
+            )
+            print(
+                "  Initialized variance min/mean/max:",
+                f"{model.generative.codebook.variances.min().item():.4f} / "
+                f"{model.generative.codebook.variances.mean().item():.4f} / "
+                f"{model.generative.codebook.variances.max().item():.4f}",
+            )
+
 
     trainer = WakeSleepTrainer(
         model,
@@ -483,6 +622,16 @@ def main() -> None:
         "mutual_information_weight": args.mutual_information_weight,
         "initialization": args.initialization,
     }
+    if args.initialization == "posterior-codebook":
+        experiment_config["codebook_initialization"] = {
+            "method": "recognition_posterior_moment_matching",
+            "warmup_checkpoint": str(args.codebook_warmup_checkpoint),
+            "shrinkage_strength": args.codebook_shrinkage_strength,
+            "variance_epsilon": 1e-4,
+            "posterior_data_split": "training",
+            "posterior_binarization": "fixed",
+            "posterior_samples": len(data.codebook_initialization.dataset),
+        }
 
     validation_history: list[dict] = []
     best_validation_wake_loss = math.inf
@@ -517,7 +666,7 @@ def main() -> None:
                 "The current experiment configuration differs from the "
                 "checkpoint. Restore the original configuration before resuming."
             )
-        
+
         best_validation_mutual_information = float(
             saved_extra_state.get(
                 "best_validation_mutual_information",
@@ -858,6 +1007,55 @@ def main() -> None:
     best_model.load_state_dict(best_checkpoint["model_state_dict"])
     best_model.to(trainer.device)
 
+    def save_component_digit_table(model, suffix):
+        associations = evaluate_component_digit_associations(
+            model,
+            data.validation,
+        )
+
+        diagnostics_dir = history_path.parent / "diagnostics"
+        diagnostics_dir.mkdir(parents=True, exist_ok=True)
+
+        csv_path = diagnostics_dir / (
+            f"component_digit_associations_{suffix}.csv"
+        )
+
+        num_digits = associations.counts.shape[1]
+        header = (
+            ["component", "assigned_count"]
+            + [f"digit_{d}_count" for d in range(num_digits)]
+            + [f"p_digit_{d}_given_component" for d in range(num_digits)]
+        )
+
+        with csv_path.open("w", newline="", encoding="utf-8") as file:
+            writer = csv.writer(file)
+            writer.writerow(header)
+
+            for component in range(associations.counts.shape[0]):
+                counts = associations.counts[component].tolist()
+                proportions = (
+                    associations.digit_given_component[component].tolist()
+                )
+
+                writer.writerow(
+                    [
+                        component,
+                        sum(counts),
+                        *[int(value) for value in counts],
+                        *[float(value) for value in proportions],
+                    ]
+                )
+
+        print(
+            f"  Digit associations ({suffix}): "
+            f"{associations.num_samples} validation samples -> {csv_path}"
+        )
+
+    save_component_digit_table(
+        best_model,
+        f"best_wake_epoch_{best_epoch:02d}",
+    )
+
     best_label = f"Best validation-Wake checkpoint, epoch {best_epoch:02d}"
 
     reconstruction_path = plot_reconstructions(
@@ -954,6 +1152,10 @@ def main() -> None:
 
         best_model.load_state_dict(mi_checkpoint["model_state_dict"])
         best_model.to(trainer.device)
+        save_component_digit_table(
+            best_model,
+            f"best_mi_epoch_{best_mutual_information_epoch:02d}",
+        )
 
         mi_label = (
             "Best validation-MI checkpoint, "
