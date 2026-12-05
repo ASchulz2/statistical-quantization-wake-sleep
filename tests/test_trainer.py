@@ -166,7 +166,6 @@ def test_training_config_accepts_mutual_information_weight():
 
     assert config.mutual_information_weight == 0.5
 
-@pytest.mark.parametrize("estimator", ["sampled", "analytic"])
 def test_training_config_accepts_codebook_update_mode():
     config = TrainingConfig(
         codebook_update="online-moments",
@@ -194,6 +193,7 @@ def test_training_config_rejects_invalid_online_moment_settings(kwargs):
         TrainingConfig(**kwargs)
 
 
+@pytest.mark.parametrize("estimator", ["sampled", "analytic"])
 def test_training_config_accepts_codebook_estimator(estimator):
     config = TrainingConfig(wake_codebook_estimator=estimator)
 
