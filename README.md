@@ -67,7 +67,7 @@ p_\eta(z\mid k)
 \qquad
 \Sigma_k
 =
-\operatorname{diag}(v_{k1},\ldots,v_{kd}).
+\mathrm{diag}(v_{k1},\ldots,v_{kd}).
 ```
 
 Here, $\mu_k\in\mathbb{R}^{d}$ is the component mean and $v_{kj}>0$ is its variance in latent dimension $j$. Positivity is enforced by
@@ -75,7 +75,7 @@ Here, $\mu_k\in\mathbb{R}^{d}$ is the component mean and $v_{kj}>0$ is its varia
 ```math
 v_{kj}
 =
-v_{\min}+\operatorname{softplus}(a_{kj}).
+v_{\min}+\mathrm{softplus}(a_{kj}).
 ```
 
 A codebook entry therefore represents a probability distribution rather than a single deterministic reproduction vector.
@@ -88,7 +88,7 @@ The decoder specifies $p_\theta(x\mid z)$. For MNIST, it is a factorized Bernoul
 p_\theta(x\mid z)
 =
 \prod_{i=1}^{D}
-\operatorname{Bernoulli}
+\mathrm{Bernoulli}
 \bigl(x_i;\sigma(f_\theta(z)_i)\bigr).
 ```
 
@@ -213,7 +213,7 @@ q_\phi(z\mid x_n,k)
 =
 \mathcal{N}
 \left(
-z;m_{nk},\operatorname{diag}(s_{nk}^{2})
+z;m_{nk},\mathrm{diag}(s_{nk}^{2})
 \right).
 ```
 
