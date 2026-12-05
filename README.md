@@ -38,21 +38,21 @@ Let $x\in\{0,1\}^{D}$ denote an observation, $z\in\mathbb{R}^{d}$ a continuous l
 
 The generative model factorizes as
 
-~~~math
+```math
 p_{\theta,\eta,\pi}(x,z,k)
 =
 p_\pi(k)\,p_\eta(z\mid k)\,p_\theta(x\mid z).
-~~~
+```
 
 ### Categorical prior
 
 The categorical prior selects a codebook component:
 
-~~~math
+```math
 p_\pi(k)=\pi_k,
 \qquad
 \sum_{k=1}^{M}\pi_k=1.
-~~~
+```
 
 The probabilities are represented by logits and normalized with softmax when the prior is learnable. A uniform prior is also supported.
 
@@ -60,7 +60,7 @@ The probabilities are represented by logits and normalized with softmax when the
 
 Each component defines a diagonal Gaussian distribution:
 
-~~~math
+```math
 p_\eta(z\mid k)
 =
 \mathcal{N}(z;\mu_k,\Sigma_k),
@@ -68,15 +68,15 @@ p_\eta(z\mid k)
 \Sigma_k
 =
 \operatorname{diag}(v_{k1},\ldots,v_{kd}).
-~~~
+```
 
 Here, $\mu_k\in\mathbb{R}^{d}$ is the component mean and $v_{kj}>0$ is its variance in latent dimension $j$. Positivity is enforced by
 
-~~~math
+```math
 v_{kj}
 =
 v_{\min}+\operatorname{softplus}(a_{kj}).
-~~~
+```
 
 A codebook entry therefore represents a probability distribution rather than a single deterministic reproduction vector.
 
@@ -84,13 +84,13 @@ A codebook entry therefore represents a probability distribution rather than a s
 
 The decoder specifies $p_\theta(x\mid z)$. For MNIST, it is a factorized Bernoulli distribution parameterized by the decoder network's output logits:
 
-~~~math
+```math
 p_\theta(x\mid z)
 =
 \prod_{i=1}^{D}
 \operatorname{Bernoulli}
 \bigl(x_i;\sigma(f_\theta(z)_i)\bigr).
-~~~
+```
 
 Log probabilities are summed over the observation dimensions.
 
@@ -98,11 +98,11 @@ Log probabilities are summed over the observation dimensions.
 
 The recognition model approximates the latent posterior using
 
-~~~math
+```math
 q_\phi(k,z\mid x)
 =
 q_\phi(k\mid x)\,q_\phi(z\mid x,k).
-~~~
+```
 
 The categorical head predicts component probabilities. Component-conditioned Gaussian heads predict a mean vector and diagonal variances for each component. The recognition distributions and the generative codebook are parameterized independently; their Gaussian parameters are not tied.
 
@@ -114,13 +114,13 @@ Training alternates between two phases. The Wake phase updates the generative mo
 
 For an observation $x$ from the training data, latent variables are sampled from the recognition model:
 
-~~~math
+```math
 (k,z)\sim q_\phi(k,z\mid x).
-~~~
+```
 
 The sampled Wake objective is the negative complete-data log density:
 
-~~~math
+```math
 \mathcal{L}_{\mathrm{W}}
 =
 -\mathbb{E}_{\substack{x\sim p_{\mathrm{data}}\\
@@ -132,7 +132,7 @@ The sampled Wake objective is the negative complete-data log density:
 +
 \log p_\theta(x\mid z)
 \right].
-~~~
+```
 
 Only the generative parameters $(\theta,\eta,\pi)$ are updated. Recognition samples are treated as fixed targets in this phase.
 
@@ -140,17 +140,17 @@ Only the generative parameters $(\theta,\eta,\pi)$ are updated. Recognition samp
 
 The generative model produces synthetic training tuples:
 
-~~~math
+```math
 k\sim p_\pi(k),
 \qquad
 z\sim p_\eta(z\mid k),
 \qquad
 x\sim p_\theta(x\mid z).
-~~~
+```
 
 The recognition model is trained to recover the latent variables used to generate each observation:
 
-~~~math
+```math
 \mathcal{L}_{\mathrm{S}}
 =
 -\mathbb{E}_{\substack{k,z,x\sim p_{\theta,\eta,\pi}}}
@@ -159,7 +159,7 @@ The recognition model is trained to recover the latent variables used to generat
 +
 \log q_\phi(z\mid x,k)
 \right].
-~~~
+```
 
 Only the recognition parameters $\phi$ are updated in this phase. Generated observations and latent variables are treated as fixed targets.
 
@@ -167,33 +167,33 @@ Only the recognition parameters $\phi$ are updated in this phase. Generated obse
 
 An optional term encourages categorical assignments to retain information about observations. The recognition objective becomes
 
-~~~math
+```math
 \mathcal{L}_{\mathrm{recognition}}
 =
 \mathcal{L}_{\mathrm{S}}
 -
 \beta I_q(X;K),
-~~~
+```
 
 where
 
-~~~math
+```math
 I_q(X;K)
 =
 H(\bar q(K))
 -
 \mathbb{E}_{x\sim p_{\mathrm{data}}}
 \left[H(q_\phi(K\mid x))\right],
-~~~
+```
 
 and
 
-~~~math
+```math
 \bar q(k)
 =
 \mathbb{E}_{x\sim p_{\mathrm{data}}}
 \left[q_\phi(k\mid x)\right].
-~~~
+```
 
 The coefficient $\beta\geq 0$ controls the regularization strength. With $\beta=0$, this additional term is disabled.
 
@@ -206,7 +206,7 @@ Two estimators are implemented for the codebook contribution to the Wake objecti
 
 For a batch of size $B$, define
 
-~~~math
+```math
 r_{nk}=q_\phi(k\mid x_n),
 \qquad
 q_\phi(z\mid x_n,k)
@@ -215,11 +215,11 @@ q_\phi(z\mid x_n,k)
 \left(
 z;m_{nk},\operatorname{diag}(s_{nk}^{2})
 \right).
-~~~
+```
 
 The analytic expected codebook log density is
 
-~~~math
+```math
 \begin{aligned}
 \mathcal{C}_{\mathrm{cb}}
 =
@@ -237,7 +237,7 @@ r_{nk}
 \right)
 \right].
 \end{aligned}
-~~~
+```
 
 This removes sampling variance from the codebook contribution. The categorical-prior and decoder contributions remain sampled, so this is a partially Rao–Blackwellized Wake estimator rather than a fully analytic Wake objective.
 
@@ -309,7 +309,7 @@ Python 3.12 or newer is required.
 
 Clone the repository and create a virtual environment:
 
-~~~powershell
+```powershell
 git clone https://github.com/ASchulz2/statistical-quantization-wake-sleep.git
 cd statistical-quantization-wake-sleep
 
@@ -318,7 +318,7 @@ python -m venv .venv
 
 python -m pip install --upgrade pip
 python -m pip install -e ".[dev]"
-~~~
+```
 
 The project dependencies include PyTorch, TorchVision, NumPy, and Matplotlib. The development dependencies add pytest and Ruff.
 
@@ -330,9 +330,9 @@ The editable installation registers the ws-train command.
 
 The quickest way to try the project is to run a short experiment with the default configuration:
 
-~~~powershell
+```powershell
 ws-train --epochs 10
-~~~
+```
 
 The command prepares the MNIST data, initializes the model, trains and validates it, saves checkpoints and history, and generates diagnostic artifacts.
 
@@ -340,21 +340,21 @@ You can launch the same experiment in three ways:
 
 **Installed command**
 
-~~~powershell
+```powershell
 ws-train --epochs 10
-~~~
+```
 
 **Python module**
 
-~~~powershell
+```powershell
 python -m statistical_wake_sleep.experiment --epochs 10
-~~~
+```
 
 **Compatibility script**
 
-~~~powershell
+```powershell
 python .\train.py --epochs 10
-~~~
+```
 
 The root-level train.py remains available for compatibility. For new workflows, the installed command or experiment module is recommended.
 
@@ -362,9 +362,9 @@ The root-level train.py remains available for compatibility. For new workflows, 
 
 To continue an existing run, use --resume:
 
-~~~powershell
+```powershell
 ws-train --resume --epochs 20
-~~~
+```
 
 The epoch argument is the **total target number of epochs**, not the number of additional epochs. If the checkpoint contains 10 completed epochs, the command above trains until epoch 20.
 
@@ -374,9 +374,9 @@ The latest checkpoint restores the model, both optimizer states, trainer and ran
 
 To start over and replace the active run's checkpoint and history files, use --restart:
 
-~~~powershell
+```powershell
 ws-train --restart --epochs 10
-~~~
+```
 
 Resume and restart are mutually exclusive. Use restart deliberately because it replaces the existing files for that experiment configuration.
 
@@ -384,9 +384,9 @@ Resume and restart are mutually exclusive. Use restart deliberately because it r
 
 Run the following command to see the complete, current list of options:
 
-~~~powershell
+```powershell
 ws-train --help
-~~~
+```
 
 The main options are:
 
@@ -413,27 +413,27 @@ The main options are:
 
 ### Example: recognition-only initialization
 
-~~~powershell
+```powershell
 ws-train --initialization recognition-only --epochs 20
-~~~
+```
 
 ### Example: posterior-moment codebook initialization
 
-~~~powershell
+```powershell
 ws-train --initialization posterior-codebook --mutual-information-weight 0.5 --codebook-warmup-checkpoint "checkpoints/mnist_ws_seed42_mi_0p5_init_recognition_only/best_mutual_information.pt" --codebook-shrinkage-strength 10 --epochs 20
-~~~
+```
 
 ### Example: Stage 3 with sampled Wake codebook estimation
 
-~~~powershell
+```powershell
 ws-train --initialization stage2-checkpoint --mutual-information-weight 0.5 --wake-codebook-estimator sampled --stage2-checkpoint "checkpoints/mnist_ws_seed42_mi_0p5_init_posterior_codebook/best_mutual_information.pt" --epochs 20
-~~~
+```
 
 ### Example: Stage 3 with analytic Wake codebook estimation
 
-~~~powershell
+```powershell
 ws-train --initialization stage2-checkpoint --mutual-information-weight 0.5 --wake-codebook-estimator analytic --stage2-checkpoint "checkpoints/mnist_ws_seed42_mi_0p5_init_posterior_codebook/best_mutual_information.pt" --epochs 20
-~~~
+```
 
 The configuration validates incompatible combinations before training starts.
 
@@ -441,7 +441,7 @@ The configuration validates incompatible combinations before training starts.
 
 Each experiment writes to a configuration-specific directory under the checkpoint root. A default run uses a directory similar to:
 
-~~~text
+```text
 checkpoints/
 └── mnist_ws_seed42/
     ├── latest.pt
@@ -450,7 +450,7 @@ checkpoints/
     ├── history.json
     ├── plots/
     └── diagnostics/
-~~~
+```
 
 The main files are:
 
@@ -463,9 +463,9 @@ The main files are:
 
 The output directory is created automatically. To keep a smoke test separate from the default run:
 
-~~~powershell
+```powershell
 ws-train --epochs 1 --checkpoint-root .\smoke_test
-~~~
+```
 
 Downloaded data and local checkpoints are intended to remain outside version control.
 
@@ -504,15 +504,15 @@ The two-dimensional Gaussian visualization shows component means and covariance 
 
 To regenerate artifacts from an existing checkpoint and history without extending training, resume with the already completed total epoch count. For example, if the run has completed 10 epochs:
 
-~~~powershell
+```powershell
 ws-train --resume --epochs 10
-~~~
+```
 
 ## Project structure
 
 The source code is organized by responsibility:
 
-~~~text
+```text
 statistical-quantization-wake-sleep/
 ├── src/statistical_wake_sleep/
 │   ├── data/                 # MNIST datasets and data loaders
@@ -532,7 +532,7 @@ statistical-quantization-wake-sleep/
 ├── train.py                  # Backward-compatible entrypoint
 ├── pyproject.toml
 └── README.md
-~~~
+```
 
 The experiment package is split into focused modules:
 
@@ -554,15 +554,15 @@ This separation keeps experiment orchestration distinct from the model, objectiv
 
 Run the test suite from the repository root:
 
-~~~powershell
+```powershell
 python -m pytest -q
-~~~
+```
 
 Run Ruff over the source, tests, and compatibility entrypoint:
 
-~~~powershell
+```powershell
 ruff check src tests train.py
-~~~
+```
 
 The tests cover probability distributions and sampling, model interfaces, Wake and Sleep objectives, gradient ownership, training behavior, initialization, checkpoint restoration, evaluation metrics, artifact generation, and command-line behavior.
 
