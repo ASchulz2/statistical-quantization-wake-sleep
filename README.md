@@ -1,136 +1,129 @@
 # Statistical Quantization with Wake–Sleep Learning
 
-Welcome! This repository contains a PyTorch research implementation of a generative model that combines a discrete categorical latent variable with a continuous latent variable governed by a statistical Gaussian codebook.
+Welcome! This repository is a PyTorch research implementation of a generative model that combines a categorical latent variable with a continuous latent variable governed by a statistical Gaussian codebook.
 
-The project explores how statistical quantization can be integrated into Wake–Sleep learning. It includes the probabilistic model, phase-separated training, several initialization strategies, MNIST experiments, checkpoint recovery, evaluation metrics, and diagnostic visualizations.
+The project investigates how statistical quantization can be integrated into Wake–Sleep learning. It currently uses MNIST as a controlled experimental setting and includes initialization strategies, resumable training, evaluation metrics, and diagnostic visualizations.
 
-Whether you are interested in generative modeling, variational inference, statistical quantization, or simply exploring the implementation, this README provides an introduction to the mathematical model and a practical guide to running the experiments.
+If you are new to the repository, begin with the probabilistic model below, then follow the installation and **Getting started** sections to run your first experiment. You do not need to understand every implementation detail before trying the code.
 
-## Table of contents
+## Contents
 
-- [Overview](#overview)
+- [At a glance](#at-a-glance)
 - [Probabilistic model](#probabilistic-model)
 - [Wake–Sleep learning](#wake-sleep-learning)
-- [Implemented architecture](#implemented-architecture)
+- [Implementation](#implementation)
 - [Initialization strategies](#initialization-strategies)
-- [MNIST experiment configuration](#mnist-experiment-configuration)
+- [MNIST experiment](#mnist-experiment)
 - [Installation](#installation)
 - [Getting started](#getting-started)
-- [Command-line reference](#command-line-reference)
-- [Checkpoints and experiment outputs](#checkpoints-and-experiment-outputs)
+- [Command-line options](#command-line-options)
+- [Checkpoints and outputs](#checkpoints-and-outputs)
 - [Evaluation and diagnostics](#evaluation-and-diagnostics)
-- [Software architecture](#software-architecture)
+- [Project structure](#project-structure)
 - [Tests and code quality](#tests-and-code-quality)
 - [Research scope](#research-scope)
 
-## Overview
+## At a glance
 
-The central idea is to represent discrete structure and continuous variation jointly.
-
-A categorical latent variable selects one of $M$ statistical codebook components. Each component defines a Gaussian distribution in a continuous latent space. An observation is then generated from the continuous latent representation.
-
-Unlike a conventional deterministic codebook, each codebook entry represents a probability distribution rather than a single reproduction vector. This allows the model to represent both component-specific locations and uncertainty.
-
-The implementation currently focuses on MNIST as a controlled experimental setting. The code is organized to separate the probabilistic model, objective functions, training procedure, experiment orchestration, and evaluation.
+- **Model:** a joint discrete–continuous latent-variable generative model.
+- **Codebook:** $M$ component-specific diagonal Gaussian distributions.
+- **Learning:** alternating Wake and Sleep updates with separate generative and recognition parameter groups.
+- **Optional regularization:** mutual-information regularization of categorical assignments.
+- **Dataset:** MNIST, with dynamic binarization for training and deterministic binarization for validation and test.
+- **Experiment support:** initialization strategies, checkpoint selection, resumable training, metrics, CSV diagnostics, and plots.
 
 ## Probabilistic model
 
-Let $x$ denote an observation, $z\in\mathbb R^d$ a continuous latent vector, and $k\in\{1,\ldots,M\}$ a categorical latent variable.
+Let $x\in\{0,1\}^{D}$ denote an observation, $z\in\mathbb{R}^{d}$ a continuous latent vector, and $k\in\{1,\ldots,M\}$ a categorical latent variable.
 
 The generative model factorizes as
 
-$$
+~~~math
 p_{\theta,\eta,\pi}(x,z,k)
 =
 p_\pi(k)\,p_\eta(z\mid k)\,p_\theta(x\mid z).
-$$
+~~~
 
-The individual distributions are defined as follows.
+### Categorical prior
 
-**Categorical prior**
+The categorical prior selects a codebook component:
 
-$$
+~~~math
 p_\pi(k)=\pi_k,
 \qquad
 \sum_{k=1}^{M}\pi_k=1.
-$$
+~~~
 
-The categorical probabilities are parameterized by logits and normalized using softmax. The implementation supports both a learnable and a uniform categorical prior.
+The probabilities are represented by logits and normalized with softmax when the prior is learnable. A uniform prior is also supported.
 
-**Statistical Gaussian codebook**
+### Statistical Gaussian codebook
 
-Each categorical component selects a diagonal Gaussian distribution:
+Each component defines a diagonal Gaussian distribution:
 
-$$
+~~~math
 p_\eta(z\mid k)
 =
-\mathcal N(z;\mu_k,\Sigma_k),
-$$
-
-where
-
-$$
+\mathcal{N}(z;\mu_k,\Sigma_k),
+\qquad
 \Sigma_k
 =
-\operatorname{diag}
-\left(v_{k1},\ldots,v_{kd}\right).
-$$
+\operatorname{diag}(v_{k1},\ldots,v_{kd}).
+~~~
 
-Here, $\mu_k\in\mathbb R^d$ denotes the component mean and $v_{kj}>0$ its variance in latent dimension $j$.
+Here, $\mu_k\in\mathbb{R}^{d}$ is the component mean and $v_{kj}>0$ is its variance in latent dimension $j$. Positivity is enforced by
 
-The implementation enforces positive variances using a variance floor and a softplus parameterization:
-
-$$
+~~~math
 v_{kj}
 =
 v_{\min}+\operatorname{softplus}(a_{kj}).
-$$
+~~~
 
-Consequently, a codebook component represents a complete Gaussian distribution, not merely a deterministic latent vector.
+A codebook entry therefore represents a probability distribution rather than a single deterministic reproduction vector.
 
-**Observation model**
+### Observation model
 
-The decoder defines the conditional distribution
+The decoder specifies $p_\theta(x\mid z)$. For MNIST, it is a factorized Bernoulli distribution parameterized by the decoder network's output logits:
 
-$$
-p_\theta(x\mid z).
-$$
+~~~math
+p_\theta(x\mid z)
+=
+\prod_{i=1}^{D}
+\operatorname{Bernoulli}
+\bigl(x_i;\sigma(f_\theta(z)_i)\bigr).
+~~~
 
-For MNIST, this is a factorized Bernoulli distribution parameterized by the decoder network's output logits.
+Log probabilities are summed over the observation dimensions.
 
-**Recognition model**
+### Recognition model
 
-The recognition network approximates the latent posterior using
+The recognition model approximates the latent posterior using
 
-$$
+~~~math
 q_\phi(k,z\mid x)
 =
-q_\phi(k\mid x)\,
-q_\phi(z\mid x,k).
-$$
+q_\phi(k\mid x)\,q_\phi(z\mid x,k).
+~~~
 
-The categorical recognition distribution predicts component probabilities, while the component-conditioned Gaussian recognition distribution predicts continuous latent means and diagonal variances.
-
-Importantly, the recognition Gaussian parameters are learned independently of the generative codebook parameters. The two distributions are not tied.
+The categorical head predicts component probabilities. Component-conditioned Gaussian heads predict a mean vector and diagonal variances for each component. The recognition distributions and the generative codebook are parameterized independently; their Gaussian parameters are not tied.
 
 ## Wake–Sleep learning
 
-Training alternates between a Wake phase and a Sleep phase. Each phase updates a separate group of parameters.
+Training alternates between two phases. The Wake phase updates the generative model, while the Sleep phase updates the recognition model.
 
 ### Wake phase
 
-For observations drawn from the training data, latent variables are sampled from the recognition model:
+For an observation $x$ from the training data, latent variables are sampled from the recognition model:
 
-$$
+~~~math
 (k,z)\sim q_\phi(k,z\mid x).
-$$
+~~~
 
-The Wake objective minimizes the negative complete-data log density:
+The sampled Wake objective is the negative complete-data log density:
 
-$$
-\mathcal L_{\mathrm W}
+~~~math
+\mathcal{L}_{\mathrm{W}}
 =
--\mathbb E_{\substack{x\sim p_{\mathrm{data}}\\
+-\mathbb{E}_{\substack{x\sim p_{\mathrm{data}}\\
 (k,z)\sim q_\phi(k,z\mid x)}}
 \left[
 \log p_\pi(k)
@@ -139,166 +132,176 @@ $$
 +
 \log p_\theta(x\mid z)
 \right].
-$$
+~~~
 
-Only the generative parameters $(\theta,\eta,\pi)$ are updated. The recognition samples are treated as fixed targets during this phase.
+Only the generative parameters $(\theta,\eta,\pi)$ are updated. Recognition samples are treated as fixed targets in this phase.
 
 ### Sleep phase
 
 The generative model produces synthetic training tuples:
 
-$$
-k\sim p_\pi(k),\qquad
-z\sim p_\eta(z\mid k),\qquad
+~~~math
+k\sim p_\pi(k),
+\qquad
+z\sim p_\eta(z\mid k),
+\qquad
 x\sim p_\theta(x\mid z).
-$$
+~~~
 
-The recognition model is trained to recover the known latent variables:
+The recognition model is trained to recover the latent variables used to generate each observation:
 
-$$
-\mathcal L_{\mathrm S}
+~~~math
+\mathcal{L}_{\mathrm{S}}
 =
--\mathbb E_{\substack{k,z,x\sim
-p_{\theta,\eta,\pi}}}
+-\mathbb{E}_{\substack{k,z,x\sim p_{\theta,\eta,\pi}}}
 \left[
 \log q_\phi(k\mid x)
 +
 \log q_\phi(z\mid x,k)
 \right].
-$$
+~~~
 
-Only the recognition parameters $\phi$ are updated. The generated observations and latent variables are treated as fixed targets.
+Only the recognition parameters $\phi$ are updated in this phase. Generated observations and latent variables are treated as fixed targets.
 
 ### Mutual-information regularization
 
-An optional regularization term encourages informative categorical assignments. The recognition objective becomes
+An optional term encourages categorical assignments to retain information about observations. The recognition objective becomes
 
-$$
-\mathcal L_{\mathrm{recognition}}
+~~~math
+\mathcal{L}_{\mathrm{recognition}}
 =
-\mathcal L_{\mathrm S}
+\mathcal{L}_{\mathrm{S}}
 -
 \beta I_q(X;K),
-$$
+~~~
 
 where
 
-$$
+~~~math
 I_q(X;K)
 =
 H(\bar q(K))
 -
-\mathbb E_{x\sim p_{\mathrm{data}}}
-\left[H(q_\phi(K\mid x))\right]
-$$
+\mathbb{E}_{x\sim p_{\mathrm{data}}}
+\left[H(q_\phi(K\mid x))\right],
+~~~
 
 and
 
-$$
+~~~math
 \bar q(k)
 =
-\mathbb E_{x\sim p_{\mathrm{data}}}
-[q_\phi(k\mid x)].
-$$
+\mathbb{E}_{x\sim p_{\mathrm{data}}}
+\left[q_\phi(k\mid x)\right].
+~~~
 
-The coefficient $\beta$ controls the strength of the mutual-information regularization.
+The coefficient $\beta\geq 0$ controls the regularization strength. With $\beta=0$, this additional term is disabled.
 
-### Sampled and Rao–Blackwellized Wake estimation
+### Sampled and analytic Wake codebook estimators
 
-The implementation supports two estimators for the codebook contribution to the Wake objective:
+Two estimators are implemented for the codebook contribution to the Wake objective:
 
-- **Sampled:** estimates the codebook contribution using sampled categorical and continuous latent variables.
-- **Analytic:** computes the expectation of the Gaussian codebook log density analytically, conditional on the recognition responsibilities and Gaussian parameters.
+- **Sampled:** evaluates the codebook log density at sampled categorical and continuous latent variables.
+- **Analytic:** integrates the codebook log density over the recognition posterior, conditional on its categorical responsibilities and component-conditioned Gaussian parameters.
 
-For the analytic estimator, define
+For a batch of size $B$, define
 
-$$
+~~~math
 r_{nk}=q_\phi(k\mid x_n),
 \qquad
 q_\phi(z\mid x_n,k)
 =
-\mathcal N(z;m_{nk},\operatorname{diag}(s_{nk}^2)).
-$$
+\mathcal{N}
+\left(
+z;m_{nk},\operatorname{diag}(s_{nk}^{2})
+\right).
+~~~
 
-The expected codebook contribution is
+The analytic expected codebook log density is
 
-$$
-\mathcal L_{\mathrm{cb}}
+~~~math
+\begin{aligned}
+\mathcal{C}_{\mathrm{cb}}
 =
-\frac{1}{2B}
+\frac{1}{B}
 \sum_{n=1}^{B}
 \sum_{k=1}^{M}
-\sum_{j=1}^{d}
 r_{nk}
 \left[
+-\frac{1}{2}
+\sum_{j=1}^{d}
+\left(
 \log(2\pi v_{kj})
 +
-\frac{s_{nkj}^{2}+(m_{nkj}-\mu_{kj})^2}
-{v_{kj}}
+\frac{s_{nkj}^{2}+(m_{nkj}-\mu_{kj})^{2}}{v_{kj}}
+\right)
 \right].
-$$
+\end{aligned}
+~~~
 
-This removes sampling variance from the codebook contribution. The categorical prior and decoder contributions remain sampled, so the complete Wake objective is still stochastic.
+This removes sampling variance from the codebook contribution. The categorical-prior and decoder contributions remain sampled, so this is a partially Rao–Blackwellized Wake estimator rather than a fully analytic Wake objective.
 
-**Objective interpretation:** the implemented Wake loss is a sampled complete-data objective. It is not an exact marginal-likelihood objective and, in general, does not provide an unbiased estimator of the marginal-likelihood gradient.
+**Objective interpretation.** The implemented Wake loss is based on the sampled complete-data objective. It is not an exact marginal-likelihood objective and should not be described as an unbiased estimator of the marginal-likelihood gradient.
 
-## Implemented architecture
+## Implementation
 
-| Component | Implementation |
+The default MNIST model has the following architecture:
+
+| Part | Implementation |
 |---|---|
-| Statistical codebook | Categorical logits, $M$ component means, and component-wise diagonal variances |
-| Generative decoder | MLP with hidden dimensions $(256,512)$ |
-| Observation distribution | Factorized Bernoulli distribution |
-| Recognition encoder | Shared MLP with hidden dimensions $(512,256)$ |
+| Statistical codebook | $M$ categorical components, each with a $d$-dimensional mean and diagonal variance |
+| Categorical prior | Learnable softmax prior or fixed uniform prior |
+| Decoder | MLP with hidden dimensions $(256,512)$ |
+| Observation distribution | Factorized Bernoulli |
+| Recognition encoder | MLP with hidden dimensions $(512,256)$ |
 | Categorical recognition head | Predicts $q_\phi(k\mid x)$ |
 | Conditional Gaussian heads | Predict component-conditioned means and diagonal variances |
-| Combined model | `WakeSleepModel` with separate generative and recognition parameter groups |
+| Combined model | WakeSleepModel, with separate generative and recognition parameter groups |
 
-For MNIST, observations are flattened to 784 dimensions. The decoder produces Bernoulli logits, and log probabilities are summed over the 784 pixels.
+For MNIST, $D=784$ and images are flattened before being passed to the networks.
 
 ## Initialization strategies
 
-Several initialization strategies are available to investigate the effect of initialization on learning and categorical component utilization.
+The experiment runner supports several initialization modes:
 
-| Mode | Description |
+| Mode | Purpose |
 |---|---|
-| `random` | Uses the standard model parameter initialization |
-| `stage1` | Initializes the decoder output bias from empirical MNIST pixel means and initializes selected recognition and decoder heads |
-| `pixel-bias` | Initializes the decoder output bias from empirical pixel means |
-| `recognition-only` | Initializes the categorical and conditional-mean recognition heads while leaving the generative model unchanged |
-| `posterior-codebook` | Initializes the statistical codebook using aggregated conditional recognition posterior moments |
-| `stage2-checkpoint` | Loads a previously trained Stage 2 checkpoint as the starting point for Stage 3 |
+| **random** | Standard parameter initialization |
+| **stage1** | Initializes the decoder output from empirical pixel means and initializes selected recognition heads |
+| **pixel-bias** | Initializes the Bernoulli decoder output bias from empirical pixel means |
+| **recognition-only** | Initializes recognition heads while leaving the generative model unchanged |
+| **posterior-codebook** | Initializes codebook means and variances from aggregated recognition-posterior moments |
+| **stage2-checkpoint** | Loads a Stage 2 checkpoint to initialize a Stage 3 experiment |
 
-The posterior-moment initialization estimates component-conditioned means and variances from the recognition posterior. It uses responsibility-weighted statistics and shrinkage toward global reference moments.
+Posterior-codebook initialization uses responsibility-weighted first and second moments. A shrinkage parameter stabilizes components with low effective mass by moving their moments toward global reference moments.
 
-The Stage 2 and Stage 3 configurations require a learnable categorical prior and mutual-information weight $\beta=0.5$. The analytic Wake codebook estimator is available with Stage 2 checkpoint initialization.
+The posterior-codebook and stage2-checkpoint modes require a learnable categorical prior and a mutual-information weight of $\beta=0.5$. The analytic Wake codebook estimator is currently supported only with stage2-checkpoint initialization. These are experimental configurations, not claims that one initialization is universally preferable.
 
-These strategies are experimental choices rather than claims of universally superior initialization.
+## MNIST experiment
 
-## MNIST experiment configuration
+The default experiment settings are:
 
-The default experiment uses the following settings:
-
-| Setting | Value |
+| Setting | Default |
 |---|---:|
 | Dataset | MNIST |
-| Training subset | 48,000 observations |
-| Validation subset | 12,000 observations |
-| Official test set | 10,000 observations |
-| Input dimension | 784 |
+| Training observations | 48,000 |
+| Validation observations | 12,000 |
+| Official test observations | 10,000 |
+| Observation dimension $D$ | 784 |
 | Latent dimension $d$ | 2 |
-| Number of codebook components $M$ | 32 |
+| Number of components $M$ | 32 |
 | Batch size | 128 |
-| Default epochs | 10 |
-| Optimizer | Separate Adam optimizers for Wake and Sleep |
+| Epochs | 10 |
 | Learning rate | $10^{-3}$ |
 | Random seed | 42 |
 | DataLoader workers | 0 |
-| Device | CUDA when available, otherwise CPU |
+| Device | CUDA when available; otherwise CPU |
 
-The training data use dynamic binarization. Validation and test observations use deterministic binarization so that evaluation inputs remain consistent between passes.
+The training and validation subsets are created by splitting the official 60,000-observation MNIST training set. The official 10,000-observation test set is kept separate.
 
-The training and validation subsets are derived from the official MNIST training split. The official test set is not used for optimization or checkpoint selection.
+Training images use dynamic Bernoulli binarization: a new binary observation is sampled when an image is accessed. Validation and test images use deterministic, index-specific binarization so that evaluation inputs remain fixed across passes.
+
+The default optimizer is Adam, with separate optimizer instances for the Wake and Sleep parameter groups.
 
 ## Installation
 
@@ -306,7 +309,7 @@ Python 3.12 or newer is required.
 
 Clone the repository and create a virtual environment:
 
-```powershell
+~~~powershell
 git clone https://github.com/ASchulz2/statistical-quantization-wake-sleep.git
 cd statistical-quantization-wake-sleep
 
@@ -315,142 +318,130 @@ python -m venv .venv
 
 python -m pip install --upgrade pip
 python -m pip install -e ".[dev]"
-```
+~~~
 
-The project depends on PyTorch, TorchVision, NumPy, and Matplotlib. The development dependencies include pytest and Ruff.
+The project dependencies include PyTorch, TorchVision, NumPy, and Matplotlib. The development dependencies add pytest and Ruff.
 
-For GPU training, install a PyTorch build compatible with the local NVIDIA driver and CUDA environment. Otherwise, the experiment automatically uses the CPU.
+For GPU training, install a PyTorch build compatible with your NVIDIA driver and CUDA environment. If CUDA is unavailable, the experiment uses the CPU.
 
-The editable installation also registers the `ws-train` command.
+The editable installation registers the ws-train command.
 
 ## Getting started
 
-If you are new to the project, the easiest way to begin is with a short experiment using the default configuration.
+The quickest way to try the project is to run a short experiment with the default configuration:
 
-```powershell
+~~~powershell
 ws-train --epochs 10
-```
+~~~
 
-The command downloads MNIST if necessary, initializes the model, trains it, evaluates the validation data, saves checkpoints, and generates diagnostic plots.
+The command prepares the MNIST data, initializes the model, trains and validates it, saves checkpoints and history, and generates diagnostic artifacts.
 
-There are three equivalent ways to start an experiment:
+You can launch the same experiment in three ways:
 
 **Installed command**
 
-```powershell
+~~~powershell
 ws-train --epochs 10
-```
+~~~
 
 **Python module**
 
-```powershell
+~~~powershell
 python -m statistical_wake_sleep.experiment --epochs 10
-```
+~~~
 
 **Compatibility script**
 
-```powershell
+~~~powershell
 python .\train.py --epochs 10
-```
+~~~
 
-The root-level `train.py` remains available for compatibility with earlier versions of the project. New development should use the experiment package or the installed command.
+The root-level train.py remains available for compatibility. For new workflows, the installed command or experiment module is recommended.
 
-### Resuming an experiment
+### Resume an experiment
 
-To continue an existing experiment, use `--resume`:
+To continue an existing run, use --resume:
 
-```powershell
+~~~powershell
 ws-train --resume --epochs 20
-```
+~~~
 
-The epoch count is the **total target number of epochs**, not the number of additional epochs. If the experiment has completed 10 epochs, this command trains another 10.
+The epoch argument is the **total target number of epochs**, not the number of additional epochs. If the checkpoint contains 10 completed epochs, the command above trains until epoch 20.
 
-The resume operation restores model parameters, both optimizer states, trainer and global random-number-generator states, experiment history, and the training DataLoader generator state.
+The latest checkpoint restores the model, both optimizer states, trainer and random-number-generator states, experiment history, and the training DataLoader generator state. Exact epoch-boundary resumption is supported with the current default num_workers=0 configuration.
 
-Exact epoch-boundary resumption is supported with the current `num_workers=0` data-loading configuration.
+### Start a fresh experiment
 
-### Starting over
+To start over and replace the active run's checkpoint and history files, use --restart:
 
-To start a fresh experiment and replace its existing checkpoint files:
-
-```powershell
+~~~powershell
 ws-train --restart --epochs 10
-```
+~~~
 
-Use `--restart` deliberately: it replaces the active experiment's checkpoint and history files.
+Resume and restart are mutually exclusive. Use restart deliberately because it replaces the existing files for that experiment configuration.
 
-## Command-line reference
+## Command-line options
 
-The most commonly used options are listed below.
+Run the following command to see the complete, current list of options:
+
+~~~powershell
+ws-train --help
+~~~
+
+The main options are:
 
 | Option | Default | Description |
 |---|---|---|
-| `--epochs` | `10` | Total target number of epochs |
-| `--resume` | Off | Resume from the latest checkpoint |
-| `--restart` | Off | Start a fresh experiment |
-| `--seed` | `42` | Random seed |
-| `--batch-size` | `128` | Training batch size |
-| `--data-dir` | `data` | MNIST data directory |
-| `--checkpoint-root` | `checkpoints` | Root directory for experiment outputs |
-| `--categorical-prior` | `learned` | `learned` or `uniform` |
-| `--mutual-information-weight` | `0.0` | Regularization coefficient $\beta$ |
-| `--initialization` | `random` | Initialization strategy |
-| `--wake-codebook-estimator` | `sampled` | `sampled` or `analytic` |
-| `--num-posterior-samples` | `2` | Posterior samples per observation during validation |
-| `--download` / `--no-download` | Enabled | Allow or prevent MNIST downloads |
-
-For the complete list of options and descriptions:
-
-```powershell
-ws-train --help
-```
+| --epochs | 10 | Total target number of epochs |
+| --resume | Off | Resume from the latest completed epoch |
+| --restart | Off | Start a fresh run and replace existing checkpoints |
+| --dataset | MNIST | Dataset; currently only MNIST is supported |
+| --data-dir | data | Dataset directory |
+| --checkpoint-root | checkpoints | Root directory for experiment outputs |
+| --seed | 42 | Random seed |
+| --batch-size | 128 | Training batch size |
+| --validation-fraction | 0.2 | Fraction of the official training split reserved for validation |
+| --num-posterior-samples | 2 | Posterior samples per observation during validation |
+| --download / --no-download | Enabled | Allow or prevent MNIST downloads |
+| --categorical-prior | learned | learned or uniform |
+| --mutual-information-weight | 0.0 | Weight beta of the mutual-information term |
+| --initialization | random | Initialization strategy |
+| --codebook-warmup-checkpoint | Configured path | Recognition warm-up checkpoint for posterior-codebook initialization |
+| --codebook-shrinkage-strength | 10.0 | Shrinkage pseudo-count for posterior moments |
+| --stage2-checkpoint | Configured path | Stage 2 checkpoint used for Stage 3 initialization |
+| --wake-codebook-estimator | sampled | sampled or analytic |
 
 ### Example: recognition-only initialization
 
-```powershell
+~~~powershell
 ws-train --initialization recognition-only --epochs 20
-```
+~~~
 
 ### Example: posterior-moment codebook initialization
 
-```powershell
-ws-train `
-    --initialization posterior-codebook `
-    --mutual-information-weight 0.5 `
-    --codebook-warmup-checkpoint "checkpoints/mnist_ws_seed42_mi_0p5_init_recognition_only/best_mutual_information.pt" `
-    --codebook-shrinkage-strength 10 `
-    --epochs 20
-```
+~~~powershell
+ws-train --initialization posterior-codebook --mutual-information-weight 0.5 --codebook-warmup-checkpoint "checkpoints/mnist_ws_seed42_mi_0p5_init_recognition_only/best_mutual_information.pt" --codebook-shrinkage-strength 10 --epochs 20
+~~~
 
 ### Example: Stage 3 with sampled Wake codebook estimation
 
-```powershell
-ws-train `
-    --initialization stage2-checkpoint `
-    --mutual-information-weight 0.5 `
-    --wake-codebook-estimator sampled `
-    --stage2-checkpoint "checkpoints/mnist_ws_seed42_mi_0p5_init_posterior_codebook/best_mutual_information.pt" `
-    --epochs 20
-```
+~~~powershell
+ws-train --initialization stage2-checkpoint --mutual-information-weight 0.5 --wake-codebook-estimator sampled --stage2-checkpoint "checkpoints/mnist_ws_seed42_mi_0p5_init_posterior_codebook/best_mutual_information.pt" --epochs 20
+~~~
 
 ### Example: Stage 3 with analytic Wake codebook estimation
 
-```powershell
-ws-train `
-    --initialization stage2-checkpoint `
-    --mutual-information-weight 0.5 `
-    --wake-codebook-estimator analytic `
-    --stage2-checkpoint "checkpoints/mnist_ws_seed42_mi_0p5_init_posterior_codebook/best_mutual_information.pt" `
-    --epochs 20
-```
+~~~powershell
+ws-train --initialization stage2-checkpoint --mutual-information-weight 0.5 --wake-codebook-estimator analytic --stage2-checkpoint "checkpoints/mnist_ws_seed42_mi_0p5_init_posterior_codebook/best_mutual_information.pt" --epochs 20
+~~~
 
-The configuration dataclasses validate incompatible combinations before training starts.
+The configuration validates incompatible combinations before training starts.
 
-## Checkpoints and experiment outputs
+## Checkpoints and outputs
 
-Each experiment receives its own directory under the checkpoint root. For example, the default configuration produces:
+Each experiment writes to a configuration-specific directory under the checkpoint root. A default run uses a directory similar to:
 
-```text
+~~~text
 checkpoints/
 └── mnist_ws_seed42/
     ├── latest.pt
@@ -459,149 +450,128 @@ checkpoints/
     ├── history.json
     ├── plots/
     └── diagnostics/
-```
+~~~
 
-The checkpoint files have distinct purposes:
+The main files are:
 
-- `latest.pt` stores the most recently completed epoch and the state required for resumption.
-- `best.pt` stores the checkpoint with the lowest validation Wake loss.
-- `best_mutual_information.pt` stores the checkpoint with the highest validation mutual information.
-- `history.json` stores the experiment configuration, per-epoch training and validation metrics, and best-checkpoint information.
+- **latest.pt** — state of the most recently completed epoch, including information needed to resume training.
+- **best.pt** — checkpoint with the lowest validation Wake loss.
+- **best_mutual_information.pt** — checkpoint with the highest validation mutual information.
+- **history.json** — experiment configuration, per-epoch training and validation metrics, and best-checkpoint information.
+- **plots/** — generated training, validation, reconstruction, and generation figures.
+- **diagnostics/** — component-to-digit association tables.
 
-The `plots/` directory contains the generated figures, while `diagnostics/` contains component-to-digit association tables.
+The output directory is created automatically. To keep a smoke test separate from the default run:
 
-Experiment directories are created automatically. The `--checkpoint-root` option allows you to keep different runs separate, for example:
-
-```powershell
+~~~powershell
 ws-train --epochs 1 --checkpoint-root .\smoke_test
-```
+~~~
 
-The `checkpoints/` directory and root-level `data/` directory are excluded from version control. The Python data-loading package under `src/statistical_wake_sleep/data/` is part of the source code and is version-controlled.
+Downloaded data and local checkpoints are intended to remain outside version control.
 
 ## Evaluation and diagnostics
 
-Validation evaluation reports the Monte Carlo validation Wake loss and reconstruction negative log likelihood, using posterior samples from $q_\phi(k,z\mid x)$.
+Validation reports the Monte Carlo Wake loss and reconstruction negative log likelihood (NLL), using samples from the recognition posterior.
 
-Additional diagnostics include:
+Categorical and codebook diagnostics include:
 
 - Mean conditional categorical entropy.
 - Aggregate posterior entropy and perplexity.
 - Hard component assignments and component utilization.
 - Prior entropy and prior perplexity.
 - Mutual information $I_q(X;K)$.
-- The divergence $D_{\mathrm{KL}}(\bar q(K)\Vert p_\pi(K))$.
+- Divergence $D_{\mathrm{KL}}(\bar q(K)\Vert p_\pi(K))$.
 - Minimum, mean, and maximum codebook variances.
 
-The validation Wake loss is not a marginal log likelihood. The reconstruction NLL is based on posterior latent samples and should not be interpreted as an exact marginal data likelihood either.
+The validation Wake loss is not a marginal log likelihood. The reconstruction NLL is evaluated using posterior latent samples and should not be interpreted as an exact marginal data likelihood.
 
 ### Generated figures
 
-The plotting pipeline produces the following figures in the experiment's `plots/` directory:
+The artifact pipeline generates:
 
-1. `training_losses.png` — training Wake and Sleep losses.
-2. `validation_metrics.png` — validation losses and reconstruction metrics.
-3. `categorical_diagnostics.png` — posterior/prior perplexity and information diagnostics.
-4. `codebook_variances.png` — component variance statistics.
-5. `component_assignments.png` — hard component assignment counts.
-6. `component_usage_heatmaps.png` — component-use diagnostics across training.
-7. `reconstructions_best_epoch_XX.png` — validation inputs and decoder probabilities from posterior samples.
-8. `generations_prior_best_epoch_XX.png` — Bernoulli samples from the complete learned prior model.
-9. `generations_componentwise_best_epoch_XX.png` — balanced Bernoulli samples from each component, bypassing the categorical prior.
-10. `prior_generation_comparison_best_epoch_XX.png` — Bernoulli draws paired with decoder probabilities for the same latent samples.
-11. `component_mean_decodings_best_epoch_XX.png` — decoder probabilities at each component mean $z=\mu_k$.
-12. `component_probabilities_best_epoch_XX.png` — component-balanced latent samples decoded as probabilities, without Bernoulli pixel sampling.
-13. `codebook_gaussians_best_epoch_XX.png` — two-dimensional component means, covariance contours, and prior weights.
+- Training and validation loss histories.
+- Categorical and codebook diagnostics.
+- Component assignment and component-usage plots.
+- Validation reconstructions.
+- Generations sampled from the complete learned prior.
+- Component-balanced generations for inspecting individual components.
+- Decoder probabilities at component means.
+- Two-dimensional Gaussian codebook visualizations when $d=2$.
 
-Additional generation plots are produced for the best-mutual-information checkpoint.
+Figures for the best validation-Wake checkpoint are generated separately from figures for the best validation-mutual-information checkpoint where applicable. Component-balanced generations are diagnostic views of individual components; they are not samples from the complete prior distribution.
 
-The component-balanced figures are diagnostic views of individual components, not samples from the complete prior distribution. In the Gaussian map, the ellipses represent the 68.3% probability contours of the two-dimensional diagonal Gaussians; they are not coordinate-wise one-standard-deviation intervals.
+The two-dimensional Gaussian visualization shows component means and covariance contours. The contours represent the 68.3% probability regions of the corresponding two-dimensional Gaussians.
 
-To regenerate the history plots and sample visualizations from an already completed experiment without performing additional training, resume with the existing total epoch count:
+To regenerate artifacts from an existing checkpoint and history without extending training, resume with the already completed total epoch count. For example, if the run has completed 10 epochs:
 
-```powershell
+~~~powershell
 ws-train --resume --epochs 10
-```
+~~~
 
-## Software architecture
+## Project structure
 
-The project separates model definitions, probability objectives, training, experiment orchestration, and evaluation.
+The source code is organized by responsibility:
 
-```text
+~~~text
 statistical-quantization-wake-sleep/
 ├── src/statistical_wake_sleep/
-│   ├── data/
-│   │   └── ...                 # MNIST datasets and data loaders
-│   ├── evaluation/
-│   │   └── ...                 # Metrics, associations, and visualizations
-│   ├── experiment/
-│   │   ├── __init__.py
-│   │   ├── __main__.py         # Python module entrypoint
-│   │   ├── artifacts.py        # Plots and diagnostic exports
-│   │   ├── cli.py              # Command-line interface
-│   │   ├── config.py           # Experiment settings and options
-│   │   ├── factory.py          # Data, model, and trainer construction
-│   │   ├── paths.py            # Experiment output paths
-│   │   ├── reporting.py        # Metrics and history reporting
-│   │   ├── runner.py            # Training, validation, and checkpointing
-│   │   └── state.py             # Experiment history and best-model state
-│   ├── models/
-│   │   └── ...                 # Codebook, decoder, recognition and generative models
-│   ├── objectives/
-│   │   └── ...                 # Wake and Sleep objectives
-│   ├── training/
-│   │   └── ...                 # Alternating Wake–Sleep trainer
-│   ├── checkpointing.py        # Resumable checkpoint serialization
-│   ├── config.py               # Training configuration
-│   ├── initialization.py       # Initialization and warm-start procedures
-│   └── reproducibility.py      # Random seed setup
-├── tests/
-│   └── ...                     # Automated tests
-├── results/                    # Selected experiment results
-├── checkpoints/                # Local checkpoints (git-ignored)
-├── data/                        # Downloaded datasets (git-ignored)
-├── train.py                     # Backward-compatible entrypoint
+│   ├── data/                 # MNIST datasets and data loaders
+│   ├── evaluation/           # Metrics, diagnostics, and visualizations
+│   ├── experiment/           # Experiment orchestration and CLI
+│   ├── models/               # Codebook, generative, and recognition models
+│   ├── objectives/           # Wake and Sleep objectives
+│   ├── training/             # Alternating Wake–Sleep trainer
+│   ├── checkpointing.py      # Checkpoint serialization and restoration
+│   ├── config.py             # Training configuration
+│   ├── initialization.py     # Initialization and warm-start procedures
+│   └── reproducibility.py    # Random seed setup
+├── tests/                    # Automated tests
+├── results/                  # Selected experiment results
+├── checkpoints/              # Local checkpoints (not version-controlled)
+├── data/                     # Downloaded datasets (not version-controlled)
+├── train.py                  # Backward-compatible entrypoint
 ├── pyproject.toml
 └── README.md
-```
+~~~
 
-The experiment package uses a small set of focused modules:
+The experiment package is split into focused modules:
 
 | Module | Responsibility |
 |---|---|
-| `config.py` | Validated, immutable experiment settings and options |
-| `paths.py` | Consistent paths for checkpoints, history, plots, and diagnostics |
-| `state.py` | Validation history and best-checkpoint tracking |
-| `factory.py` | Reproducible construction of data, model, and trainer |
-| `runner.py` | Training loop, validation, checkpointing, and resumption |
-| `reporting.py` | Metric reporting and history serialization |
-| `artifacts.py` | Evaluation plots and component-digit diagnostic tables |
-| `cli.py` | Argument parsing and command-line execution |
-| `__main__.py` | Enables `python -m statistical_wake_sleep.experiment` |
+| config.py | Validated experiment settings and options |
+| paths.py | Paths for checkpoints, history, plots, and diagnostics |
+| factory.py | Construction of data loaders, model, trainer, and initialization |
+| state.py | Validation history and best-checkpoint tracking |
+| runner.py | Training, validation, checkpointing, and resumption |
+| reporting.py | Metric reporting and history serialization |
+| artifacts.py | Evaluation plots and component-digit diagnostic tables |
+| cli.py | Command-line parsing and experiment execution |
+| __main__.py | Enables python -m statistical_wake_sleep.experiment |
 
-This structure keeps experiment orchestration separate from the underlying model and training implementation. It also makes individual responsibilities easier to test and maintain.
+This separation keeps experiment orchestration distinct from the model, objectives, and training implementation. It also makes individual responsibilities easier to test and maintain.
 
 ## Tests and code quality
 
-Run the automated test suite from the repository root:
+Run the test suite from the repository root:
 
-```powershell
+~~~powershell
 python -m pytest -q
-```
+~~~
 
-Run static checks with Ruff:
+Run Ruff over the source, tests, and compatibility entrypoint:
 
-```powershell
+~~~powershell
 ruff check src tests train.py
-```
+~~~
 
-The tests cover probability densities and sampling, model interfaces, Wake/Sleep objective values and gradient ownership, training behavior, initialization, checkpoint resumption, evaluation metrics, artifact generation, and command-line behavior.
+The tests cover probability distributions and sampling, model interfaces, Wake and Sleep objectives, gradient ownership, training behavior, initialization, checkpoint restoration, evaluation metrics, artifact generation, and command-line behavior.
 
 ## Research scope
 
-This repository is an experimental implementation of the described categorical–Gaussian Wake–Sleep model.
+This repository is an experimental implementation of a categorical–Gaussian generative model trained with Wake–Sleep learning.
 
-It is not a claim that the broad combination of discrete and continuous latent variables, Gaussian-mixture priors, statistical quantization, or Wake–Sleep learning is itself novel.
+It does not claim that discrete and continuous latent variables, Gaussian-mixture priors, statistical quantization, or Wake–Sleep learning are individually new.
 
-The current MNIST configuration provides an initial implementation and diagnostic baseline. Claims about model quality, component specialization, or comparative performance require controlled experiments, suitable baselines, and repeated runs.
+The current MNIST setup is an initial implementation and diagnostic test bed. Claims about generative quality, component specialization, or comparative performance require controlled experiments, suitable baselines, and repeated runs.
 
-The intention is to provide a transparent and reproducible foundation for investigating the integration of statistical quantization into Wake–Sleep learning.
+The goal is to provide a transparent and reproducible foundation for investigating the integration of statistical quantization into Wake–Sleep learning.
