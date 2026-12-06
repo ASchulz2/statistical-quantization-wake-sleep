@@ -11,6 +11,12 @@ from statistical_wake_sleep.experiment.config import (
     ExperimentSettings,
 )
 from statistical_wake_sleep.models import WakeSleepModel
+from statistical_wake_sleep.objectives import (
+    ObjectiveConfig,
+    RecognitionObjectiveWeights,
+    SleepLossWeights,
+    WakeLossWeights,
+)
 
 
 def make_settings() -> ExperimentSettings:
@@ -222,3 +228,52 @@ def test_factory_resume_skips_external_stage2_initialization(
     )
 
     assert components.initialization_summary["restored_from"] == "latest.pt"
+
+def test_factory_wires_objective_config(monkeypatch):
+    install_fake_data(monkeypatch)
+
+    objective_config = ObjectiveConfig(
+        wake=WakeLossWeights(
+            decoder_nll=2.0,
+            categorical_prior_nll=0.5,
+            codebook_nll=0.0,
+        ),
+        sleep=SleepLossWeights(
+            categorical_posterior_nll=0.25,
+            conditional_gaussian_posterior_nll=3.0,
+        ),
+        recognition=RecognitionObjectiveWeights(
+            mutual_information_reward=0.4,
+        ),
+    )
+
+    options = ExperimentOptions(
+        objective_config=objective_config,
+        initialization="random",
+    )
+
+    components = factory.create_experiment_components(
+        options,
+        make_settings(),
+    )
+
+    assert components.trainer.config.objective_config == objective_config
+
+    assert components.experiment_config["objective_config"] == {
+        "wake": {
+            "decoder_nll": 2.0,
+            "categorical_prior_nll": 0.5,
+            "codebook_nll": 0.0,
+        },
+        "sleep": {
+            "categorical_posterior_nll": 0.25,
+            "conditional_gaussian_posterior_nll": 3.0,
+        },
+        "recognition": {
+            "mutual_information_reward": 0.4,
+            "categorical_prior_kl": 0.0,
+            "conditional_codebook_kl": 0.0,
+            "commitment_mse": 0.0,
+            "standard_normal_kl": 0.0,
+        },
+    }

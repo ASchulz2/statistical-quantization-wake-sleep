@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+
+from statistical_wake_sleep.objectives.config import ObjectiveConfig
 
 
 @dataclass(frozen=True)
@@ -11,13 +13,18 @@ class TrainingConfig:
 
     epochs: int = 10
     learning_rate: float = 1e-3
-    mutual_information_weight: float = 0.0
+
+    # Backward-compatible alias. New code should use objective_config.
+    mutual_information_weight: float | None = None
+    objective_config: ObjectiveConfig = ObjectiveConfig()
+
     wake_codebook_estimator: str = "sampled"
     codebook_update: str = "gradient"
     online_moments_decay: float = 0.99
     online_moments_min_effective_mass: float = 1.0
     online_moments_variance_epsilon: float = 1e-4
     online_moments_reference_batch_size: int = 128
+
     seed: int = 42
     device: str = "auto"
 
@@ -43,15 +50,63 @@ class TrainingConfig:
         if not isinstance(self.device, str) or not self.device.strip():
             raise ValueError("device must be a non-empty string.")
 
-        if (
-            isinstance(self.mutual_information_weight, bool)
-            or not isinstance(self.mutual_information_weight, (int, float))
-            or not math.isfinite(self.mutual_information_weight)
-            or self.mutual_information_weight < 0
-        ):
-            raise ValueError(
-                "mutual_information_weight must be a nonnegative finite number."
+        if not isinstance(self.objective_config, ObjectiveConfig):
+            raise TypeError("objective_config must be an ObjectiveConfig.")
+
+        # Resolve the legacy MI coefficient into the nested configuration.
+        if self.mutual_information_weight is not None:
+            try:
+                legacy_weight = replace(
+                    self.objective_config.recognition,
+                    mutual_information_reward=self.mutual_information_weight,
+                ).mutual_information_reward
+            except ValueError as error:
+                raise ValueError(
+                    "mutual_information_weight must be nonnegative and finite."
+                ) from error
+
+            configured_weight = (
+                self.objective_config.recognition.mutual_information_reward
             )
+
+            if (
+                configured_weight != 0.0
+                and not math.isclose(
+                    configured_weight,
+                    legacy_weight,
+                    rel_tol=1e-12,
+                    abs_tol=1e-12,
+                )
+            ):
+                raise ValueError(
+                    "mutual_information_weight conflicts with "
+                    "objective_config.recognition.mutual_information_reward."
+                )
+
+            recognition_config = replace(
+                self.objective_config.recognition,
+                mutual_information_reward=legacy_weight,
+            )
+            object.__setattr__(
+                self,
+                "objective_config",
+                replace(
+                    self.objective_config,
+                    recognition=recognition_config,
+                ),
+            )
+        else:
+            legacy_weight = (
+                self.objective_config.recognition.mutual_information_reward
+            )
+
+        # Keep the old attribute readable for existing callers.
+        object.__setattr__(
+            self,
+            "mutual_information_weight",
+            legacy_weight,
+        )
+
         if self.wake_codebook_estimator not in {
             "sampled",
             "analytic",

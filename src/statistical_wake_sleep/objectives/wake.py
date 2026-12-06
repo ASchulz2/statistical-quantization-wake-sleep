@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import math
+from dataclasses import dataclass
+from typing import Literal
 
 import torch
 from torch import Tensor
@@ -9,76 +11,26 @@ from torch import Tensor
 from statistical_wake_sleep.models import WakeSleepModel
 from statistical_wake_sleep.models.codebook import StatisticalCodebook
 
+WakeCodebookEstimator = Literal["sampled", "analytic", "disabled"]
 
-def wake_objective(
-    model: WakeSleepModel,
-    observations: Tensor,
-    generator: torch.Generator | None = None,
-    *,
-    posterior_parameters: tuple[Tensor, Tensor, Tensor] | None = None,
-) -> Tensor:
-    """Compute the sampled negative joint log-density for a Wake phase.
 
-    Optionally reuses recognition parameters computed before the Wake phase.
-    """
-    with torch.no_grad():
-        if posterior_parameters is None:
-            component_indices, latent_vectors = model.sample_posterior(
-                observations,
-                generator=generator,
-            )
-        else:
-            component_indices, latent_vectors = (
-                model.recognition.sample_from_parameters(
-                    *posterior_parameters,
-                    generator=generator,
-                )
-            )
+@dataclass(frozen=True, slots=True)
+class WakeObjectiveTerms:
+    """Individual scalar contributions to the generative Wake objective."""
 
-    log_joint = model.log_joint(
-        observations,
-        latent_vectors,
-        component_indices,
-    )
+    decoder_nll: Tensor
+    categorical_prior_nll: Tensor
+    codebook_nll: Tensor
 
-    return -log_joint.mean()
-
-def wake_objective_without_codebook(
-    model: WakeSleepModel,
-    observations: Tensor,
-    generator: torch.Generator | None = None,
-    *,
-    posterior_parameters: tuple[Tensor, Tensor, Tensor] | None = None,
-) -> Tensor:
-    """Compute Wake loss without the Gaussian codebook log-density.
-
-    The categorical prior and decoder likelihood remain part of the
-    objective. Recognition parameters can be reused from an earlier
-    posterior evaluation.
-    """
-    with torch.no_grad():
-        if posterior_parameters is None:
-            posterior_parameters = model.recognition(observations)
-
-        logits, posterior_means, posterior_variances = posterior_parameters
-
-        component_indices, latent_vectors = (
-            model.recognition.sample_from_parameters(
-                logits,
-                posterior_means,
-                posterior_variances,
-                generator=generator,
-            )
+    @property
+    def total(self) -> Tensor:
+        """Return the unweighted Wake objective."""
+        return (
+            self.decoder_nll
+            + self.categorical_prior_nll
+            + self.codebook_nll
         )
 
-    log_prior = model.generative.codebook.log_prior(component_indices)
-
-    log_observation = model.generative.decoder.log_prob(
-        observations,
-        latent_vectors,
-    )
-
-    return -(log_prior + log_observation).mean()
 
 def expected_codebook_log_prob(
     codebook: StatisticalCodebook,
@@ -88,7 +40,7 @@ def expected_codebook_log_prob(
 ) -> Tensor:
     """Compute E_q(k,z|x)[log p_eta(z|k)] for each observation.
 
-    The recognition statistics are treated as fixed targets. The returned
+    Recognition statistics are treated as fixed targets. The returned
     tensor has shape (batch_size,), and gradients flow only through the
     generative codebook parameters.
     """
@@ -138,11 +90,14 @@ def expected_codebook_log_prob(
         dtype=dtype,
     )
 
-    if not all(torch.isfinite(value).all() for value in (
-        responsibilities,
-        posterior_means,
-        posterior_variances,
-    )):
+    if not all(
+        torch.isfinite(value).all()
+        for value in (
+            responsibilities,
+            posterior_means,
+            posterior_variances,
+        )
+    ):
         raise ValueError("Posterior statistics must be finite.")
 
     if torch.any(responsibilities < 0.0):
@@ -179,23 +134,37 @@ def expected_codebook_log_prob(
     ).sum(dim=-1)
 
 
-def rao_blackwellized_wake_objective(
+def wake_objective_terms(
     model: WakeSleepModel,
     observations: Tensor,
     generator: torch.Generator | None = None,
     *,
+    codebook_estimator: WakeCodebookEstimator = "sampled",
     posterior_parameters: tuple[Tensor, Tensor, Tensor] | None = None,
-) -> Tensor:
-    """Compute a Wake objective with an analytical codebook expectation.
+) -> WakeObjectiveTerms:
+    """Compute the individual negative log-density terms for a Wake phase.
 
-    Optionally reuses recognition parameters computed before the Wake phase.
+    The posterior component and latent sample are shared by the categorical
+    prior and decoder terms.
+
+    The codebook contribution can be:
+        sampled:  Evaluate log p_eta(z | k) at the sampled latent.
+        analytic: Take its exact expectation under q_phi(k, z | x).
+        disabled: Exclude the Gaussian codebook contribution.
+
+    Recognition statistics and samples are detached from the recognition
+    model. Gradients therefore flow only through generative parameters.
     """
+    if codebook_estimator not in {"sampled", "analytic", "disabled"}:
+        raise ValueError(
+            "codebook_estimator must be 'sampled', 'analytic', or 'disabled'."
+        )
+
     with torch.no_grad():
         if posterior_parameters is None:
             posterior_parameters = model.recognition(observations)
 
         logits, posterior_means, posterior_variances = posterior_parameters
-        responsibilities = torch.softmax(logits, dim=-1)
 
         component_indices, latent_vectors = (
             model.recognition.sample_from_parameters(
@@ -206,21 +175,94 @@ def rao_blackwellized_wake_objective(
             )
         )
 
-    log_prior = model.generative.codebook.log_prior(component_indices)
+        responsibilities = (
+            torch.softmax(logits, dim=-1)
+            if codebook_estimator == "analytic"
+            else None
+        )
+
+    codebook = model.generative.codebook
+
+    log_prior = codebook.log_prior(component_indices)
     log_observation = model.generative.decoder.log_prob(
         observations,
         latent_vectors,
     )
 
-    expected_log_codebook = expected_codebook_log_prob(
-        model.generative.codebook,
-        responsibilities,
-        posterior_means,
-        posterior_variances,
+    if codebook_estimator == "sampled":
+        log_codebook = codebook.log_prob_given_component(
+            latent_vectors,
+            component_indices,
+        )
+        codebook_nll = -log_codebook.mean()
+
+    elif codebook_estimator == "analytic":
+        assert responsibilities is not None
+
+        expected_log_codebook = expected_codebook_log_prob(
+            codebook,
+            responsibilities,
+            posterior_means,
+            posterior_variances,
+        )
+        codebook_nll = -expected_log_codebook.mean()
+
+    else:
+        codebook_nll = observations.new_zeros(())
+
+    return WakeObjectiveTerms(
+        decoder_nll=-log_observation.mean(),
+        categorical_prior_nll=-log_prior.mean(),
+        codebook_nll=codebook_nll,
     )
 
-    return -(
-        log_prior
-        + log_observation
-        + expected_log_codebook
-    ).mean()
+
+def wake_objective(
+    model: WakeSleepModel,
+    observations: Tensor,
+    generator: torch.Generator | None = None,
+    *,
+    posterior_parameters: tuple[Tensor, Tensor, Tensor] | None = None,
+) -> Tensor:
+    """Compute the original sampled Wake objective."""
+    return wake_objective_terms(
+        model,
+        observations,
+        generator=generator,
+        codebook_estimator="sampled",
+        posterior_parameters=posterior_parameters,
+    ).total
+
+
+def wake_objective_without_codebook(
+    model: WakeSleepModel,
+    observations: Tensor,
+    generator: torch.Generator | None = None,
+    *,
+    posterior_parameters: tuple[Tensor, Tensor, Tensor] | None = None,
+) -> Tensor:
+    """Compute Wake loss without the Gaussian codebook log-density."""
+    return wake_objective_terms(
+        model,
+        observations,
+        generator=generator,
+        codebook_estimator="disabled",
+        posterior_parameters=posterior_parameters,
+    ).total
+
+
+def rao_blackwellized_wake_objective(
+    model: WakeSleepModel,
+    observations: Tensor,
+    generator: torch.Generator | None = None,
+    *,
+    posterior_parameters: tuple[Tensor, Tensor, Tensor] | None = None,
+) -> Tensor:
+    """Compute Wake loss with an analytical codebook expectation."""
+    return wake_objective_terms(
+        model,
+        observations,
+        generator=generator,
+        codebook_estimator="analytic",
+        posterior_parameters=posterior_parameters,
+    ).total

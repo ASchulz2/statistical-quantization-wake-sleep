@@ -1,7 +1,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from typing import Any
 
 import torch
@@ -225,6 +225,7 @@ def _build_experiment_config(
         "online_moments_variance_epsilon": (
             options.online_moments_variance_epsilon
         ),
+        "objective_config": asdict(options.objective_config),
     }
 
     if options.initialization == "posterior-codebook":
@@ -274,7 +275,7 @@ def create_experiment_components(
         TrainingConfig(
             epochs=options.epochs,
             learning_rate=settings.learning_rate,
-            mutual_information_weight=options.mutual_information_weight,
+            objective_config=options.objective_config,
             wake_codebook_estimator=options.wake_codebook_estimator,
             codebook_update=options.codebook_update,
             online_moments_decay=options.online_moments_decay,

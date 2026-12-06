@@ -4,6 +4,12 @@ import torch
 
 from statistical_wake_sleep.config import TrainingConfig
 from statistical_wake_sleep.models import WakeSleepModel
+from statistical_wake_sleep.objectives import (
+    ObjectiveConfig,
+    RecognitionObjectiveWeights,
+    SleepLossWeights,
+    WakeLossWeights,
+)
 from statistical_wake_sleep.training import WakeSleepTrainer
 from statistical_wake_sleep.training import trainer as trainer_module
 
@@ -306,6 +312,7 @@ def test_train_step_with_analytic_codebook_estimator(
     assert all(parameter.grad is None for parameter in model.parameters())
 
 
+
 @pytest.mark.parametrize("estimator", ["sampled", "analytic", "disabled"])
 def test_online_moments_reuses_posterior_before_wake_and_sleep(
     model,
@@ -357,13 +364,7 @@ def test_online_moments_reuses_posterior_before_wake_and_sleep(
         tracked_update,
     )
 
-    wake_name = {
-        "sampled": "wake_objective",
-        "analytic": "rao_blackwellized_wake_objective",
-        "disabled": "wake_objective_without_codebook",
-    }[estimator]
-
-    original_wake = getattr(trainer_module, wake_name)
+    original_wake = trainer_module.wake_objective_terms
 
     def tracked_wake(*args, **kwargs):
         events.append("wake")
@@ -374,11 +375,11 @@ def test_online_moments_reuses_posterior_before_wake_and_sleep(
 
     monkeypatch.setattr(
         trainer_module,
-        wake_name,
+        "wake_objective_terms",
         tracked_wake,
     )
 
-    original_sleep = trainer_module.sleep_objective
+    original_sleep = trainer_module.sleep_objective_terms
 
     def tracked_sleep(*args, **kwargs):
         events.append("sleep")
@@ -386,7 +387,7 @@ def test_online_moments_reuses_posterior_before_wake_and_sleep(
 
     monkeypatch.setattr(
         trainer_module,
-        "sleep_objective",
+        "sleep_objective_terms",
         tracked_sleep,
     )
 
@@ -399,14 +400,16 @@ def test_online_moments_reuses_posterior_before_wake_and_sleep(
         "sleep",
         "recognition",
         "recognition",
+        "recognition",
     ]
 
-    assert len(recognition_calls) == 3
+    assert len(recognition_calls) == 4
     assert len(posterior_parameters_seen) == 2
 
     # The initial recognition output is reused by both operations.
     assert posterior_parameters_seen[0] is recognition_calls[0]
     assert posterior_parameters_seen[1] is posterior_parameters_seen[0]
+
 
 def test_disabled_wake_estimator_preserves_online_codebook_updates(
     model,
@@ -448,3 +451,180 @@ def test_disabled_wake_estimator_preserves_online_codebook_updates(
     )
 
     assert all(parameter.grad is None for parameter in model.parameters())
+
+
+def test_trainer_applies_wake_and_sleep_weights_independently(
+    model,
+    observations,
+):
+    objective_config = ObjectiveConfig(
+        wake=WakeLossWeights(
+            decoder_nll=2.0,
+            categorical_prior_nll=0.0,
+            codebook_nll=0.0,
+        ),
+        sleep=SleepLossWeights(
+            categorical_posterior_nll=0.0,
+            conditional_gaussian_posterior_nll=3.0,
+        ),
+        recognition=RecognitionObjectiveWeights(),
+    )
+
+    trainer = WakeSleepTrainer(
+        model,
+        TrainingConfig(
+            objective_config=objective_config,
+            device="cpu",
+        ),
+    )
+
+    prior_before = model.generative.codebook.logits.detach().clone()
+    codebook_means_before = (
+        model.generative.codebook.means.detach().clone()
+    )
+    decoder_before = (
+        model.generative.decoder.network[0].weight.detach().clone()
+    )
+    categorical_head_before = (
+        model.recognition.component_head.weight.detach().clone()
+    )
+
+    metrics = trainer.train_step(observations)
+
+    assert metrics.wake_loss == pytest.approx(
+        2.0 * metrics.wake_decoder_nll
+    )
+    assert metrics.sleep_loss == pytest.approx(
+        3.0 * metrics.sleep_conditional_gaussian_posterior_nll
+    )
+
+    # Disabled Wake terms do not update their parameter groups.
+    torch.testing.assert_close(
+        model.generative.codebook.logits,
+        prior_before,
+    )
+    torch.testing.assert_close(
+        model.generative.codebook.means,
+        codebook_means_before,
+    )
+
+    # The enabled Wake decoder term updates the decoder.
+    assert not torch.equal(
+        decoder_before,
+        model.generative.decoder.network[0].weight,
+    )
+
+    # The categorical Sleep term is disabled.
+    torch.testing.assert_close(
+        model.recognition.component_head.weight,
+        categorical_head_before,
+    )
+
+    # The Gaussian Sleep term remains active.
+    assert all(
+        parameter.grad is None
+        for parameter in model.parameters()
+    )
+
+
+def test_training_config_uses_nested_mutual_information_weight():
+    objective_config = ObjectiveConfig(
+        recognition=RecognitionObjectiveWeights(
+            mutual_information_reward=0.5,
+        ),
+    )
+
+    config = TrainingConfig(objective_config=objective_config)
+
+    assert config.mutual_information_weight == 0.5
+    assert (
+        config.objective_config.recognition.mutual_information_reward
+        == 0.5
+    )
+
+
+def test_training_config_rejects_conflicting_legacy_mi_weight():
+    objective_config = ObjectiveConfig(
+        recognition=RecognitionObjectiveWeights(
+            mutual_information_reward=0.5,
+        ),
+    )
+
+    with pytest.raises(ValueError, match="conflicts"):
+        TrainingConfig(
+            mutual_information_weight=0.2,
+            objective_config=objective_config,
+        )
+
+
+def test_trainer_rejects_unimplemented_recognition_regularizers(model):
+    objective_config = ObjectiveConfig(
+        recognition=RecognitionObjectiveWeights(
+            commitment_mse=0.1,
+        ),
+    )
+
+    with pytest.raises(NotImplementedError, match="commitment_mse"):
+        WakeSleepTrainer(
+            model,
+            TrainingConfig(
+                objective_config=objective_config,
+                device="cpu",
+            ),
+        )
+
+def test_mutual_information_is_measured_when_reward_is_disabled(
+    model,
+    observations,
+    monkeypatch,
+):
+    expected_mutual_information = 0.375
+    calls = []
+
+    def fake_categorical_mutual_information(
+        received_model,
+        received_observations,
+    ):
+        calls.append(
+            {
+                "model": received_model,
+                "observations": received_observations.detach().clone(),
+                "grad_enabled": torch.is_grad_enabled(),
+            }
+        )
+        return received_observations.new_tensor(
+            expected_mutual_information
+        )
+
+    monkeypatch.setattr(
+        trainer_module,
+        "categorical_mutual_information",
+        fake_categorical_mutual_information,
+    )
+
+    trainer = WakeSleepTrainer(
+        model,
+        TrainingConfig(
+            mutual_information_weight=0.0,
+            seed=42,
+            device="cpu",
+        ),
+    )
+
+    metrics = trainer.train_step(observations)
+
+    # MI must be evaluated even when its reward weight is zero.
+    assert len(calls) == 1
+    assert calls[0]["model"] is model
+    torch.testing.assert_close(
+        calls[0]["observations"],
+        observations,
+    )
+
+    # The diagnostic must not create gradients when its reward is disabled.
+    assert calls[0]["grad_enabled"] is False
+
+    # The measured value must remain available in the training metrics.
+    assert metrics.mutual_information == pytest.approx(
+        expected_mutual_information
+    )

@@ -1,3 +1,4 @@
+
 from __future__ import annotations
 
 from collections.abc import Iterable, Iterator
@@ -11,10 +12,8 @@ from statistical_wake_sleep.config import TrainingConfig
 from statistical_wake_sleep.models import WakeSleepModel
 from statistical_wake_sleep.objectives import (
     categorical_mutual_information,
-    rao_blackwellized_wake_objective,
-    sleep_objective,
-    wake_objective,
-    wake_objective_without_codebook,
+    sleep_objective_terms,
+    wake_objective_terms,
 )
 from statistical_wake_sleep.training.codebook_moments import (
     OnlineCodebookMomentUpdater,
@@ -30,6 +29,13 @@ class StepMetrics:
     batch_size: int
     mutual_information: float = 0.0
 
+    wake_decoder_nll: float = 0.0
+    wake_categorical_prior_nll: float = 0.0
+    wake_codebook_nll: float = 0.0
+
+    sleep_categorical_posterior_nll: float = 0.0
+    sleep_conditional_gaussian_posterior_nll: float = 0.0
+
 
 @dataclass(frozen=True)
 class EpochMetrics:
@@ -42,6 +48,13 @@ class EpochMetrics:
     num_batches: int
     mutual_information: float = 0.0
 
+    wake_decoder_nll: float = 0.0
+    wake_categorical_prior_nll: float = 0.0
+    wake_codebook_nll: float = 0.0
+
+    sleep_categorical_posterior_nll: float = 0.0
+    sleep_conditional_gaussian_posterior_nll: float = 0.0
+
 
 class WakeSleepTrainer:
     """Coordinate alternating Wake and Sleep optimization."""
@@ -53,6 +66,27 @@ class WakeSleepTrainer:
     ) -> None:
         self.model = model
         self.config = config or TrainingConfig()
+
+        # These recognition regularizers are configured but implemented
+        # in a subsequent step. Reject nonzero weights rather than silently
+        # ignoring them.
+        recognition_weights = self.config.objective_config.recognition
+        unsupported_weights = {
+            name: getattr(recognition_weights, name)
+            for name in (
+                "categorical_prior_kl",
+                "conditional_codebook_kl",
+                "commitment_mse",
+                "standard_normal_kl",
+            )
+            if getattr(recognition_weights, name) > 0.0
+        }
+        if unsupported_weights:
+            names = ", ".join(unsupported_weights)
+            raise NotImplementedError(
+                "These recognition regularizers are not implemented yet: "
+                f"{names}"
+            )
 
         self.device = self._resolve_device(self.config.device)
         self.model.to(self.device)
@@ -113,6 +147,12 @@ class WakeSleepTrainer:
 
         return device
 
+    @staticmethod
+    def _weighted_term(term: torch.Tensor, weight: float) -> torch.Tensor:
+        if weight == 0.0:
+            return term.new_zeros(())
+        return weight * term
+
     def _prepare_observations(self, batch: object) -> Tensor:
         """Extract, flatten, and transfer observations from a data-loader batch."""
         if isinstance(batch, Tensor):
@@ -141,7 +181,6 @@ class WakeSleepTrainer:
             dtype=torch.float32,
         )
 
-        # The current models expect flattened observation vectors.
         observations = observations.flatten(start_dim=1)
 
         expected_dim = self.model.generative.observation_dim
@@ -210,6 +249,11 @@ class WakeSleepTrainer:
         self.model.train()
         self._zero_gradients()
 
+        objective_config = self.config.objective_config
+        wake_weights = objective_config.wake
+        sleep_weights = objective_config.sleep
+        recognition_weights = objective_config.recognition
+
         # Recognition: estimate q_phi(k, z | x).
         # In online-moments mode, these statistics are reused by Wake.
         posterior_parameters = None
@@ -218,62 +262,87 @@ class WakeSleepTrainer:
             with torch.no_grad():
                 posterior_parameters = self.model.recognition(observations)
 
-            # Statistical codebook update: q_phi -> p_eta.
             self._update_codebook_from_posterior(posterior_parameters)
 
-        # Wake: update the remaining generative parameters.
-        if self.config.wake_codebook_estimator == "analytic":
-            wake_loss = rao_blackwellized_wake_objective(
-                self.model,
-                observations,
-                generator=self.generator,
-                posterior_parameters=posterior_parameters,
-            )
-        elif self.config.wake_codebook_estimator == "sampled":
-            wake_loss = wake_objective(
-                self.model,
-                observations,
-                generator=self.generator,
-                posterior_parameters=posterior_parameters,
-            )
-        else:
-            wake_loss = wake_objective_without_codebook(
-                self.model,
-                observations,
-                generator=self.generator,
-                posterior_parameters=posterior_parameters,
-            )
+        # Wake: evaluate all three named generative terms using one
+        # shared posterior sample.
+        wake_terms = wake_objective_terms(
+            self.model,
+            observations,
+            generator=self.generator,
+            codebook_estimator=self.config.wake_codebook_estimator,
+            posterior_parameters=posterior_parameters,
+        )
 
-        wake_loss.backward()
-        self.generative_optimizer.step()
+        wake_loss = (
+            self._weighted_term(
+                wake_terms.decoder_nll,
+                wake_weights.decoder_nll,
+            )
+            + self._weighted_term(
+                wake_terms.categorical_prior_nll,
+                wake_weights.categorical_prior_nll,
+            )
+            + self._weighted_term(
+                wake_terms.codebook_nll,
+                wake_weights.codebook_nll,
+            )
+        )
 
-        # Clear gradients before the independent Sleep phase.
+        # Skip the optimizer step if every active Wake term is detached.
+        # This also handles frozen codebook/prior parameters.
+        if wake_loss.requires_grad:
+            wake_loss.backward()
+            self.generative_optimizer.step()
+
         self._zero_gradients()
 
         # Sleep: generate a fresh batch using the updated generative model.
-        sleep_loss = sleep_objective(
+        sleep_terms = sleep_objective_terms(
             self.model,
             batch_size=batch_size,
             generator=self.generator,
         )
 
-        if self.config.mutual_information_weight > 0.0:
+        sleep_loss = (
+            self._weighted_term(
+                sleep_terms.categorical_posterior_nll,
+                sleep_weights.categorical_posterior_nll,
+            )
+            + self._weighted_term(
+                sleep_terms.conditional_gaussian_posterior_nll,
+                sleep_weights.conditional_gaussian_posterior_nll,
+            )
+        )
+
+        mutual_information_weight = (
+            recognition_weights.mutual_information_reward
+        )
+
+        if mutual_information_weight > 0.0:
             mutual_information = categorical_mutual_information(
                 self.model,
                 observations,
             )
+            mutual_information_contribution = (
+                -mutual_information_weight * mutual_information
+            )
         else:
-            mutual_information = sleep_loss.new_zeros(())
+            # Keep the diagnostic available without adding gradients.
+            with torch.no_grad():
+                mutual_information = categorical_mutual_information(
+                    self.model,
+                    observations,
+                )
 
-        recognition_loss = (
-            sleep_loss
-            - self.config.mutual_information_weight * mutual_information
-        )
+            mutual_information_contribution = sleep_loss.new_zeros(())
 
-        recognition_loss.backward()
-        self.recognition_optimizer.step()
+        recognition_loss = sleep_loss + mutual_information_contribution
 
-        # Leave no stale gradients between training steps.
+        if recognition_loss.requires_grad:
+            recognition_loss.backward()
+            self.recognition_optimizer.step()
+
         self._zero_gradients()
 
         return StepMetrics(
@@ -281,6 +350,17 @@ class WakeSleepTrainer:
             sleep_loss=float(sleep_loss.detach().item()),
             mutual_information=float(mutual_information.detach().item()),
             batch_size=batch_size,
+            wake_decoder_nll=float(wake_terms.decoder_nll.detach().item()),
+            wake_categorical_prior_nll=float(
+                wake_terms.categorical_prior_nll.detach().item()
+            ),
+            wake_codebook_nll=float(wake_terms.codebook_nll.detach().item()),
+            sleep_categorical_posterior_nll=float(
+                sleep_terms.categorical_posterior_nll.detach().item()
+            ),
+            sleep_conditional_gaussian_posterior_nll=float(
+                sleep_terms.conditional_gaussian_posterior_nll.detach().item()
+            ),
         )
 
     def fit(
@@ -288,7 +368,7 @@ class WakeSleepTrainer:
         train_loader: Iterable[object],
         epochs: int | None = None,
     ) -> list[EpochMetrics]:
-        """Train over multiple epochs and return metrics from this fit call."""
+        """Train over multiple epochs and return sample-weighted metrics."""
         num_epochs = self.config.epochs if epochs is None else epochs
 
         if (
@@ -304,24 +384,31 @@ class WakeSleepTrainer:
                 "more than one epoch."
             )
 
+        metric_names = (
+            "wake_loss",
+            "sleep_loss",
+            "mutual_information",
+            "wake_decoder_nll",
+            "wake_categorical_prior_nll",
+            "wake_codebook_nll",
+            "sleep_categorical_posterior_nll",
+            "sleep_conditional_gaussian_posterior_nll",
+        )
+
         epoch_results: list[EpochMetrics] = []
 
         for _epoch_offset in range(num_epochs):
-            total_wake_loss = 0.0
-            total_sleep_loss = 0.0
-            total_mutual_information = 0.0
+            totals = {name: 0.0 for name in metric_names}
             num_samples = 0
             num_batches = 0
 
             for batch in train_loader:
                 metrics = self.train_step(batch)
 
-                # Weight batch means by their number of observations.
-                total_wake_loss += metrics.wake_loss * metrics.batch_size
-                total_sleep_loss += metrics.sleep_loss * metrics.batch_size
-                total_mutual_information += (
-                    metrics.mutual_information * metrics.batch_size
-                )
+                for name in metric_names:
+                    totals[name] += (
+                        getattr(metrics, name) * metrics.batch_size
+                    )
 
                 num_samples += metrics.batch_size
                 num_batches += 1
@@ -329,13 +416,16 @@ class WakeSleepTrainer:
             if num_batches == 0:
                 raise ValueError("train_loader produced no batches.")
 
+            means = {
+                name: total / num_samples
+                for name, total in totals.items()
+            }
+
             epoch_metrics = EpochMetrics(
                 epoch=len(self.history) + 1,
-                wake_loss=total_wake_loss / num_samples,
-                sleep_loss=total_sleep_loss / num_samples,
-                mutual_information=total_mutual_information / num_samples,
                 num_samples=num_samples,
                 num_batches=num_batches,
+                **means,
             )
 
             self.history.append(epoch_metrics)

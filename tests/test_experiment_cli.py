@@ -171,3 +171,27 @@ def test_parse_arguments_accepts_disabled_wake_estimator():
 
     assert config.options.wake_codebook_estimator == "disabled"
     assert config.options.codebook_update == "online-moments"
+
+def test_parse_arguments_accepts_independent_objective_weights():
+    config = cli.parse_arguments(
+        [
+            "--wake-decoder-nll-weight", "2.0",
+            "--wake-categorical-prior-nll-weight", "0.5",
+            "--wake-codebook-nll-weight", "0.0",
+            "--sleep-categorical-posterior-nll-weight", "0.25",
+            "--sleep-conditional-gaussian-posterior-nll-weight", "3.0",
+            "--mutual-information-weight", "0.4",
+        ]
+    )
+
+    objective = config.options.objective_config
+
+    assert objective.wake.decoder_nll == 2.0
+    assert objective.wake.categorical_prior_nll == 0.5
+    assert objective.wake.codebook_nll == 0.0
+
+    assert objective.sleep.categorical_posterior_nll == 0.25
+    assert objective.sleep.conditional_gaussian_posterior_nll == 3.0
+
+    assert objective.recognition.mutual_information_reward == 0.4
+    assert config.options.mutual_information_weight == 0.4

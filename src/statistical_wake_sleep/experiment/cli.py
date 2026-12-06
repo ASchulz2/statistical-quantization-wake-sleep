@@ -20,6 +20,12 @@ from statistical_wake_sleep.experiment.runner import (
     ExperimentRun,
     run_experiment,
 )
+from statistical_wake_sleep.objectives import (
+    ObjectiveConfig,
+    RecognitionObjectiveWeights,
+    SleepLossWeights,
+    WakeLossWeights,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -116,6 +122,7 @@ def build_parser() -> argparse.ArgumentParser:
     """Build the experiment command-line parser."""
     settings_defaults = ExperimentSettings()
     options_defaults = ExperimentOptions()
+    objective_defaults = options_defaults.objective_config
 
     parser = argparse.ArgumentParser(
         description="Train the statistical Wake-Sleep MNIST model."
@@ -214,6 +221,36 @@ def build_parser() -> argparse.ArgumentParser:
             "L_sleep - beta * I_q(X;K)."
         ),
     )
+    parser.add_argument(
+        "--wake-decoder-nll-weight",
+        type=nonnegative_float,
+        default=objective_defaults.wake.decoder_nll,
+        help="Weight of the decoder negative log-likelihood in the Wake objective.",
+    )
+    parser.add_argument(
+        "--wake-categorical-prior-nll-weight",
+        type=nonnegative_float,
+        default=objective_defaults.wake.categorical_prior_nll,
+        help="Weight of the categorical prior negative log-likelihood in Wake.",
+    )
+    parser.add_argument(
+        "--wake-codebook-nll-weight",
+        type=nonnegative_float,
+        default=objective_defaults.wake.codebook_nll,
+        help="Weight of the Gaussian codebook negative log-likelihood in Wake.",
+    )
+    parser.add_argument(
+        "--sleep-categorical-posterior-nll-weight",
+        type=nonnegative_float,
+        default=objective_defaults.sleep.categorical_posterior_nll,
+        help="Weight of the categorical posterior term in Sleep.",
+    )
+    parser.add_argument(
+        "--sleep-conditional-gaussian-posterior-nll-weight",
+        type=nonnegative_float,
+        default=objective_defaults.sleep.conditional_gaussian_posterior_nll,
+        help="Weight of the conditional Gaussian posterior term in Sleep.",
+    )
 
     # Initialization settings.
     parser.add_argument(
@@ -292,6 +329,7 @@ def parse_arguments(
     parser = build_parser()
     args = parser.parse_args(argv)
 
+
     try:
         settings = ExperimentSettings(
             dataset=args.dataset,
@@ -303,12 +341,33 @@ def parse_arguments(
             download=args.download,
         )
 
+        objective_config = ObjectiveConfig(
+            wake=WakeLossWeights(
+                decoder_nll=args.wake_decoder_nll_weight,
+                categorical_prior_nll=(
+                    args.wake_categorical_prior_nll_weight
+                ),
+                codebook_nll=args.wake_codebook_nll_weight,
+            ),
+            sleep=SleepLossWeights(
+                categorical_posterior_nll=(
+                    args.sleep_categorical_posterior_nll_weight
+                ),
+                conditional_gaussian_posterior_nll=(
+                    args.sleep_conditional_gaussian_posterior_nll_weight
+                ),
+            ),
+            recognition=RecognitionObjectiveWeights(
+                mutual_information_reward=args.mutual_information_weight,
+            ),
+        )
+
         options = ExperimentOptions(
             epochs=args.epochs,
             resume=args.resume,
             restart=args.restart,
             categorical_prior=args.categorical_prior,
-            mutual_information_weight=args.mutual_information_weight,
+            objective_config=objective_config,
             initialization=args.initialization,
             codebook_warmup_checkpoint=args.codebook_warmup_checkpoint,
             codebook_shrinkage_strength=args.codebook_shrinkage_strength,
