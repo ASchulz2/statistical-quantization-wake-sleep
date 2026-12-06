@@ -3,7 +3,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
@@ -31,6 +31,7 @@ from statistical_wake_sleep.experiment.reporting import (
     save_history_json,
 )
 from statistical_wake_sleep.experiment.state import ExperimentState
+from statistical_wake_sleep.objectives import ObjectiveConfig
 from statistical_wake_sleep.reproducibility import seed_everything
 
 
@@ -78,18 +79,42 @@ def _validate_resume_configuration(
     """Reject resumes whose scientific configuration has changed."""
     saved_config = dict(saved_extra_state.get("experiment_config", {}))
 
-    # Older checkpoints predate these explicit configuration fields.
+    # Defaults for fields introduced after older checkpoints were created.
     saved_config.setdefault("initialization", "random")
     saved_config.setdefault("wake_codebook_estimator", "sampled")
     saved_config.setdefault("codebook_update", "gradient")
     saved_config.setdefault("online_moments_decay", 0.99)
     saved_config.setdefault("online_moments_min_effective_mass", 1.0)
     saved_config.setdefault("online_moments_variance_epsilon", 1e-4)
+    saved_config.setdefault("mutual_information_weight", 0.0)
+
+    # Older checkpoints stored the MI weight separately and had no
+    # modular objective configuration.
+    legacy_objective_config = asdict(ObjectiveConfig())
+    legacy_objective_config["recognition"][
+        "mutual_information_reward"
+    ] = saved_config["mutual_information_weight"]
+
+    saved_config.setdefault(
+        "objective_config",
+        legacy_objective_config,
+    )
 
     if saved_config != current_experiment_config:
+        missing = object()
+        differing_fields = {
+            key: {
+                "saved": saved_config.get(key, missing),
+                "current": current_experiment_config.get(key, missing),
+            }
+            for key in saved_config.keys() | current_experiment_config.keys()
+            if saved_config.get(key, missing)
+            != current_experiment_config.get(key, missing)
+        }
+
         raise ValueError(
             "The current experiment configuration differs from the "
-            "checkpoint. Restore the original configuration before resuming."
+            f"checkpoint. Differing fields: {differing_fields}"
         )
 
 

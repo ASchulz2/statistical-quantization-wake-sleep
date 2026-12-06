@@ -170,15 +170,23 @@ class WakeSleepModel(nn.Module):
         z: torch.Tensor,
         component_indices: torch.Tensor,
     ) -> tuple[torch.Tensor, torch.Tensor]:
-        """Return log q_phi(k | x) and log q_phi(z | x, k)."""
+        """Return log q_phi(k | x) and log q_phi(z | x, k).
+
+        Both terms reuse the same recognition forward pass.
+        """
+        posterior_parameters = self.recognition(x)
+
         log_component = self.recognition.log_prob_component(
             x,
             component_indices,
+            posterior_parameters=posterior_parameters,
         )
+
         log_latent = self.recognition.log_prob_given_component(
             x,
             z,
             component_indices,
+            posterior_parameters=posterior_parameters,
         )
 
         return log_component, log_latent

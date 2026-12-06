@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Literal
+
+from statistical_wake_sleep.objectives import ObjectiveConfig
 
 CategoricalPrior = Literal["learned", "uniform"]
 
@@ -87,7 +89,7 @@ class ExperimentOptions:
     restart: bool = False
 
     categorical_prior: CategoricalPrior = "learned"
-    mutual_information_weight: float = 0.0
+    mutual_information_weight: float | None = None
 
     initialization: InitializationMode = "random"
     codebook_warmup_checkpoint: Path = Path(
@@ -105,25 +107,15 @@ class ExperimentOptions:
         "checkpoints/mnist_ws_seed42_mi_0p5_init_posterior_codebook/"
         "best_mutual_information.pt"
     )
+    objective_config: ObjectiveConfig = ObjectiveConfig()
 
     def __post_init__(self) -> None:
         if isinstance(self.epochs, bool) or self.epochs <= 0:
             raise ValueError("epochs must be a positive integer.")
-
         if self.resume and self.restart:
             raise ValueError("resume and restart are mutually exclusive.")
-
         if self.categorical_prior not in {"learned", "uniform"}:
             raise ValueError("Invalid categorical_prior.")
-
-        if (
-            not math.isfinite(self.mutual_information_weight)
-            or self.mutual_information_weight < 0
-        ):
-            raise ValueError(
-                "mutual_information_weight must be finite and nonnegative."
-            )
-
         if self.initialization not in {
             "random",
             "stage1",
@@ -133,7 +125,6 @@ class ExperimentOptions:
             "stage2-checkpoint",
         }:
             raise ValueError("Invalid initialization mode.")
-
         if (
             not math.isfinite(self.codebook_shrinkage_strength)
             or self.codebook_shrinkage_strength < 0
@@ -141,7 +132,6 @@ class ExperimentOptions:
             raise ValueError(
                 "codebook_shrinkage_strength must be finite and nonnegative."
             )
-
         if self.wake_codebook_estimator not in {
             "sampled",
             "analytic",
@@ -151,10 +141,8 @@ class ExperimentOptions:
                 "wake_codebook_estimator must be "
                 "'sampled', 'analytic', or 'disabled'."
             )
-
         if self.codebook_update not in {"gradient", "online-moments"}:
             raise ValueError("Invalid codebook update mode.")
-
         if (
             isinstance(self.online_moments_decay, bool)
             or not isinstance(self.online_moments_decay, (int, float))
@@ -164,7 +152,6 @@ class ExperimentOptions:
             raise ValueError(
                 "online_moments_decay must be finite and in [0, 1)."
             )
-
         if (
             isinstance(self.online_moments_min_effective_mass, bool)
             or not isinstance(
@@ -177,7 +164,6 @@ class ExperimentOptions:
             raise ValueError(
                 "online_moments_min_effective_mass must be positive and finite."
             )
-
         if (
             isinstance(self.online_moments_variance_epsilon, bool)
             or not isinstance(
@@ -190,6 +176,55 @@ class ExperimentOptions:
             raise ValueError(
                 "online_moments_variance_epsilon must be positive and finite."
             )
+        if not isinstance(self.objective_config, ObjectiveConfig):
+            raise TypeError(
+                "objective_config must be an ObjectiveConfig instance."
+            )
+        configured_mi_weight = (
+            self.objective_config.recognition.mutual_information_reward
+        )
+        legacy_mi_weight = self.mutual_information_weight
+        if legacy_mi_weight is not None:
+            if (
+                isinstance(legacy_mi_weight, bool)
+                or not isinstance(legacy_mi_weight, (int, float))
+                or not math.isfinite(legacy_mi_weight)
+                or legacy_mi_weight < 0.0
+            ):
+                raise ValueError(
+                    "mutual_information_weight must be finite "
+                    "and nonnegative."
+                )
+            if (
+                configured_mi_weight != 0.0
+                and not math.isclose(
+                    configured_mi_weight,
+                    legacy_mi_weight,
+                    rel_tol=0.0,
+                    abs_tol=1e-12,
+                )
+            ):
+                raise ValueError(
+                    "mutual_information_weight conflicts with "
+                    "objective_config.recognition."
+                )
+            if configured_mi_weight != legacy_mi_weight:
+                recognition = replace(
+                    self.objective_config.recognition,
+                    mutual_information_reward=float(legacy_mi_weight),
+                )
+                object.__setattr__(
+                    self,
+                    "objective_config",
+                    replace(
+                        self.objective_config,
+                        recognition=recognition,
+                    ),
+                )
+            resolved_mi_weight = float(legacy_mi_weight)
+        else:
+            resolved_mi_weight = configured_mi_weight
+
         if self.initialization in {
             "posterior-codebook",
             "stage2-checkpoint",
@@ -201,7 +236,7 @@ class ExperimentOptions:
 
         if self.initialization == "stage2-checkpoint":
             if not math.isclose(
-                self.mutual_information_weight,
+                resolved_mi_weight,
                 0.5,
                 rel_tol=0.0,
                 abs_tol=1e-12,
@@ -210,6 +245,12 @@ class ExperimentOptions:
                     "This initialization requires mutual-information "
                     "weight 0.5."
                 )
+        # Preserve the old public attribute as a resolved compatibility alias.
+        object.__setattr__(
+            self,
+            "mutual_information_weight",
+            resolved_mi_weight,
+        )
 
     @property
     def learnable_prior(self) -> bool:

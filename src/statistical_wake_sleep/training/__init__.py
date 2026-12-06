@@ -2,15 +2,17 @@
 from statistical_wake_sleep.training.codebook_moments import (
     OnlineCodebookMomentUpdater,
 )
-from statistical_wake_sleep.training.trainer import (
+from statistical_wake_sleep.training.metrics import (
+    EpochMetricAccumulator,
     EpochMetrics,
     StepMetrics,
-    WakeSleepTrainer,
 )
+from statistical_wake_sleep.training.trainer import WakeSleepTrainer
 
 __all__ = [
-    "OnlineCodebookMomentUpdater",
+    "EpochMetricAccumulator",
     "EpochMetrics",
+    "OnlineCodebookMomentUpdater",
     "StepMetrics",
     "WakeSleepTrainer",
 ]

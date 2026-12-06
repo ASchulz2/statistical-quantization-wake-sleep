@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from dataclasses import asdict
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -16,6 +17,7 @@ from statistical_wake_sleep.experiment.config import (
 )
 from statistical_wake_sleep.experiment.runner import run_experiment
 from statistical_wake_sleep.experiment.state import ExperimentState
+from statistical_wake_sleep.objectives import ObjectiveConfig
 from statistical_wake_sleep.training import EpochMetrics
 
 
@@ -115,6 +117,8 @@ def make_components(
             "online_moments_decay": 0.99,
             "online_moments_min_effective_mass": 1.0,
             "online_moments_variance_epsilon": 1e-4,
+            "mutual_information_weight": 0.0,
+            "objective_config": asdict(ObjectiveConfig()),
         },
         initialization_summary={},
     )
@@ -317,3 +321,44 @@ def test_restart_removes_previous_checkpoint_files(
 
     assert result.state.completed_epochs == 1
     assert components.trainer.history[0].epoch == 1
+
+def test_resume_accepts_legacy_flat_objective_configuration():
+    from dataclasses import asdict
+
+    from statistical_wake_sleep.experiment.runner import (
+        _validate_resume_configuration,
+    )
+    from statistical_wake_sleep.objectives import (
+        ObjectiveConfig,
+        RecognitionObjectiveWeights,
+    )
+
+    legacy_mi_weight = 0.5
+
+    legacy_saved_state = {
+        "experiment_config": {
+            "mutual_information_weight": legacy_mi_weight,
+        }
+    }
+
+    objective_config = ObjectiveConfig(
+        recognition=RecognitionObjectiveWeights(
+            mutual_information_reward=legacy_mi_weight,
+        )
+    )
+
+    current_config = {
+        "initialization": "random",
+        "wake_codebook_estimator": "sampled",
+        "codebook_update": "gradient",
+        "online_moments_decay": 0.99,
+        "online_moments_min_effective_mass": 1.0,
+        "online_moments_variance_epsilon": 1e-4,
+        "mutual_information_weight": legacy_mi_weight,
+        "objective_config": asdict(objective_config),
+    }
+
+    _validate_resume_configuration(
+        legacy_saved_state,
+        current_config,
+    )

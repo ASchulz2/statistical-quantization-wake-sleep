@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import statistical_wake_sleep.experiment.cli as cli
+from statistical_wake_sleep.objectives import GenerativeRegularizerWeights
 
 
 def test_parse_arguments_uses_experiment_defaults() -> None:
@@ -17,6 +18,11 @@ def test_parse_arguments_uses_experiment_defaults() -> None:
     assert config.options.initialization == "random"
     assert config.options.wake_codebook_estimator == "sampled"
     assert config.checkpoint_root.name == "checkpoints"
+    assert config.options.objective_config.recognition.commitment_mse == 0.0
+    assert (
+        config.options.objective_config.generative_regularizers
+        == GenerativeRegularizerWeights()
+    )
 
 
 def test_parse_arguments_accepts_general_settings() -> None:
@@ -171,3 +177,35 @@ def test_parse_arguments_accepts_disabled_wake_estimator():
 
     assert config.options.wake_codebook_estimator == "disabled"
     assert config.options.codebook_update == "online-moments"
+
+def test_parse_arguments_accepts_independent_objective_weights():
+    config = cli.parse_arguments(
+        [
+            "--wake-decoder-nll-weight", "2.0",
+            "--wake-categorical-prior-nll-weight", "0.5",
+            "--wake-codebook-nll-weight", "0.0",
+            "--sleep-categorical-posterior-nll-weight", "0.25",
+            "--sleep-conditional-gaussian-posterior-nll-weight", "3.0",
+            "--mutual-information-weight", "0.4",
+            "--conditional-codebook-kl-weight", "0.15",
+            "--commitment-mse-weight", "0.2",
+            "--categorical-prior-uniform-kl-weight", "0.12",
+            "--codebook-standard-normal-kl-weight", "0.08",
+        ]
+    )
+
+    objective = config.options.objective_config
+
+    assert objective.wake.decoder_nll == 2.0
+    assert objective.wake.categorical_prior_nll == 0.5
+    assert objective.wake.codebook_nll == 0.0
+
+    assert objective.sleep.categorical_posterior_nll == 0.25
+    assert objective.sleep.conditional_gaussian_posterior_nll == 3.0
+
+    assert objective.recognition.mutual_information_reward == 0.4
+    assert config.options.mutual_information_weight == 0.4
+    assert objective.recognition.conditional_codebook_kl == 0.15
+    assert objective.recognition.commitment_mse == 0.2
+    assert objective.generative_regularizers.categorical_prior_uniform_kl == 0.12
+    assert objective.generative_regularizers.codebook_standard_normal_kl == 0.08

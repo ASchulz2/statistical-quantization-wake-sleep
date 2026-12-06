@@ -32,6 +32,18 @@ def check_finite_values(
         "Validation Wake loss": validation_metrics.validation_wake_loss,
         "Reconstruction NLL": validation_metrics.reconstruction_nll,
         "Training mutual information": training_metrics.mutual_information,
+        "Training conditional codebook KL": (
+            training_metrics.recognition_conditional_codebook_kl
+        ),
+        "Training soft commitment MSE per dimension": (
+            training_metrics.recognition_soft_commitment_mse_per_dimension
+        ),
+        "Training categorical prior KL to uniform": (
+            training_metrics.generative_categorical_prior_uniform_kl
+        ),
+        "Training codebook KL to standard normal": (
+            training_metrics.generative_codebook_standard_normal_kl
+        ),
     }
 
     for name, value in metrics.items():
@@ -104,6 +116,10 @@ def print_epoch_metrics(
         "  Prior perplexity:          "
         f"{validation_metrics.prior_perplexity:.2f}"
     )
+    print(
+        "  KL(p_pi || Uniform):      "
+        f"{training_metrics.generative_categorical_prior_uniform_kl:.6f} nats"
+    )
 
     print("\nStatistical codebook")
     print(
@@ -112,10 +128,22 @@ def print_epoch_metrics(
         f"{validation_metrics.codebook_variance_mean:.4f} / "
         f"{validation_metrics.codebook_variance_max:.4f}"
     )
+    print(
+        "  KL(p_eta || N(0,I)):      "
+        f"{training_metrics.generative_codebook_standard_normal_kl:.6f} nats"
+    )
 
     print(
         "  Mutual information I_q(X;K): "
         f"{validation_metrics.mutual_information_x_k_nats:.4f} nats"
+    )
+    print(
+        "  Conditional codebook KL: "
+        f"{training_metrics.recognition_conditional_codebook_kl:.6f} nats"
+    )
+    print(
+        "  Soft commitment MSE/dim:  "
+        f"{training_metrics.recognition_soft_commitment_mse_per_dimension:.6f}"
     )
     print(
         "  KL(q_bar(K) || p_pi(K)):    "

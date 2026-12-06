@@ -1,0 +1,93 @@
+import pytest
+
+from statistical_wake_sleep.objectives import (
+    ObjectiveConfig,
+    RecognitionObjectiveWeights,
+    SleepLossWeights,
+    WakeLossWeights,
+)
+
+
+def test_default_objective_config_preserves_existing_loss_weights():
+    config = ObjectiveConfig()
+
+    assert config.wake.decoder_nll == 1.0
+    assert config.wake.categorical_prior_nll == 1.0
+    assert config.wake.codebook_nll == 1.0
+
+    assert config.sleep.categorical_posterior_nll == 1.0
+    assert config.sleep.conditional_gaussian_posterior_nll == 1.0
+
+    assert config.recognition.mutual_information_reward == 0.0
+    assert config.recognition.categorical_prior_kl == 0.0
+    assert config.recognition.conditional_codebook_kl == 0.0
+    assert config.recognition.commitment_mse == 0.0
+    assert config.recognition.standard_normal_kl == 0.0
+
+
+def test_objective_terms_can_be_configured_independently():
+    config = ObjectiveConfig(
+        wake=WakeLossWeights(
+            decoder_nll=1.5,
+            categorical_prior_nll=0.0,
+            codebook_nll=0.25,
+        ),
+        sleep=SleepLossWeights(
+            categorical_posterior_nll=0.5,
+            conditional_gaussian_posterior_nll=2.0,
+        ),
+        recognition=RecognitionObjectiveWeights(
+            mutual_information_reward=0.5,
+            categorical_prior_kl=0.1,
+            conditional_codebook_kl=0.2,
+            commitment_mse=0.01,
+            standard_normal_kl=0.001,
+        ),
+    )
+
+    assert config.wake.decoder_nll == 1.5
+    assert config.wake.categorical_prior_nll == 0.0
+    assert config.wake.codebook_nll == 0.25
+
+    assert config.sleep.categorical_posterior_nll == 0.5
+    assert config.sleep.conditional_gaussian_posterior_nll == 2.0
+
+    assert config.recognition.mutual_information_reward == 0.5
+    assert config.recognition.categorical_prior_kl == 0.1
+    assert config.recognition.conditional_codebook_kl == 0.2
+    assert config.recognition.commitment_mse == 0.01
+    assert config.recognition.standard_normal_kl == 0.001
+
+
+@pytest.mark.parametrize(
+    ("config_type", "kwargs"),
+    [
+        (WakeLossWeights, {"decoder_nll": -1.0}),
+        (WakeLossWeights, {"codebook_nll": float("inf")}),
+        (SleepLossWeights, {"categorical_posterior_nll": float("nan")}),
+        (
+            RecognitionObjectiveWeights,
+            {"mutual_information_reward": -0.1},
+        ),
+        (
+            RecognitionObjectiveWeights,
+            {"conditional_codebook_kl": True},
+        ),
+    ],
+)
+def test_objective_weight_groups_reject_invalid_weights(config_type, kwargs):
+    with pytest.raises(ValueError):
+        config_type(**kwargs)
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"wake": None},
+        {"sleep": None},
+        {"recognition": None},
+    ],
+)
+def test_objective_config_rejects_invalid_groups(kwargs):
+    with pytest.raises(TypeError):
+        ObjectiveConfig(**kwargs)

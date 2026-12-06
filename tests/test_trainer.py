@@ -4,8 +4,14 @@ import torch
 
 from statistical_wake_sleep.config import TrainingConfig
 from statistical_wake_sleep.models import WakeSleepModel
+from statistical_wake_sleep.objectives import (
+    ObjectiveConfig,
+    RecognitionObjectiveWeights,
+    SleepLossWeights,
+    WakeLossWeights,
+)
 from statistical_wake_sleep.training import WakeSleepTrainer
-from statistical_wake_sleep.training import trainer as trainer_module
+from statistical_wake_sleep.training import step_executor as step_executor_module
 
 
 @pytest.fixture
@@ -306,6 +312,7 @@ def test_train_step_with_analytic_codebook_estimator(
     assert all(parameter.grad is None for parameter in model.parameters())
 
 
+
 @pytest.mark.parametrize("estimator", ["sampled", "analytic", "disabled"])
 def test_online_moments_reuses_posterior_before_wake_and_sleep(
     model,
@@ -344,7 +351,7 @@ def test_online_moments_reuses_posterior_before_wake_and_sleep(
         tracked_forward,
     )
 
-    original_update = trainer._update_codebook_from_posterior
+    original_update = trainer.step_executor._update_codebook_from_posterior
 
     def tracked_update(posterior_parameters):
         events.append("codebook")
@@ -352,18 +359,12 @@ def test_online_moments_reuses_posterior_before_wake_and_sleep(
         original_update(posterior_parameters)
 
     monkeypatch.setattr(
-        trainer,
+        trainer.step_executor,
         "_update_codebook_from_posterior",
         tracked_update,
     )
 
-    wake_name = {
-        "sampled": "wake_objective",
-        "analytic": "rao_blackwellized_wake_objective",
-        "disabled": "wake_objective_without_codebook",
-    }[estimator]
-
-    original_wake = getattr(trainer_module, wake_name)
+    original_wake = step_executor_module.wake_objective_terms
 
     def tracked_wake(*args, **kwargs):
         events.append("wake")
@@ -373,20 +374,20 @@ def test_online_moments_reuses_posterior_before_wake_and_sleep(
         return original_wake(*args, **kwargs)
 
     monkeypatch.setattr(
-        trainer_module,
-        wake_name,
+        step_executor_module,
+        "wake_objective_terms",
         tracked_wake,
     )
 
-    original_sleep = trainer_module.sleep_objective
+    original_sleep = step_executor_module.sleep_objective_terms
 
     def tracked_sleep(*args, **kwargs):
         events.append("sleep")
         return original_sleep(*args, **kwargs)
 
     monkeypatch.setattr(
-        trainer_module,
-        "sleep_objective",
+        step_executor_module,
+        "sleep_objective_terms",
         tracked_sleep,
     )
 
@@ -398,15 +399,15 @@ def test_online_moments_reuses_posterior_before_wake_and_sleep(
         "wake",
         "sleep",
         "recognition",
-        "recognition",
     ]
 
-    assert len(recognition_calls) == 3
+    assert len(recognition_calls) == 2
     assert len(posterior_parameters_seen) == 2
 
     # The initial recognition output is reused by both operations.
     assert posterior_parameters_seen[0] is recognition_calls[0]
     assert posterior_parameters_seen[1] is posterior_parameters_seen[0]
+
 
 def test_disabled_wake_estimator_preserves_online_codebook_updates(
     model,
@@ -448,3 +449,613 @@ def test_disabled_wake_estimator_preserves_online_codebook_updates(
     )
 
     assert all(parameter.grad is None for parameter in model.parameters())
+
+
+def test_trainer_applies_wake_and_sleep_weights_independently(
+    model,
+    observations,
+):
+    objective_config = ObjectiveConfig(
+        wake=WakeLossWeights(
+            decoder_nll=2.0,
+            categorical_prior_nll=0.0,
+            codebook_nll=0.0,
+        ),
+        sleep=SleepLossWeights(
+            categorical_posterior_nll=0.0,
+            conditional_gaussian_posterior_nll=3.0,
+        ),
+        recognition=RecognitionObjectiveWeights(),
+    )
+
+    trainer = WakeSleepTrainer(
+        model,
+        TrainingConfig(
+            objective_config=objective_config,
+            device="cpu",
+        ),
+    )
+
+    prior_before = model.generative.codebook.logits.detach().clone()
+    codebook_means_before = (
+        model.generative.codebook.means.detach().clone()
+    )
+    decoder_before = (
+        model.generative.decoder.network[0].weight.detach().clone()
+    )
+    categorical_head_before = (
+        model.recognition.component_head.weight.detach().clone()
+    )
+
+    metrics = trainer.train_step(observations)
+
+    assert metrics.wake_loss == pytest.approx(
+        2.0 * metrics.wake_decoder_nll
+    )
+    assert metrics.sleep_loss == pytest.approx(
+        3.0 * metrics.sleep_conditional_gaussian_posterior_nll
+    )
+
+    # Disabled Wake terms do not update their parameter groups.
+    torch.testing.assert_close(
+        model.generative.codebook.logits,
+        prior_before,
+    )
+    torch.testing.assert_close(
+        model.generative.codebook.means,
+        codebook_means_before,
+    )
+
+    # The enabled Wake decoder term updates the decoder.
+    assert not torch.equal(
+        decoder_before,
+        model.generative.decoder.network[0].weight,
+    )
+
+    # The categorical Sleep term is disabled.
+    torch.testing.assert_close(
+        model.recognition.component_head.weight,
+        categorical_head_before,
+    )
+
+    # The Gaussian Sleep term remains active.
+    assert all(
+        parameter.grad is None
+        for parameter in model.parameters()
+    )
+
+
+def test_training_config_uses_nested_mutual_information_weight():
+    objective_config = ObjectiveConfig(
+        recognition=RecognitionObjectiveWeights(
+            mutual_information_reward=0.5,
+        ),
+    )
+
+    config = TrainingConfig(objective_config=objective_config)
+
+    assert config.mutual_information_weight == 0.5
+    assert (
+        config.objective_config.recognition.mutual_information_reward
+        == 0.5
+    )
+
+
+def test_training_config_rejects_conflicting_legacy_mi_weight():
+    objective_config = ObjectiveConfig(
+        recognition=RecognitionObjectiveWeights(
+            mutual_information_reward=0.5,
+        ),
+    )
+
+    with pytest.raises(ValueError, match="conflicts"):
+        TrainingConfig(
+            mutual_information_weight=0.2,
+            objective_config=objective_config,
+        )
+
+def test_mutual_information_is_measured_when_reward_is_disabled(
+    model,
+    observations,
+    monkeypatch,
+):
+    expected_mutual_information = 0.375
+    calls = []
+
+    def fake_categorical_mutual_information(
+        received_model,
+        received_observations,
+        *,
+        posterior_parameters=None
+    ):
+        calls.append(
+            {
+                "model": received_model,
+                "observations": received_observations.detach().clone(),
+                "grad_enabled": torch.is_grad_enabled(),
+            }
+        )
+        return received_observations.new_tensor(
+            expected_mutual_information
+        )
+
+    monkeypatch.setattr(
+        step_executor_module,
+        "categorical_mutual_information",
+        fake_categorical_mutual_information,
+    )
+
+    trainer = WakeSleepTrainer(
+        model,
+        TrainingConfig(
+            mutual_information_weight=0.0,
+            seed=42,
+            device="cpu",
+        ),
+    )
+
+    metrics = trainer.train_step(observations)
+
+    # MI must be evaluated even when its reward weight is zero.
+    assert len(calls) == 1
+    assert calls[0]["model"] is model
+    torch.testing.assert_close(
+        calls[0]["observations"],
+        observations,
+    )
+
+    # The diagnostic must not create gradients when its reward is disabled.
+    assert calls[0]["grad_enabled"] is False
+
+    # The measured value must remain available in the training metrics.
+    assert metrics.mutual_information == pytest.approx(
+        expected_mutual_information
+    )
+
+def test_conditional_codebook_kl_is_measured_when_weight_is_zero(
+    model,
+    observations,
+    monkeypatch,
+):
+    expected_kl = 0.625
+    calls = []
+
+    def fake_conditional_codebook_kl(
+        received_model,
+        received_observations,
+        *,
+        posterior_parameters=None,
+    ):
+        calls.append(torch.is_grad_enabled())
+        assert received_model is model
+        torch.testing.assert_close(received_observations, observations)
+        return received_observations.new_tensor(expected_kl)
+
+    monkeypatch.setattr(
+        step_executor_module,
+        "conditional_codebook_kl",
+        fake_conditional_codebook_kl,
+    )
+
+    trainer = WakeSleepTrainer(
+        model,
+        TrainingConfig(device="cpu"),
+    )
+
+    metrics = trainer.train_step(observations)
+
+    assert calls == [False]
+    assert metrics.recognition_conditional_codebook_kl == pytest.approx(
+        expected_kl
+    )
+
+
+def test_conditional_codebook_kl_updates_only_recognition(
+    model,
+    observations,
+):
+    objective_config = ObjectiveConfig(
+        wake=WakeLossWeights(
+            decoder_nll=0.0,
+            categorical_prior_nll=0.0,
+            codebook_nll=0.0,
+        ),
+        sleep=SleepLossWeights(
+            categorical_posterior_nll=0.0,
+            conditional_gaussian_posterior_nll=0.0,
+        ),
+        recognition=RecognitionObjectiveWeights(
+            conditional_codebook_kl=0.5,
+        ),
+    )
+
+    trainer = WakeSleepTrainer(
+        model,
+        TrainingConfig(
+            objective_config=objective_config,
+            device="cpu",
+            seed=42,
+        ),
+    )
+
+    generative_before = [
+        parameter.detach().clone()
+        for parameter in model.generative.parameters()
+    ]
+    recognition_before = [
+        parameter.detach().clone()
+        for parameter in model.recognition.parameters()
+    ]
+
+    metrics = trainer.train_step(observations)
+
+    generative_after = list(model.generative.parameters())
+    recognition_after = list(model.recognition.parameters())
+
+    assert metrics.wake_loss == pytest.approx(0.0)
+    assert metrics.sleep_loss == pytest.approx(0.0)
+    assert metrics.recognition_conditional_codebook_kl > 0.0
+
+    assert all(
+        torch.equal(before, after)
+        for before, after in zip(
+            generative_before,
+            generative_after,
+            strict=True,
+        )
+    )
+
+    assert any(
+        not torch.equal(before, after)
+        for before, after in zip(
+            recognition_before,
+            recognition_after,
+            strict=True,
+        )
+    )
+
+    assert all(parameter.grad is None for parameter in model.parameters())
+
+def test_commitment_mse_is_measured_when_weight_is_zero(
+    model,
+    observations,
+    monkeypatch,
+):
+    expected_mse = 0.625
+    calls = []
+
+    def fake_soft_commitment_mse(
+        received_model,
+        received_observations,
+        *,
+        posterior_parameters=None,
+    ):
+        calls.append(torch.is_grad_enabled())
+        assert received_model is model
+        torch.testing.assert_close(received_observations, observations)
+        return received_observations.new_tensor(expected_mse)
+
+    monkeypatch.setattr(
+        step_executor_module,
+        "soft_commitment_mse",
+        fake_soft_commitment_mse,
+    )
+
+    trainer = WakeSleepTrainer(
+        model,
+        TrainingConfig(device="cpu"),
+    )
+
+    metrics = trainer.train_step(observations)
+
+    assert calls == [False]
+    assert (
+        metrics.recognition_soft_commitment_mse_per_dimension
+        == pytest.approx(expected_mse)
+    )
+
+def test_commitment_mse_updates_only_recognition(
+    model,
+    observations,
+):
+    objective_config = ObjectiveConfig(
+        wake=WakeLossWeights(
+            decoder_nll=0.0,
+            categorical_prior_nll=0.0,
+            codebook_nll=0.0,
+        ),
+        sleep=SleepLossWeights(
+            categorical_posterior_nll=0.0,
+            conditional_gaussian_posterior_nll=0.0,
+        ),
+        recognition=RecognitionObjectiveWeights(
+            commitment_mse=0.5,
+        ),
+    )
+
+    trainer = WakeSleepTrainer(
+        model,
+        TrainingConfig(
+            objective_config=objective_config,
+            device="cpu",
+            seed=42,
+        ),
+    )
+
+    generative_before = [
+        parameter.detach().clone()
+        for parameter in model.generative.parameters()
+    ]
+    recognition_before = [
+        parameter.detach().clone()
+        for parameter in model.recognition.parameters()
+    ]
+
+    metrics = trainer.train_step(observations)
+
+    generative_after = list(model.generative.parameters())
+    recognition_after = list(model.recognition.parameters())
+
+    assert metrics.wake_loss == pytest.approx(0.0)
+    assert metrics.sleep_loss == pytest.approx(0.0)
+    assert metrics.recognition_soft_commitment_mse_per_dimension > 0.0
+
+    assert all(
+        torch.equal(before, after)
+        for before, after in zip(
+            generative_before,
+            generative_after,
+            strict=True,
+        )
+    )
+    assert any(
+        not torch.equal(before, after)
+        for before, after in zip(
+            recognition_before,
+            recognition_after,
+            strict=True,
+        )
+    )
+
+def test_generative_regularizers_are_measured_when_weights_are_zero(
+    model,
+    observations,
+    monkeypatch,
+):
+    calls = []
+
+    def fake_prior_kl(received_model):
+        calls.append(("prior", torch.is_grad_enabled()))
+        assert received_model is model
+        return observations.new_tensor(0.25)
+
+    def fake_codebook_kl(received_model):
+        calls.append(("codebook", torch.is_grad_enabled()))
+        assert received_model is model
+        return observations.new_tensor(0.75)
+
+    monkeypatch.setattr(
+        step_executor_module,
+        "categorical_prior_uniform_kl",
+        fake_prior_kl,
+    )
+    monkeypatch.setattr(
+        step_executor_module,
+        "codebook_standard_normal_kl",
+        fake_codebook_kl,
+    )
+
+    trainer = WakeSleepTrainer(
+        model,
+        TrainingConfig(device="cpu"),
+    )
+    metrics = trainer.train_step(observations)
+
+    assert calls == [
+        ("prior", False),
+        ("codebook", False),
+    ]
+    assert metrics.generative_categorical_prior_uniform_kl == pytest.approx(0.25)
+    assert metrics.generative_codebook_standard_normal_kl == pytest.approx(0.75)
+
+def test_categorical_prior_uniform_kl_updates_only_prior_logits(
+    model,
+    observations,
+):
+    from statistical_wake_sleep.objectives import GenerativeRegularizerWeights
+
+    codebook = model.generative.codebook
+
+    with torch.no_grad():
+        codebook.logits.copy_(
+            torch.tensor([-2.0, -0.5, 0.7, 1.3])
+        )
+
+    objective_config = ObjectiveConfig(
+        wake=WakeLossWeights(
+            decoder_nll=0.0,
+            categorical_prior_nll=0.0,
+            codebook_nll=0.0,
+        ),
+        sleep=SleepLossWeights(
+            categorical_posterior_nll=0.0,
+            conditional_gaussian_posterior_nll=0.0,
+        ),
+        generative_regularizers=GenerativeRegularizerWeights(
+            categorical_prior_uniform_kl=0.5,
+        ),
+    )
+
+    trainer = WakeSleepTrainer(
+        model,
+        TrainingConfig(
+            objective_config=objective_config,
+            device="cpu",
+        ),
+    )
+
+    logits_before = codebook.logits.detach().clone()
+    means_before = codebook.means.detach().clone()
+    variances_before = codebook.raw_variances.detach().clone()
+    decoder_before = [
+        parameter.detach().clone()
+        for parameter in model.generative.decoder.parameters()
+    ]
+    recognition_before = [
+        parameter.detach().clone()
+        for parameter in model.recognition.parameters()
+    ]
+
+    metrics = trainer.train_step(observations)
+
+    assert metrics.generative_categorical_prior_uniform_kl > 0.0
+    assert not torch.equal(logits_before, codebook.logits)
+
+    assert torch.equal(means_before, codebook.means)
+    assert torch.equal(variances_before, codebook.raw_variances)
+
+    assert all(
+        torch.equal(before, after)
+        for before, after in zip(
+            decoder_before,
+            model.generative.decoder.parameters(),
+            strict=True,
+        )
+    )
+    assert all(
+        torch.equal(before, after)
+        for before, after in zip(
+            recognition_before,
+            model.recognition.parameters(),
+            strict=True,
+        )
+    )
+
+def test_codebook_standard_normal_kl_updates_only_codebook_moments(
+    model,
+    observations,
+):
+    from statistical_wake_sleep.objectives import GenerativeRegularizerWeights
+
+    codebook = model.generative.codebook
+
+    with torch.no_grad():
+        codebook.means.copy_(
+            torch.tensor(
+                [
+                    [0.2, -0.4],
+                    [0.5, 0.1],
+                    [-0.3, 0.7],
+                    [0.0, -0.2],
+                ]
+            )
+        )
+        codebook.raw_variances.add_(0.25)
+
+    objective_config = ObjectiveConfig(
+        wake=WakeLossWeights(
+            decoder_nll=0.0,
+            categorical_prior_nll=0.0,
+            codebook_nll=0.0,
+        ),
+        sleep=SleepLossWeights(
+            categorical_posterior_nll=0.0,
+            conditional_gaussian_posterior_nll=0.0,
+        ),
+        generative_regularizers=GenerativeRegularizerWeights(
+            codebook_standard_normal_kl=0.5,
+        ),
+    )
+
+    trainer = WakeSleepTrainer(
+        model,
+        TrainingConfig(
+            objective_config=objective_config,
+            device="cpu",
+        ),
+    )
+
+    means_before = codebook.means.detach().clone()
+    variances_before = codebook.raw_variances.detach().clone()
+    logits_before = codebook.logits.detach().clone()
+
+    decoder_before = [
+        parameter.detach().clone()
+        for parameter in model.generative.decoder.parameters()
+    ]
+    recognition_before = [
+        parameter.detach().clone()
+        for parameter in model.recognition.parameters()
+    ]
+
+    metrics = trainer.train_step(observations)
+
+    assert metrics.generative_codebook_standard_normal_kl > 0.0
+
+    assert not torch.equal(means_before, codebook.means)
+    assert not torch.equal(variances_before, codebook.raw_variances)
+    assert torch.equal(logits_before, codebook.logits)
+
+    assert all(
+        torch.equal(before, after)
+        for before, after in zip(
+            decoder_before,
+            model.generative.decoder.parameters(),
+            strict=True,
+        )
+    )
+    assert all(
+        torch.equal(before, after)
+        for before, after in zip(
+            recognition_before,
+            model.recognition.parameters(),
+            strict=True,
+        )
+    )
+
+def test_codebook_kl_rejects_online_moments_mode(model):
+    from statistical_wake_sleep.objectives import GenerativeRegularizerWeights
+
+    objective_config = ObjectiveConfig(
+        generative_regularizers=GenerativeRegularizerWeights(
+            codebook_standard_normal_kl=0.1,
+        ),
+    )
+
+    with pytest.raises(ValueError, match="codebook_update='gradient'"):
+        WakeSleepTrainer(
+            model,
+            TrainingConfig(
+                objective_config=objective_config,
+                codebook_update="online-moments",
+                device="cpu",
+            ),
+        )
+
+
+def test_prior_uniform_kl_rejects_fixed_prior():
+    from statistical_wake_sleep.objectives import GenerativeRegularizerWeights
+
+    model = WakeSleepModel(
+        num_components=4,
+        latent_dim=2,
+        observation_dim=12,
+        decoder_hidden_dims=(8,),
+        recognition_hidden_dims=(8,),
+        learnable_prior=False,
+    )
+
+    objective_config = ObjectiveConfig(
+        generative_regularizers=GenerativeRegularizerWeights(
+            categorical_prior_uniform_kl=0.1,
+        ),
+    )
+
+    with pytest.raises(ValueError, match="learnable categorical prior"):
+        WakeSleepTrainer(
+            model,
+            TrainingConfig(
+                objective_config=objective_config,
+                device="cpu",
+            ),
+        )

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import csv
 import json
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
@@ -33,6 +34,9 @@ def make_training_metrics() -> EpochMetrics:
         num_samples=128,
         num_batches=1,
         mutual_information=0.5,
+        recognition_conditional_codebook_kl=0.37,
+        generative_categorical_prior_uniform_kl=0.16,
+        generative_codebook_standard_normal_kl=0.27,
     )
 
 
@@ -160,6 +164,24 @@ def test_save_history_json_preserves_expected_schema(tmp_path) -> None:
         "seed": 42,
         "num_components": 2,
     }
+    assert (
+        payload["epochs"][0]["training"][
+            "recognition_conditional_codebook_kl"
+        ]
+        == 0.37
+    )
+    assert (
+        payload["epochs"][0]["training"][
+            "generative_categorical_prior_uniform_kl"
+        ]
+        == 0.16
+    )
+    assert (
+        payload["epochs"][0]["training"][
+            "generative_codebook_standard_normal_kl"
+        ]
+        == 0.27
+    )
     assert payload["completed_epochs"] == 1
     assert payload["best_epoch"] == 1
     assert payload["best_validation_wake_loss"] == 11.0
@@ -251,3 +273,52 @@ def test_print_component_diagnostics_includes_all_components(
     assert "Component  1" in output
     assert "Aggregate posterior probabilities" in output
     assert "Prior probabilities" in output
+
+def test_check_finite_values_rejects_nonfinite_conditional_codebook_kl():
+    model = nn.Linear(2, 2)
+
+    training_metrics = replace(
+        make_training_metrics(),
+        recognition_conditional_codebook_kl=float("nan"),
+    )
+
+    with pytest.raises(
+        FloatingPointError,
+        match="Training conditional codebook KL is not finite",
+    ):
+        check_finite_values(
+            model,
+            training_metrics,
+            make_validation_metrics(),
+        )
+
+@pytest.mark.parametrize(
+    ("field", "message"),
+    [
+        (
+            "generative_categorical_prior_uniform_kl",
+            "Training categorical prior KL to uniform is not finite",
+        ),
+        (
+            "generative_codebook_standard_normal_kl",
+            "Training codebook KL to standard normal is not finite",
+        ),
+    ],
+)
+def test_check_finite_values_rejects_nonfinite_generative_regularizers(
+    field,
+    message,
+):
+    model = nn.Linear(2, 2)
+
+    training_metrics = replace(
+        make_training_metrics(),
+        **{field: float("nan")},
+    )
+
+    with pytest.raises(FloatingPointError, match=message):
+        check_finite_values(
+            model,
+            training_metrics,
+            make_validation_metrics(),
+        )

@@ -5,6 +5,10 @@ from statistical_wake_sleep.experiment.config import (
     ExperimentOptions,
     ExperimentSettings,
 )
+from statistical_wake_sleep.objectives import (
+    ObjectiveConfig,
+    RecognitionObjectiveWeights,
+)
 
 
 def test_default_experiment_settings():
@@ -101,3 +105,49 @@ def test_posterior_codebook_initialization_allows_zero_training_mi():
 
     assert options.mutual_information_weight == 0.0
     assert options.initialization == "posterior-codebook"
+
+def test_default_experiment_options_have_default_objective_config():
+    options = ExperimentOptions()
+
+    assert options.objective_config == ObjectiveConfig()
+    assert options.mutual_information_weight == 0.0
+
+
+def test_legacy_mutual_information_weight_updates_objective_config():
+    options = ExperimentOptions(mutual_information_weight=0.5)
+
+    assert options.mutual_information_weight == 0.5
+    assert (
+        options.objective_config.recognition.mutual_information_reward
+        == 0.5
+    )
+
+
+def test_nested_mutual_information_weight_is_preserved():
+    objective_config = ObjectiveConfig(
+        recognition=RecognitionObjectiveWeights(
+            mutual_information_reward=0.25,
+        )
+    )
+
+    options = ExperimentOptions(objective_config=objective_config)
+
+    assert options.mutual_information_weight == 0.25
+    assert (
+        options.objective_config.recognition.mutual_information_reward
+        == 0.25
+    )
+
+
+def test_conflicting_mutual_information_weights_are_rejected():
+    objective_config = ObjectiveConfig(
+        recognition=RecognitionObjectiveWeights(
+            mutual_information_reward=0.25,
+        )
+    )
+
+    with pytest.raises(ValueError, match="conflicts"):
+        ExperimentOptions(
+            objective_config=objective_config,
+            mutual_information_weight=0.5,
+        )

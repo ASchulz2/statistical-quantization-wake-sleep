@@ -260,3 +260,34 @@ def test_posterior_codebook_initialization_preserves_other_parameters(
         model.generative.codebook.means,
         original_parameters["generative.codebook.means"],
     )
+
+def test_log_posterior_terms_uses_single_recognition_forward(
+    model,
+    batch,
+    monkeypatch,
+):
+    component_indices, latent_vectors = model.sample_posterior(batch)
+
+    original_forward = model.recognition.forward
+    forward_calls = 0
+
+    def tracked_forward(observations):
+        nonlocal forward_calls
+        forward_calls += 1
+        return original_forward(observations)
+
+    monkeypatch.setattr(
+        model.recognition,
+        "forward",
+        tracked_forward,
+    )
+
+    log_component, log_latent = model.log_posterior_terms(
+        batch,
+        latent_vectors,
+        component_indices,
+    )
+
+    assert forward_calls == 1
+    assert log_component.shape == (batch.shape[0],)
+    assert log_latent.shape == (batch.shape[0],)

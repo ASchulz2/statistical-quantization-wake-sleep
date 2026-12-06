@@ -86,8 +86,38 @@ class ValidationMetrics:
     ] = ()
     recognition_global_mean_vector: tuple[float, ...] = ()
 
+    # Recognition-to-codebook distribution mismatch.
+    recognition_soft_commitment_mse_per_dimension: float | None = None
+    recognition_soft_commitment_contribution_by_component: tuple[
+        float, ...
+    ] = ()
+
+    recognition_conditional_gaussian_kl_nats: float | None = None
+    recognition_conditional_gaussian_kl_nats_per_dimension: float | None = None
+    recognition_conditional_gaussian_kl_contribution_by_component: tuple[
+        float, ...
+    ] = ()
+
+    # Decomposition of conditional Gaussian KL.
+    recognition_conditional_gaussian_kl_mean_nats: float | None = None
+    recognition_conditional_gaussian_kl_variance_nats: float | None = None
+
+    recognition_conditional_gaussian_kl_mean_nats_per_dimension: (
+        float | None
+    ) = None
+    recognition_conditional_gaussian_kl_variance_nats_per_dimension: (
+        float | None
+    ) = None
+
+    recognition_conditional_gaussian_kl_mean_contribution_by_component: (
+        tuple[float, ...]
+    ) = ()
+    recognition_conditional_gaussian_kl_variance_contribution_by_component: (
+        tuple[float, ...]
+    ) = ()
+
     def __post_init__(self) -> None:
-        """Derive new diagnostics when loading older validation histories."""
+        """Derive information metrics when loading older validation histories."""
         if self.mutual_information_x_k_nats is None:
             mutual_information = max(
                 0.0,
@@ -124,7 +154,11 @@ class ValidationMetrics:
             )
 
 
-def _prepare_observations(batch: object, observation_dim: int, device: torch.device) -> Tensor:
+def _prepare_observations(
+    batch: object,
+    observation_dim: int,
+    device: torch.device,
+) -> Tensor:
     """Extract, flatten, and transfer observations from a loader batch."""
     if isinstance(batch, Tensor):
         observations = batch
@@ -146,7 +180,10 @@ def _prepare_observations(batch: object, observation_dim: int, device: torch.dev
     if observations.shape[0] == 0:
         raise ValueError("Observation batches must not be empty.")
 
-    observations = observations.to(device=device, dtype=torch.float32)
+    observations = observations.to(
+        device=device,
+        dtype=torch.float32,
+    )
     observations = observations.flatten(start_dim=1)
 
     if observations.shape[1] != observation_dim:
@@ -161,6 +198,7 @@ def _prepare_observations(batch: object, observation_dim: int, device: torch.dev
 def _entropy(probabilities: Tensor) -> Tensor:
     """Calculate categorical entropy in nats along the last dimension."""
     tiny = torch.finfo(probabilities.dtype).tiny
+
     return -(
         probabilities * probabilities.clamp_min(tiny).log()
     ).sum(dim=-1)
@@ -179,8 +217,14 @@ def evaluate_model(
     """Evaluate validation diagnostics without modifying model parameters.
 
     Validation Wake loss and reconstruction NLL use Monte Carlo samples
-    from q_phi(k, z | x). Categorical posterior and prior diagnostics are
-    calculated directly from their probability distributions.
+    from q_phi(k, z | x).
+
+    Categorical, variance, commitment, and Gaussian KL diagnostics are
+    calculated directly from the recognition distributions.
+
+    The conditional Gaussian KL is decomposed into:
+        - a variance-normalized mean mismatch;
+        - a covariance mismatch.
 
     The model's original training/evaluation mode is restored afterward.
     """
@@ -194,10 +238,14 @@ def evaluate_model(
         or not isinstance(num_posterior_samples, int)
         or num_posterior_samples <= 0
     ):
-        raise ValueError("num_posterior_samples must be a positive integer.")
+        raise ValueError(
+            "num_posterior_samples must be a positive integer."
+        )
+
     if wake_codebook_estimator not in ("sampled", "analytic", "disabled"):
         raise ValueError(
-            "wake_codebook_estimator must be 'sampled', 'analytic', or 'disabled'."
+            "wake_codebook_estimator must be "
+            "'sampled', 'analytic', or 'disabled'."
         )
 
     model_parameter = next(model.parameters(), None)
@@ -206,15 +254,20 @@ def evaluate_model(
 
     model_device = model_parameter.device
     evaluation_device = (
-    model_device if device is None else torch.device(device)
-)
+        model_device if device is None else torch.device(device)
+    )
 
     if evaluation_device.type == "cuda":
         if not torch.cuda.is_available():
-            raise RuntimeError("CUDA evaluation was requested but CUDA is unavailable.")
+            raise RuntimeError(
+                "CUDA evaluation was requested but CUDA is unavailable."
+            )
 
         if evaluation_device.index is None:
-            evaluation_device = torch.device("cuda", torch.cuda.current_device())
+            evaluation_device = torch.device(
+                "cuda",
+                torch.cuda.current_device(),
+            )
 
     if evaluation_device != model_device:
         raise ValueError(
@@ -226,15 +279,29 @@ def evaluate_model(
     generator.manual_seed(seed)
 
     num_components = model.generative.num_components
+    latent_dim = model.generative.latent_dim
     observation_dim = model.generative.observation_dim
 
+    codebook = model.generative.codebook
+
+    # The codebook is a fixed reference distribution during evaluation.
+    codebook_means = codebook.means.detach().to(
+        device=evaluation_device,
+        dtype=torch.float64,
+    )
+    codebook_variances = codebook.variances.detach().to(
+        device=evaluation_device,
+        dtype=torch.float64,
+    )
+    codebook_log_variances = codebook_variances.log()
+
+    # Running scalar metrics.
     total_wake_loss = 0.0
     total_reconstruction_nll = 0.0
     total_posterior_entropy = 0.0
 
-    latent_dim = model.generative.latent_dim
-
-    posterior_component_mass = torch.zeros(
+    # Running categorical and Gaussian sufficient statistics.
+    posterior_probability_sum = torch.zeros(
         num_components,
         device=evaluation_device,
         dtype=torch.float64,
@@ -255,15 +322,25 @@ def evaluate_model(
         posterior_first_moment
     )
 
-    posterior_probability_sum = torch.zeros(
-        num_components,
-        device=evaluation_device,
-        dtype=torch.float64,
-    )
     hard_component_counts = torch.zeros(
         num_components,
         device=evaluation_device,
         dtype=torch.long,
+    )
+
+    # Running recognition-to-codebook mismatch contributions.
+    soft_commitment_component_sum = torch.zeros(
+        num_components,
+        device=evaluation_device,
+        dtype=torch.float64,
+    )
+
+    conditional_gaussian_kl_mean_component_sum = torch.zeros_like(
+        soft_commitment_component_sum
+    )
+
+    conditional_gaussian_kl_variance_component_sum = torch.zeros_like(
+        soft_commitment_component_sum
     )
 
     num_samples = 0
@@ -286,14 +363,77 @@ def evaluate_model(
                     model.recognition(observations)
                 )
 
-                component_probabilities = torch.softmax(logits, dim=-1).to(
-                    dtype=torch.float64
-                )
+                component_probabilities = torch.softmax(
+                    logits,
+                    dim=-1,
+                ).to(dtype=torch.float64)
 
                 means = posterior_means.to(dtype=torch.float64)
                 variances = posterior_variances.to(dtype=torch.float64)
 
-                posterior_component_mass += component_probabilities.sum(dim=0)
+                # -------------------------------------------------
+                # Recognition-to-codebook distribution mismatch
+                # -------------------------------------------------
+                mean_difference = (
+                    means - codebook_means.unsqueeze(0)
+                )
+
+                codebook_variance = codebook_variances.unsqueeze(0)
+                codebook_log_variance = codebook_log_variances.unsqueeze(0)
+
+                # Soft commitment: squared mean mismatch averaged over
+                # latent dimensions.
+                commitment_per_component = (
+                    mean_difference.square().mean(dim=-1)
+                )
+
+                soft_commitment_component_sum += (
+                    component_probabilities * commitment_per_component
+                ).sum(dim=0)
+
+                # Analytic diagonal-Gaussian KL:
+                #
+                # KL(q || p) = KL_mean + KL_variance
+                #
+                # Mean contribution:
+                # 0.5 * sum_j (m_j - mu_j)^2 / s_j
+                kl_mean_per_component = 0.5 * (
+                    mean_difference.square() / codebook_variance
+                ).sum(dim=-1)
+
+                # Variance contribution:
+                # 0.5 * sum_j [log(s_j / v_j) + v_j / s_j - 1]
+                variance_ratio = variances / codebook_variance
+
+                variance_kl_per_dimension = 0.5 * (
+                    codebook_log_variance
+                    - variances.log()
+                    + variance_ratio
+                    - 1.0
+                )
+
+                # The exact scalar variance KL is nonnegative.
+                # Clamping only protects against tiny negative roundoff.
+                kl_variance_per_component = (
+                    variance_kl_per_dimension
+                    .clamp_min(0.0)
+                    .sum(dim=-1)
+                )
+
+                conditional_gaussian_kl_mean_component_sum += (
+                    component_probabilities * kl_mean_per_component
+                ).sum(dim=0)
+
+                conditional_gaussian_kl_variance_component_sum += (
+                    component_probabilities * kl_variance_per_component
+                ).sum(dim=0)
+
+                # -------------------------------------------------
+                # Posterior sufficient statistics
+                # -------------------------------------------------
+                posterior_probability_sum += component_probabilities.sum(
+                    dim=0
+                )
 
                 posterior_first_moment += (
                     component_probabilities.unsqueeze(-1) * means
@@ -307,20 +447,20 @@ def evaluate_model(
                     component_probabilities.unsqueeze(-1) * variances
                 ).sum(dim=0)
 
-                posterior_probability_sum += component_probabilities.sum(
-                    dim=0
-                ).to(dtype=torch.float64)
-
-                posterior_entropy = _entropy(component_probabilities)
-                total_posterior_entropy += posterior_entropy.sum().item()
+                total_posterior_entropy += _entropy(
+                    component_probabilities
+                ).sum().item()
 
                 assignments = component_probabilities.argmax(dim=-1)
+
                 hard_component_counts += torch.bincount(
                     assignments,
                     minlength=num_components,
                 )
 
-                # Monte Carlo estimate of Wake loss and reconstruction NLL.
+                # -------------------------------------------------
+                # Monte Carlo Wake loss and reconstruction NLL
+                # -------------------------------------------------
                 for _ in range(num_posterior_samples):
                     component_indices, latent_vectors = (
                         model.recognition.sample_from_parameters(
@@ -342,24 +482,32 @@ def evaluate_model(
                             latent_vectors,
                             component_indices,
                         )
-
                     else:
-                        # Both analytic and disabled estimators retain the categorical prior.
+                        # Both analytic and disabled estimators retain
+                        # the categorical prior.
                         wake_log_prob = (
-                            model.generative.codebook.log_prior(component_indices)
+                            codebook.log_prior(component_indices)
                             + log_observation
                         )
 
                         if wake_codebook_estimator == "analytic":
-                            wake_log_prob = wake_log_prob + expected_codebook_log_prob(
-                                model.generative.codebook,
-                                torch.softmax(logits, dim=-1),
-                                posterior_means,
-                                posterior_variances,
+                            expected_log_codebook = (
+                                expected_codebook_log_prob(
+                                    codebook,
+                                    torch.softmax(logits, dim=-1),
+                                    posterior_means,
+                                    posterior_variances,
+                                )
+                            )
+
+                            wake_log_prob = (
+                                wake_log_prob + expected_log_codebook
                             )
 
                     total_wake_loss += -wake_log_prob.sum().item()
-                    total_reconstruction_nll += -log_observation.sum().item()
+                    total_reconstruction_nll += (
+                        -log_observation.sum().item()
+                    )
 
                 num_samples += batch_size
                 num_batches += 1
@@ -370,7 +518,13 @@ def evaluate_model(
     if num_batches == 0:
         raise ValueError("data_loader produced no batches.")
 
-    safe_mass = posterior_component_mass.clamp_min(
+    # -------------------------------------------------------------
+    # Aggregate posterior probabilities and component-conditioned
+    # recognition moments
+    # -------------------------------------------------------------
+    aggregate_posterior = posterior_probability_sum / num_samples
+
+    safe_mass = posterior_probability_sum.clamp_min(
         torch.finfo(torch.float64).tiny
     ).unsqueeze(-1)
 
@@ -395,11 +549,9 @@ def evaluate_model(
     between_by_component = between_variance.mean(dim=-1)
     total_by_component = total_posterior_variance.mean(dim=-1)
 
-    aggregate_posterior = (
-        posterior_probability_sum / num_samples
-    ).to(dtype=torch.float64)
-
-    # Posterior-mass-weighted within- and between-observation terms.
+    # -------------------------------------------------------------
+    # Posterior-mass-weighted law of total variance
+    # -------------------------------------------------------------
     posterior_weighted_within = (
         aggregate_posterior * within_by_component
     ).sum()
@@ -408,15 +560,14 @@ def evaluate_model(
         aggregate_posterior * between_by_component
     ).sum()
 
-    # Global mean of the recognition posterior under p_data(x) q_phi(k|x).
     recognition_global_mean = (
         aggregate_posterior.unsqueeze(-1)
         * posterior_component_means
     ).sum(dim=0)
 
-    # Variance between aggregate component-conditioned means.
     between_component_variance_by_component = (
-        posterior_component_means - recognition_global_mean.unsqueeze(0)
+        posterior_component_means
+        - recognition_global_mean.unsqueeze(0)
     ).square().mean(dim=-1)
 
     posterior_weighted_between_components = (
@@ -424,7 +575,6 @@ def evaluate_model(
         * between_component_variance_by_component
     ).sum()
 
-    # Complete law-of-total-variance decomposition.
     posterior_weighted_conditional_variance = (
         posterior_weighted_within
         + posterior_weighted_between_observations
@@ -435,45 +585,66 @@ def evaluate_model(
         + posterior_weighted_between_components
     )
 
+    # -------------------------------------------------------------
+    # Recognition and codebook scale diagnostics
+    # -------------------------------------------------------------
     recognition_mean_rms = torch.sqrt(
         posterior_squared_mean_moment.sum()
         / (num_samples * latent_dim)
     )
 
     codebook_mean_rms = (
-        model.generative.codebook.means.detach()
-        .double()
+        codebook.means.detach()
+        .to(dtype=torch.float64)
         .square()
         .mean()
         .sqrt()
     )
 
-    recognition_mean_rms = torch.sqrt(
-        posterior_squared_mean_moment.sum()
-        / (num_samples * latent_dim)
+    # -------------------------------------------------------------
+    # Recognition-to-codebook mismatch aggregates
+    # -------------------------------------------------------------
+    soft_commitment_by_component = (
+        soft_commitment_component_sum / num_samples
+    )
+    soft_commitment = soft_commitment_by_component.sum()
+
+    conditional_gaussian_kl_mean_by_component = (
+        conditional_gaussian_kl_mean_component_sum / num_samples
+    )
+    conditional_gaussian_kl_variance_by_component = (
+        conditional_gaussian_kl_variance_component_sum / num_samples
     )
 
-    codebook_mean_rms = (
-        model.generative.codebook.means.detach()
-        .double()
-        .square()
-        .mean()
-        .sqrt()
+    conditional_gaussian_kl_mean = (
+        conditional_gaussian_kl_mean_by_component.sum()
+    )
+    conditional_gaussian_kl_variance = (
+        conditional_gaussian_kl_variance_by_component.sum()
     )
 
-    aggregate_posterior = (
-        posterior_probability_sum / num_samples
-    ).to(dtype=torch.float64)
-
-    prior_logits = model.generative.codebook.logits.detach().to(
-        dtype=torch.float64
+    conditional_gaussian_kl_by_component = (
+        conditional_gaussian_kl_mean_by_component
+        + conditional_gaussian_kl_variance_by_component
     )
+
+    conditional_gaussian_kl = (
+        conditional_gaussian_kl_mean
+        + conditional_gaussian_kl_variance
+    )
+
+    # -------------------------------------------------------------
+    # Categorical information diagnostics
+    # -------------------------------------------------------------
+    prior_logits = codebook.logits.detach().to(dtype=torch.float64)
     prior_probabilities = torch.softmax(prior_logits, dim=0)
 
     aggregate_entropy = _entropy(aggregate_posterior)
     prior_entropy = _entropy(prior_probabilities)
 
-    mean_posterior_entropy = total_posterior_entropy / num_samples
+    mean_posterior_entropy = (
+        total_posterior_entropy / num_samples
+    )
 
     # I_q(X; K) = H(q_bar(K)) - E_x[H(q(K | x))]
     mutual_information = (
@@ -486,54 +657,63 @@ def evaluate_model(
     aggregate_posterior_prior_kl = (
         aggregate_posterior
         * (
-            torch.log(aggregate_posterior.clamp_min(tiny))
-            - torch.log(prior_probabilities.clamp_min(tiny))
+            aggregate_posterior.clamp_min(tiny).log()
+            - prior_probabilities.clamp_min(tiny).log()
         )
     ).sum().clamp_min(0.0)
 
+    # -------------------------------------------------------------
+    # Final scalar metrics
+    # -------------------------------------------------------------
     hard_components_used = int(
         (hard_component_counts > 0).sum().item()
     )
 
-    variances = model.generative.codebook.variances.detach()
+    codebook_variances = codebook.variances.detach()
 
-    total_posterior_samples = num_samples * num_posterior_samples
+    total_posterior_samples = (
+        num_samples * num_posterior_samples
+    )
 
     return ValidationMetrics(
         num_samples=num_samples,
         num_batches=num_batches,
         posterior_samples_per_observation=num_posterior_samples,
-        validation_wake_loss=total_wake_loss / total_posterior_samples,
+        validation_wake_loss=(
+            total_wake_loss / total_posterior_samples
+        ),
         reconstruction_nll=(
             total_reconstruction_nll / total_posterior_samples
         ),
-        mean_posterior_entropy_nats=(
-            total_posterior_entropy / num_samples
-        ),
+        mean_posterior_entropy_nats=mean_posterior_entropy,
         aggregate_posterior_entropy_nats=aggregate_entropy.item(),
         aggregate_posterior_perplexity=aggregate_entropy.exp().item(),
         hard_components_used=hard_components_used,
-        hard_component_utilization=hard_components_used / num_components,
+        hard_component_utilization=(
+            hard_components_used / num_components
+        ),
         hard_component_counts=tuple(
-            int(value) for value in hard_component_counts.cpu().tolist()
+            int(value)
+            for value in hard_component_counts.cpu().tolist()
         ),
         aggregate_posterior_probs=tuple(
-            float(value) for value in aggregate_posterior.cpu().tolist()
+            float(value)
+            for value in aggregate_posterior.cpu().tolist()
         ),
         prior_entropy_nats=prior_entropy.item(),
         prior_perplexity=prior_entropy.exp().item(),
         prior_probs=tuple(
-            float(value) for value in prior_probabilities.cpu().tolist()
+            float(value)
+            for value in prior_probabilities.cpu().tolist()
         ),
-        codebook_variance_min=variances.min().item(),
-        codebook_variance_mean=variances.mean().item(),
-        codebook_variance_max=variances.max().item(),
+        codebook_variance_min=codebook_variances.min().item(),
+        codebook_variance_mean=codebook_variances.mean().item(),
+        codebook_variance_max=codebook_variances.max().item(),
         mutual_information_x_k_nats=mutual_information.item(),
         aggregate_posterior_prior_kl_nats=(
             aggregate_posterior_prior_kl.item()
         ),
         recognition_posterior_mean_rms=recognition_mean_rms.item(),
-
         recognition_within_component_variance_mean=(
             within_variance.mean().item()
         ),
@@ -543,6 +723,19 @@ def evaluate_model(
         recognition_total_posterior_variance_mean=(
             total_posterior_variance.mean().item()
         ),
+        recognition_within_component_variance_by_component=tuple(
+            float(value)
+            for value in within_by_component.cpu().tolist()
+        ),
+        recognition_between_observation_variance_by_component=tuple(
+            float(value)
+            for value in between_by_component.cpu().tolist()
+        ),
+        recognition_total_posterior_variance_by_component=tuple(
+            float(value)
+            for value in total_by_component.cpu().tolist()
+        ),
+        codebook_mean_rms=codebook_mean_rms.item(),
         recognition_posterior_weighted_within_component_variance_mean=(
             posterior_weighted_within.item()
         ),
@@ -566,18 +759,53 @@ def evaluate_model(
             float(value)
             for value in recognition_global_mean.cpu().tolist()
         ),
-        recognition_within_component_variance_by_component=tuple(
-            float(value)
-            for value in within_by_component.cpu().tolist()
+        recognition_soft_commitment_mse_per_dimension=(
+            soft_commitment.item()
         ),
-        recognition_between_observation_variance_by_component=tuple(
+        recognition_soft_commitment_contribution_by_component=tuple(
             float(value)
-            for value in between_by_component.cpu().tolist()
+            for value in soft_commitment_by_component.cpu().tolist()
         ),
-        recognition_total_posterior_variance_by_component=tuple(
+        recognition_conditional_gaussian_kl_nats=(
+            conditional_gaussian_kl.item()
+        ),
+        recognition_conditional_gaussian_kl_nats_per_dimension=(
+            conditional_gaussian_kl.div(latent_dim).item()
+        ),
+        recognition_conditional_gaussian_kl_contribution_by_component=tuple(
             float(value)
-            for value in total_by_component.cpu().tolist()
+            for value in conditional_gaussian_kl_by_component.cpu().tolist()
         ),
-
-        codebook_mean_rms=codebook_mean_rms.item(),
+        recognition_conditional_gaussian_kl_mean_nats=(
+            conditional_gaussian_kl_mean.item()
+        ),
+        recognition_conditional_gaussian_kl_variance_nats=(
+            conditional_gaussian_kl_variance.item()
+        ),
+        recognition_conditional_gaussian_kl_mean_nats_per_dimension=(
+            conditional_gaussian_kl_mean.div(latent_dim).item()
+        ),
+        recognition_conditional_gaussian_kl_variance_nats_per_dimension=(
+            conditional_gaussian_kl_variance.div(latent_dim).item()
+        ),
+        recognition_conditional_gaussian_kl_mean_contribution_by_component=(
+            tuple(
+                float(value)
+                for value in (
+                    conditional_gaussian_kl_mean_by_component
+                    .cpu()
+                    .tolist()
+                )
+            )
+        ),
+        recognition_conditional_gaussian_kl_variance_contribution_by_component=(
+            tuple(
+                float(value)
+                for value in (
+                    conditional_gaussian_kl_variance_by_component
+                    .cpu()
+                    .tolist()
+                )
+            )
+        ),
     )
