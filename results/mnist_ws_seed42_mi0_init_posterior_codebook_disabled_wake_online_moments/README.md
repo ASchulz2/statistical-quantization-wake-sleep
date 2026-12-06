@@ -1,4 +1,3 @@
-@'
 # MNIST: MI-Zero Wake-Sleep with Disabled Wake Estimator
 
 ## Experiment configuration
@@ -76,4 +75,3 @@ should not be interpreted as evidence of general superiority.
 - `diagnostics/`: component-to-digit association tables.
 
 Model checkpoints are intentionally excluded from version control.
-'@ | Set-Content -Path "$destination\README.md" -Encoding UTF8
