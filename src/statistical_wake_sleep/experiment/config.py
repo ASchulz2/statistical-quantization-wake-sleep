@@ -199,6 +199,7 @@ class ExperimentOptions:
                     "This initialization requires a learned categorical prior."
                 )
 
+        if self.initialization == "stage2-checkpoint":
             if not math.isclose(
                 self.mutual_information_weight,
                 0.5,
