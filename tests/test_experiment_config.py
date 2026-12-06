@@ -90,3 +90,14 @@ def test_disabled_wake_estimator_is_valid():
 
     assert options.wake_codebook_estimator == "disabled"
     assert options.codebook_update == "online-moments"
+
+def test_posterior_codebook_initialization_allows_zero_training_mi():
+    options = ExperimentOptions(
+        initialization="posterior-codebook",
+        mutual_information_weight=0.0,
+        wake_codebook_estimator="disabled",
+        codebook_update="online-moments",
+    )
+
+    assert options.mutual_information_weight == 0.0
+    assert options.initialization == "posterior-codebook"
