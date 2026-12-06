@@ -305,6 +305,20 @@ def plot_experiment_history(
         float(record["validation"]["codebook_variance_max"])
         for record in records
     ]
+    variance_decomposition_fields = (
+        "recognition_posterior_weighted_within_component_variance_mean",
+        "recognition_posterior_weighted_between_observation_variance_mean",
+        "recognition_posterior_weighted_between_component_variance_mean",
+        "recognition_marginal_posterior_variance_mean",
+    )
+
+    has_variance_decomposition = all(
+        all(
+            record["validation"].get(field) is not None
+            for field in variance_decomposition_fields
+        )
+        for record in records
+    )
 
     num_components = len(
         records[-1]["validation"]["aggregate_posterior_probs"]
@@ -510,7 +524,55 @@ def plot_experiment_history(
     )
 
     # ---------------------------------------------------------
-    # 5. Final component assignments and probabilities
+    # 5. Posterior-mass-weighted variance decomposition
+    # ---------------------------------------------------------
+    if has_variance_decomposition:
+        variance_series = {
+            "Within-component W_q": (
+                "recognition_posterior_weighted_within_component_variance_mean"
+            ),
+            "Between-observation B_q": (
+                "recognition_posterior_weighted_between_observation_variance_mean"
+            ),
+            "Between-component C_q": (
+                "recognition_posterior_weighted_between_component_variance_mean"
+            ),
+            "Marginal posterior variance": (
+                "recognition_marginal_posterior_variance_mean"
+            ),
+        }
+
+        figure, axis = plt.subplots(figsize=(9, 6))
+
+        for label, field in variance_series.items():
+            values = [
+                float(record["validation"][field])
+                for record in records
+            ]
+
+            axis.plot(
+                epochs,
+                values,
+                marker="o",
+                label=label,
+            )
+
+        axis.set_xlabel("Epoch")
+        axis.set_ylabel("Variance per latent dimension")
+        axis.set_title("Posterior-mass-weighted latent variance decomposition")
+        axis.grid(True, alpha=0.3)
+        mark_best_epoch(axis)
+        axis.legend()
+
+        figure.tight_layout()
+
+        output_files["posterior_variance_decomposition"] = save_figure(
+            figure,
+            "posterior_variance_decomposition.png",
+        )
+
+    # ---------------------------------------------------------
+    # 6. Final component assignments and probabilities
     # ---------------------------------------------------------
     final_validation = records[-1]["validation"]
 

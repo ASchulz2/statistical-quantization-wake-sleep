@@ -356,6 +356,17 @@ def test_old_validation_metrics_can_be_loaded(model, observations):
     old_payload.pop("mutual_information_x_k_nats")
     old_payload.pop("aggregate_posterior_prior_kl_nats")
 
+    for field in (
+        "recognition_posterior_weighted_within_component_variance_mean",
+        "recognition_posterior_weighted_between_observation_variance_mean",
+        "recognition_posterior_weighted_between_component_variance_mean",
+        "recognition_posterior_weighted_conditional_variance_mean",
+        "recognition_marginal_posterior_variance_mean",
+        "recognition_component_mean_vectors",
+        "recognition_global_mean_vector",
+    ):
+        old_payload.pop(field)
+
     restored = evaluation_metrics.ValidationMetrics(**old_payload)
 
     assert restored.mutual_information_x_k_nats == pytest.approx(
@@ -365,6 +376,26 @@ def test_old_validation_metrics_can_be_loaded(model, observations):
     assert restored.aggregate_posterior_prior_kl_nats == pytest.approx(
         metrics.aggregate_posterior_prior_kl_nats,
     )
+
+    assert (
+        restored.recognition_posterior_weighted_within_component_variance_mean
+        is None
+    )
+    assert (
+        restored.recognition_posterior_weighted_between_observation_variance_mean
+        is None
+    )
+    assert (
+        restored.recognition_posterior_weighted_between_component_variance_mean
+        is None
+    )
+    assert (
+        restored.recognition_posterior_weighted_conditional_variance_mean
+        is None
+    )
+    assert restored.recognition_marginal_posterior_variance_mean is None
+    assert restored.recognition_component_mean_vectors == ()
+    assert restored.recognition_global_mean_vector == ()
 
 def test_posterior_variance_decomposition_matches_manual_calculation(
     model,
@@ -395,6 +426,43 @@ def test_posterior_variance_decomposition_matches_manual_calculation(
         ).clamp_min(0.0)
 
         total = within + between
+
+        aggregate = weights.mean(dim=0)
+
+        global_mean = (
+            aggregate.unsqueeze(-1) * posterior_mean
+        ).sum(dim=0)
+
+        within_q = (
+            aggregate * within.mean(dim=-1)
+        ).sum()
+
+        between_observations_q = (
+            aggregate * between.mean(dim=-1)
+        ).sum()
+
+        between_components_q = (
+            aggregate
+            * (posterior_mean - global_mean).square().mean(dim=-1)
+        ).sum()
+
+        conditional_variance_q = (
+            within_q + between_observations_q
+        )
+
+        marginal_variance_q = (
+            conditional_variance_q + between_components_q
+        )
+
+        # Independent calculation from the global second moment.
+        direct_marginal_variance = (
+            (
+                weights.unsqueeze(-1)
+                * (means.square() + variances)
+            ).sum()
+            / (observations.shape[0] * model.latent_dim)
+            - global_mean.square().mean()
+        )
 
         mean_rms = torch.sqrt(
             (
@@ -434,3 +502,49 @@ def test_posterior_variance_decomposition_matches_manual_calculation(
     ) / model.num_components == pytest.approx(within.mean(dim=-1).mean().item())
 
     assert metrics.codebook_mean_rms is not None
+
+    assert (
+        metrics.recognition_posterior_weighted_within_component_variance_mean
+        == pytest.approx(within_q.item(), rel=1e-6)
+    )
+
+    assert (
+        metrics.recognition_posterior_weighted_between_observation_variance_mean
+        == pytest.approx(between_observations_q.item(), rel=1e-6)
+    )
+
+    assert (
+        metrics.recognition_posterior_weighted_between_component_variance_mean
+        == pytest.approx(between_components_q.item(), rel=1e-6)
+    )
+
+    assert (
+        metrics.recognition_posterior_weighted_conditional_variance_mean
+        == pytest.approx(conditional_variance_q.item(), rel=1e-6)
+    )
+
+    assert (
+        metrics.recognition_marginal_posterior_variance_mean
+        == pytest.approx(marginal_variance_q.item(), rel=1e-6)
+    )
+
+    assert marginal_variance_q.item() == pytest.approx(
+        direct_marginal_variance.item(),
+        rel=1e-6,
+    )
+
+    torch.testing.assert_close(
+        torch.tensor(
+            metrics.recognition_component_mean_vectors,
+            dtype=torch.float64,
+        ),
+        posterior_mean,
+    )
+
+    torch.testing.assert_close(
+        torch.tensor(
+            metrics.recognition_global_mean_vector,
+            dtype=torch.float64,
+        ),
+        global_mean,
+    )

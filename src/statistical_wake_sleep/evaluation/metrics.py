@@ -65,6 +65,27 @@ class ValidationMetrics:
 
     codebook_mean_rms: float | None = None
 
+    # Posterior-mass-weighted variance decomposition.
+    recognition_posterior_weighted_within_component_variance_mean: (
+        float | None
+    ) = None
+    recognition_posterior_weighted_between_observation_variance_mean: (
+        float | None
+    ) = None
+    recognition_posterior_weighted_between_component_variance_mean: (
+        float | None
+    ) = None
+    recognition_posterior_weighted_conditional_variance_mean: (
+        float | None
+    ) = None
+    recognition_marginal_posterior_variance_mean: float | None = None
+
+    # Aggregate recognition means, ordered by component and latent dimension.
+    recognition_component_mean_vectors: tuple[
+        tuple[float, ...], ...
+    ] = ()
+    recognition_global_mean_vector: tuple[float, ...] = ()
+
     def __post_init__(self) -> None:
         """Derive new diagnostics when loading older validation histories."""
         if self.mutual_information_x_k_nats is None:
@@ -374,6 +395,59 @@ def evaluate_model(
     between_by_component = between_variance.mean(dim=-1)
     total_by_component = total_posterior_variance.mean(dim=-1)
 
+    aggregate_posterior = (
+        posterior_probability_sum / num_samples
+    ).to(dtype=torch.float64)
+
+    # Posterior-mass-weighted within- and between-observation terms.
+    posterior_weighted_within = (
+        aggregate_posterior * within_by_component
+    ).sum()
+
+    posterior_weighted_between_observations = (
+        aggregate_posterior * between_by_component
+    ).sum()
+
+    # Global mean of the recognition posterior under p_data(x) q_phi(k|x).
+    recognition_global_mean = (
+        aggregate_posterior.unsqueeze(-1)
+        * posterior_component_means
+    ).sum(dim=0)
+
+    # Variance between aggregate component-conditioned means.
+    between_component_variance_by_component = (
+        posterior_component_means - recognition_global_mean.unsqueeze(0)
+    ).square().mean(dim=-1)
+
+    posterior_weighted_between_components = (
+        aggregate_posterior
+        * between_component_variance_by_component
+    ).sum()
+
+    # Complete law-of-total-variance decomposition.
+    posterior_weighted_conditional_variance = (
+        posterior_weighted_within
+        + posterior_weighted_between_observations
+    )
+
+    marginal_posterior_variance = (
+        posterior_weighted_conditional_variance
+        + posterior_weighted_between_components
+    )
+
+    recognition_mean_rms = torch.sqrt(
+        posterior_squared_mean_moment.sum()
+        / (num_samples * latent_dim)
+    )
+
+    codebook_mean_rms = (
+        model.generative.codebook.means.detach()
+        .double()
+        .square()
+        .mean()
+        .sqrt()
+    )
+
     recognition_mean_rms = torch.sqrt(
         posterior_squared_mean_moment.sum()
         / (num_samples * latent_dim)
@@ -469,7 +543,29 @@ def evaluate_model(
         recognition_total_posterior_variance_mean=(
             total_posterior_variance.mean().item()
         ),
-
+        recognition_posterior_weighted_within_component_variance_mean=(
+            posterior_weighted_within.item()
+        ),
+        recognition_posterior_weighted_between_observation_variance_mean=(
+            posterior_weighted_between_observations.item()
+        ),
+        recognition_posterior_weighted_between_component_variance_mean=(
+            posterior_weighted_between_components.item()
+        ),
+        recognition_posterior_weighted_conditional_variance_mean=(
+            posterior_weighted_conditional_variance.item()
+        ),
+        recognition_marginal_posterior_variance_mean=(
+            marginal_posterior_variance.item()
+        ),
+        recognition_component_mean_vectors=tuple(
+            tuple(float(value) for value in row)
+            for row in posterior_component_means.cpu().tolist()
+        ),
+        recognition_global_mean_vector=tuple(
+            float(value)
+            for value in recognition_global_mean.cpu().tolist()
+        ),
         recognition_within_component_variance_by_component=tuple(
             float(value)
             for value in within_by_component.cpu().tolist()
