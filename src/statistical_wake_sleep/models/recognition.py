@@ -167,9 +167,17 @@ class RecognitionModel(nn.Module):
         self,
         x: torch.Tensor,
         component_indices: torch.Tensor | int,
+        *,
+        posterior_parameters: tuple[
+            torch.Tensor, torch.Tensor, torch.Tensor
+        ] | None = None,
     ) -> torch.Tensor:
         """Evaluate log q_phi(k | x) for selected components."""
-        logits, _, _ = self.forward(x)
+        logits, _, _ = (
+            self.forward(x)
+            if posterior_parameters is None
+            else posterior_parameters
+        )
 
         indices = torch.as_tensor(
             component_indices,
@@ -367,6 +375,10 @@ class RecognitionModel(nn.Module):
         self,
         x: torch.Tensor,
         z: torch.Tensor,
+        *,
+        posterior_parameters: tuple[
+            torch.Tensor, torch.Tensor, torch.Tensor
+        ] | None = None,
     ) -> torch.Tensor:
         """Evaluate log q_phi(z | x, k) for all components.
 
@@ -377,7 +389,11 @@ class RecognitionModel(nn.Module):
         Returns:
             Log densities with shape (..., M).
         """
-        _, means, variances = self.forward(x)
+        _, means, variances = (
+            self.forward(x)
+            if posterior_parameters is None
+            else posterior_parameters
+        )
 
         expected_shape = (*x.shape[:-1], self.latent_dim)
         if z.shape != expected_shape:
@@ -401,9 +417,17 @@ class RecognitionModel(nn.Module):
         x: torch.Tensor,
         z: torch.Tensor,
         component_indices: torch.Tensor,
+        *,
+        posterior_parameters: tuple[
+            torch.Tensor, torch.Tensor, torch.Tensor
+        ] | None = None,
     ) -> torch.Tensor:
         """Evaluate log q_phi(z | x, k) for selected components."""
-        all_log_probs = self.component_log_probs(x, z)
+        all_log_probs = self.component_log_probs(
+            x,
+            z,
+            posterior_parameters=posterior_parameters,
+        )
 
         indices = torch.as_tensor(
             component_indices,

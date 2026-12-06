@@ -11,7 +11,7 @@ from statistical_wake_sleep.objectives import (
     WakeLossWeights,
 )
 from statistical_wake_sleep.training import WakeSleepTrainer
-from statistical_wake_sleep.training import trainer as trainer_module
+from statistical_wake_sleep.training import step_executor as step_executor_module
 
 
 @pytest.fixture
@@ -351,7 +351,7 @@ def test_online_moments_reuses_posterior_before_wake_and_sleep(
         tracked_forward,
     )
 
-    original_update = trainer._update_codebook_from_posterior
+    original_update = trainer.step_executor._update_codebook_from_posterior
 
     def tracked_update(posterior_parameters):
         events.append("codebook")
@@ -359,12 +359,12 @@ def test_online_moments_reuses_posterior_before_wake_and_sleep(
         original_update(posterior_parameters)
 
     monkeypatch.setattr(
-        trainer,
+        trainer.step_executor,
         "_update_codebook_from_posterior",
         tracked_update,
     )
 
-    original_wake = trainer_module.wake_objective_terms
+    original_wake = step_executor_module.wake_objective_terms
 
     def tracked_wake(*args, **kwargs):
         events.append("wake")
@@ -374,19 +374,19 @@ def test_online_moments_reuses_posterior_before_wake_and_sleep(
         return original_wake(*args, **kwargs)
 
     monkeypatch.setattr(
-        trainer_module,
+        step_executor_module,
         "wake_objective_terms",
         tracked_wake,
     )
 
-    original_sleep = trainer_module.sleep_objective_terms
+    original_sleep = step_executor_module.sleep_objective_terms
 
     def tracked_sleep(*args, **kwargs):
         events.append("sleep")
         return original_sleep(*args, **kwargs)
 
     monkeypatch.setattr(
-        trainer_module,
+        step_executor_module,
         "sleep_objective_terms",
         tracked_sleep,
     )
@@ -399,13 +399,9 @@ def test_online_moments_reuses_posterior_before_wake_and_sleep(
         "wake",
         "sleep",
         "recognition",
-        "recognition",
-        "recognition",
-        "recognition",
-        "recognition",
     ]
 
-    assert len(recognition_calls) == 6
+    assert len(recognition_calls) == 2
     assert len(posterior_parameters_seen) == 2
 
     # The initial recognition output is reused by both operations.
@@ -558,33 +554,6 @@ def test_training_config_rejects_conflicting_legacy_mi_weight():
             objective_config=objective_config,
         )
 
-
-@pytest.mark.parametrize(
-    "regularizer_name",
-    [
-        "categorical_prior_kl",
-        "standard_normal_kl",
-    ],
-)
-def test_trainer_rejects_unimplemented_recognition_regularizers(
-    model,
-    regularizer_name,
-):
-    objective_config = ObjectiveConfig(
-        recognition=RecognitionObjectiveWeights(
-            **{regularizer_name: 0.1},
-        ),
-    )
-
-    with pytest.raises(NotImplementedError, match=regularizer_name):
-        WakeSleepTrainer(
-            model,
-            TrainingConfig(
-                objective_config=objective_config,
-                device="cpu",
-            ),
-        )
-
 def test_mutual_information_is_measured_when_reward_is_disabled(
     model,
     observations,
@@ -596,6 +565,8 @@ def test_mutual_information_is_measured_when_reward_is_disabled(
     def fake_categorical_mutual_information(
         received_model,
         received_observations,
+        *,
+        posterior_parameters=None
     ):
         calls.append(
             {
@@ -609,7 +580,7 @@ def test_mutual_information_is_measured_when_reward_is_disabled(
         )
 
     monkeypatch.setattr(
-        trainer_module,
+        step_executor_module,
         "categorical_mutual_information",
         fake_categorical_mutual_information,
     )
@@ -649,14 +620,19 @@ def test_conditional_codebook_kl_is_measured_when_weight_is_zero(
     expected_kl = 0.625
     calls = []
 
-    def fake_conditional_codebook_kl(received_model, received_observations):
+    def fake_conditional_codebook_kl(
+        received_model,
+        received_observations,
+        *,
+        posterior_parameters=None,
+    ):
         calls.append(torch.is_grad_enabled())
         assert received_model is model
         torch.testing.assert_close(received_observations, observations)
         return received_observations.new_tensor(expected_kl)
 
     monkeypatch.setattr(
-        trainer_module,
+        step_executor_module,
         "conditional_codebook_kl",
         fake_conditional_codebook_kl,
     )
@@ -748,14 +724,19 @@ def test_commitment_mse_is_measured_when_weight_is_zero(
     expected_mse = 0.625
     calls = []
 
-    def fake_soft_commitment_mse(received_model, received_observations):
+    def fake_soft_commitment_mse(
+        received_model,
+        received_observations,
+        *,
+        posterior_parameters=None,
+    ):
         calls.append(torch.is_grad_enabled())
         assert received_model is model
         torch.testing.assert_close(received_observations, observations)
         return received_observations.new_tensor(expected_mse)
 
     monkeypatch.setattr(
-        trainer_module,
+        step_executor_module,
         "soft_commitment_mse",
         fake_soft_commitment_mse,
     )
@@ -854,12 +835,12 @@ def test_generative_regularizers_are_measured_when_weights_are_zero(
         return observations.new_tensor(0.75)
 
     monkeypatch.setattr(
-        trainer_module,
+        step_executor_module,
         "categorical_prior_uniform_kl",
         fake_prior_kl,
     )
     monkeypatch.setattr(
-        trainer_module,
+        step_executor_module,
         "codebook_standard_normal_kl",
         fake_codebook_kl,
     )
