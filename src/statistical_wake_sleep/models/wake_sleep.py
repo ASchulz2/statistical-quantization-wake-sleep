@@ -6,6 +6,7 @@ import torch
 from torch import nn
 
 from .generative import GenerativeModel
+from .networks import ActivationName, BiasInitName, WeightInitName
 from .recognition import RecognitionModel
 
 
@@ -36,6 +37,25 @@ class WakeSleepModel(nn.Module):
         decoder_hidden_dims: tuple[int, ...] = (256, 512),
         recognition_hidden_dims: tuple[int, ...] = (512, 256),
         learnable_prior: bool = True,
+        # Recognition network
+        recognition_activation: ActivationName = "relu",
+        recognition_weight_init: WeightInitName = "default",
+        recognition_bias_init: BiasInitName = "default",
+        recognition_bias_value: float = 0.0,
+        recognition_head_weight_init: WeightInitName = "default",
+        recognition_head_bias_init: BiasInitName = "default",
+        recognition_head_bias_value: float = 0.0,
+        recognition_negative_slope: float = 0.01,
+
+        # Generative decoder
+        decoder_activation: ActivationName = "relu",
+        decoder_weight_init: WeightInitName = "default",
+        decoder_bias_init: BiasInitName = "default",
+        decoder_bias_value: float = 0.0,
+        decoder_output_weight_init: WeightInitName = "default",
+        decoder_output_bias_init: BiasInitName = "default",
+        decoder_output_bias_value: float = 0.0,
+        decoder_negative_slope: float = 0.01,
     ) -> None:
         super().__init__()
 
@@ -47,6 +67,14 @@ class WakeSleepModel(nn.Module):
             codebook_initial_variance=codebook_initial_variance,
             decoder_hidden_dims=decoder_hidden_dims,
             learnable_prior=learnable_prior,
+            decoder_activation=decoder_activation,
+            decoder_weight_init=decoder_weight_init,
+            decoder_bias_init=decoder_bias_init,
+            decoder_bias_value=decoder_bias_value,
+            decoder_output_weight_init=decoder_output_weight_init,
+            decoder_output_bias_init=decoder_output_bias_init,
+            decoder_output_bias_value=decoder_output_bias_value,
+            decoder_negative_slope=decoder_negative_slope,
         )
 
         self.recognition = RecognitionModel(
@@ -56,6 +84,14 @@ class WakeSleepModel(nn.Module):
             hidden_dims=recognition_hidden_dims,
             variance_floor=recognition_variance_floor,
             initial_variance=recognition_initial_variance,
+            activation=recognition_activation,
+            weight_init=recognition_weight_init,
+            bias_init=recognition_bias_init,
+            bias_value=recognition_bias_value,
+            head_weight_init=recognition_head_weight_init,
+            head_bias_init=recognition_head_bias_init,
+            head_bias_value=recognition_head_bias_value,
+            negative_slope=recognition_negative_slope,
         )
 
         self.num_components = num_components

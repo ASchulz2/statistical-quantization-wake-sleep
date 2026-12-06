@@ -2,6 +2,7 @@ import math
 
 import pytest
 import torch
+from torch import nn
 
 from statistical_wake_sleep.models import RecognitionModel
 
@@ -263,3 +264,52 @@ def test_head_initialization_rejects_invalid_weight_std(model):
 
     with pytest.raises(ValueError, match="weight_std"):
         model.initialize_heads(weight_std=float("nan"))
+
+
+def test_configurable_encoder_and_head_initialization():
+    model = RecognitionModel(
+        observation_dim=12,
+        num_components=4,
+        latent_dim=2,
+        hidden_dims=(16, 8),
+        initial_variance=0.7,
+        activation="leaky_relu",
+        negative_slope=0.2,
+        weight_init="kaiming_normal",
+        bias_init="zeros",
+        head_weight_init="xavier_uniform",
+        head_bias_init="constant",
+        head_bias_value=0.15,
+    )
+
+    activations = [
+        layer
+        for layer in model.encoder
+        if isinstance(layer, nn.LeakyReLU)
+    ]
+
+    assert len(activations) == 2
+    assert all(layer.negative_slope == 0.2 for layer in activations)
+
+    encoder_linears = [
+        layer for layer in model.encoder if isinstance(layer, nn.Linear)
+    ]
+
+    for layer in encoder_linears:
+        assert torch.isfinite(layer.weight).all()
+        torch.testing.assert_close(layer.bias, torch.zeros_like(layer.bias))
+
+    for head in (model.component_head, model.mean_head):
+        torch.testing.assert_close(
+            head.bias,
+            torch.full_like(head.bias, 0.15),
+        )
+
+    # The special variance-head initialization must remain intact.
+    assert torch.count_nonzero(model.raw_variance_head.weight) == 0
+
+    _, _, variances = model(torch.rand(5, 12))
+    torch.testing.assert_close(
+        variances,
+        torch.full_like(variances, 0.7),
+    )

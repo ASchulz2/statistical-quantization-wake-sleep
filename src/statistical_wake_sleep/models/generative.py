@@ -8,6 +8,7 @@ from torch import nn
 
 from .codebook import StatisticalCodebook
 from .decoder import BernoulliDecoder
+from .networks import ActivationName, BiasInitName, WeightInitName
 
 
 class GenerativeModel(nn.Module):
@@ -22,6 +23,14 @@ class GenerativeModel(nn.Module):
         codebook_initial_variance: float = 1.0,
         decoder_hidden_dims: tuple[int, ...] = (256, 512),
         learnable_prior: bool = True,
+        decoder_activation: ActivationName = "relu",
+        decoder_weight_init: WeightInitName = "default",
+        decoder_bias_init: BiasInitName = "default",
+        decoder_bias_value: float = 0.0,
+        decoder_output_weight_init: WeightInitName = "default",
+        decoder_output_bias_init: BiasInitName = "default",
+        decoder_output_bias_value: float = 0.0,
+        decoder_negative_slope: float = 0.01,
     ) -> None:
         super().__init__()
 
@@ -37,6 +46,14 @@ class GenerativeModel(nn.Module):
             latent_dim=latent_dim,
             observation_dim=observation_dim,
             hidden_dims=decoder_hidden_dims,
+            activation=decoder_activation,
+            weight_init=decoder_weight_init,
+            bias_init=decoder_bias_init,
+            bias_value=decoder_bias_value,
+            output_weight_init=decoder_output_weight_init,
+            output_bias_init=decoder_output_bias_init,
+            output_bias_value=decoder_output_bias_value,
+            negative_slope=decoder_negative_slope,
         )
 
         self.num_components = num_components

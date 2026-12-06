@@ -209,3 +209,64 @@ def test_parse_arguments_accepts_independent_objective_weights():
     assert objective.recognition.commitment_mse == 0.2
     assert objective.generative_regularizers.categorical_prior_uniform_kl == 0.12
     assert objective.generative_regularizers.codebook_standard_normal_kl == 0.08
+
+def test_parse_arguments_accepts_learning_rate() -> None:
+    config = cli.parse_arguments(
+        [
+            "--learning-rate",
+            "0.0001",
+        ]
+    )
+
+    assert config.settings.learning_rate == 1e-4
+
+def test_parse_arguments_accepts_custom_architecture() -> None:
+    config = cli.parse_arguments(
+        [
+            "--learning-rate", "0.0001",
+            "--num-components", "64",
+            "--decoder-hidden-dims", "512", "256", "256",
+            "--recognition-hidden-dims", "256", "256", "512",
+        ]
+    )
+
+    assert config.settings.learning_rate == 1e-4
+    assert config.settings.num_components == 64
+    assert config.settings.decoder_hidden_dims == (512, 256, 256)
+    assert config.settings.recognition_hidden_dims == (256, 256, 512)
+
+def test_parse_arguments_accepts_network_initialization_settings():
+    config = cli.parse_arguments(
+        [
+            "--recognition-activation", "leaky_relu",
+            "--recognition-negative-slope", "0.2",
+            "--recognition-weight-init", "kaiming_normal",
+            "--recognition-bias-init", "zeros",
+            "--recognition-head-weight-init", "xavier_uniform",
+            "--recognition-head-bias-init", "constant",
+            "--recognition-head-bias-value", "0.15",
+            "--decoder-activation", "gelu",
+            "--decoder-weight-init", "xavier_normal",
+            "--decoder-bias-init", "zeros",
+            "--decoder-output-weight-init", "orthogonal",
+            "--decoder-output-bias-init", "constant",
+            "--decoder-output-bias-value", "0.15",
+        ]
+    )
+
+    settings = config.settings
+
+    assert settings.recognition_activation == "leaky_relu"
+    assert settings.recognition_negative_slope == 0.2
+    assert settings.recognition_weight_init == "kaiming_normal"
+    assert settings.recognition_bias_init == "zeros"
+    assert settings.recognition_head_weight_init == "xavier_uniform"
+    assert settings.recognition_head_bias_init == "constant"
+    assert settings.recognition_head_bias_value == 0.15
+
+    assert settings.decoder_activation == "gelu"
+    assert settings.decoder_weight_init == "xavier_normal"
+    assert settings.decoder_bias_init == "zeros"
+    assert settings.decoder_output_weight_init == "orthogonal"
+    assert settings.decoder_output_bias_init == "constant"
+    assert settings.decoder_output_bias_value == 0.15

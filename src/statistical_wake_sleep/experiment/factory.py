@@ -61,6 +61,24 @@ def _create_model(
         decoder_hidden_dims=settings.decoder_hidden_dims,
         recognition_hidden_dims=settings.recognition_hidden_dims,
         learnable_prior=options.learnable_prior,
+
+        recognition_activation=settings.recognition_activation,
+        recognition_weight_init=settings.recognition_weight_init,
+        recognition_bias_init=settings.recognition_bias_init,
+        recognition_bias_value=settings.recognition_bias_value,
+        recognition_negative_slope=settings.recognition_negative_slope,
+        recognition_head_weight_init=settings.recognition_head_weight_init,
+        recognition_head_bias_init=settings.recognition_head_bias_init,
+        recognition_head_bias_value=settings.recognition_head_bias_value,
+
+        decoder_activation=settings.decoder_activation,
+        decoder_weight_init=settings.decoder_weight_init,
+        decoder_bias_init=settings.decoder_bias_init,
+        decoder_bias_value=settings.decoder_bias_value,
+        decoder_negative_slope=settings.decoder_negative_slope,
+        decoder_output_weight_init=settings.decoder_output_weight_init,
+        decoder_output_bias_init=settings.decoder_output_bias_init,
+        decoder_output_bias_value=settings.decoder_output_bias_value,
     )
 
 
@@ -211,6 +229,26 @@ def _build_experiment_config(
         "learning_rate": settings.learning_rate,
         "decoder_hidden_dims": list(settings.decoder_hidden_dims),
         "recognition_hidden_dims": list(settings.recognition_hidden_dims),
+        "recognition_activation": settings.recognition_activation,
+        "recognition_weight_init": settings.recognition_weight_init,
+        "recognition_bias_init": settings.recognition_bias_init,
+        "recognition_bias_value": settings.recognition_bias_value,
+        "recognition_negative_slope": settings.recognition_negative_slope,
+        "recognition_head_weight_init": (
+            settings.recognition_head_weight_init
+        ),
+        "recognition_head_bias_init": settings.recognition_head_bias_init,
+        "recognition_head_bias_value": (
+            settings.recognition_head_bias_value
+        ),
+        "decoder_activation": settings.decoder_activation,
+        "decoder_weight_init": settings.decoder_weight_init,
+        "decoder_bias_init": settings.decoder_bias_init,
+        "decoder_bias_value": settings.decoder_bias_value,
+        "decoder_negative_slope": settings.decoder_negative_slope,
+        "decoder_output_weight_init": settings.decoder_output_weight_init,
+        "decoder_output_bias_init": settings.decoder_output_bias_init,
+        "decoder_output_bias_value": settings.decoder_output_bias_value,
         "num_posterior_samples": settings.num_posterior_samples,
         "device": str(trainer.device),
         "categorical_prior": options.categorical_prior,

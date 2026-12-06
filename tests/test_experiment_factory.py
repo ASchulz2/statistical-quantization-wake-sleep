@@ -4,6 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 import torch
+from torch import nn
 
 import statistical_wake_sleep.experiment.factory as factory
 from statistical_wake_sleep.experiment.config import (
@@ -281,3 +282,72 @@ def test_factory_wires_objective_config(monkeypatch):
             "codebook_standard_normal_kl": 0.0,
         },
     }
+
+def test_factory_forwards_network_settings_and_records_metadata(monkeypatch):
+    install_fake_data(monkeypatch)
+
+    settings = ExperimentSettings(
+        num_components=4,
+        latent_dim=2,
+        observation_dim=12,
+        decoder_hidden_dims=(8, 6),
+        recognition_hidden_dims=(8, 6),
+        recognition_activation="leaky_relu",
+        recognition_negative_slope=0.2,
+        recognition_weight_init="kaiming_normal",
+        recognition_bias_init="zeros",
+        recognition_head_weight_init="xavier_uniform",
+        recognition_head_bias_init="constant",
+        recognition_head_bias_value=0.15,
+        decoder_activation="gelu",
+        decoder_weight_init="xavier_normal",
+        decoder_bias_init="zeros",
+        decoder_output_weight_init="orthogonal",
+        decoder_output_bias_init="constant",
+        decoder_output_bias_value=0.15,
+    )
+
+    components = factory.create_experiment_components(
+        ExperimentOptions(initialization="random"),
+        settings,
+    )
+
+    recognition = components.model.recognition
+    decoder = components.model.generative.decoder
+
+    assert isinstance(recognition.encoder[1], nn.LeakyReLU)
+    assert recognition.encoder[1].negative_slope == 0.2
+    assert isinstance(decoder.network[1], nn.GELU)
+
+    for layer in (recognition.encoder[0], recognition.encoder[2]):
+        torch.testing.assert_close(
+            layer.bias,
+            torch.zeros_like(layer.bias),
+        )
+
+    for layer in (recognition.component_head, recognition.mean_head):
+        torch.testing.assert_close(
+            layer.bias,
+            torch.full_like(layer.bias, 0.15),
+        )
+
+    for layer in (decoder.network[0], decoder.network[2]):
+        torch.testing.assert_close(
+            layer.bias,
+            torch.zeros_like(layer.bias),
+        )
+
+    torch.testing.assert_close(
+        decoder.network[-1].bias,
+        torch.full_like(decoder.network[-1].bias, 0.15),
+    )
+
+    metadata = components.experiment_config
+
+    assert metadata["recognition_activation"] == "leaky_relu"
+    assert metadata["recognition_weight_init"] == "kaiming_normal"
+    assert metadata["recognition_head_bias_value"] == 0.15
+    assert metadata["decoder_activation"] == "gelu"
+    assert metadata["decoder_weight_init"] == "xavier_normal"
+    assert metadata["decoder_output_weight_init"] == "orthogonal"
+    assert metadata["decoder_output_bias_value"] == 0.15

@@ -151,3 +151,35 @@ def test_conflicting_mutual_information_weights_are_rejected():
             objective_config=objective_config,
             mutual_information_weight=0.5,
         )
+
+def test_default_network_initialization_settings():
+    settings = ExperimentSettings()
+
+    assert settings.recognition_activation == "relu"
+    assert settings.decoder_activation == "relu"
+
+    assert settings.recognition_weight_init == "default"
+    assert settings.decoder_weight_init == "default"
+
+    assert settings.recognition_bias_init == "default"
+    assert settings.decoder_bias_init == "default"
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"recognition_activation": "invalid"},
+        {"decoder_activation": "invalid"},
+        {"recognition_weight_init": "invalid"},
+        {"decoder_output_weight_init": "invalid"},
+        {"recognition_head_bias_init": "invalid"},
+        {"decoder_bias_init": "invalid"},
+        {"recognition_bias_value": float("nan")},
+        {"decoder_output_bias_value": float("inf")},
+        {"recognition_negative_slope": -0.1},
+        {"decoder_negative_slope": float("nan")},
+    ],
+)
+def test_invalid_network_initialization_settings(kwargs):
+    with pytest.raises(ValueError):
+        ExperimentSettings(**kwargs)

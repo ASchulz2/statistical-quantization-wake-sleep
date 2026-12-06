@@ -8,6 +8,14 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
+from .networks import (
+    ActivationName,
+    BiasInitName,
+    WeightInitName,
+    create_activation,
+    initialize_linear_layer,
+)
+
 
 class RecognitionModel(nn.Module):
     """Approximate posterior q_phi(k, z | x).
@@ -39,6 +47,14 @@ class RecognitionModel(nn.Module):
         hidden_dims: tuple[int, ...] = (512, 256),
         variance_floor: float = 1e-4,
         initial_variance: float = 1.0,
+        activation: ActivationName = "relu",
+        weight_init: WeightInitName = "default",
+        bias_init: BiasInitName = "default",
+        bias_value: float = 0.0,
+        head_weight_init: WeightInitName = "default",
+        head_bias_init: BiasInitName = "default",
+        head_bias_value: float = 0.0,
+        negative_slope: float = 0.01,
     ) -> None:
         super().__init__()
 
@@ -69,8 +85,24 @@ class RecognitionModel(nn.Module):
             dimensions[1:],
             strict=True,
         ):
-            layers.append(nn.Linear(in_features, out_features))
-            layers.append(nn.ReLU())
+            linear = nn.Linear(in_features, out_features)
+
+            initialize_linear_layer(
+                linear,
+                activation=activation,
+                weight_init=weight_init,
+                bias_init=bias_init,
+                bias_value=bias_value,
+                negative_slope=negative_slope,
+            )
+
+            layers.append(linear)
+            layers.append(
+                create_activation(
+                    activation,
+                    negative_slope=negative_slope,
+                )
+            )
 
         self.encoder = nn.Sequential(*layers)
         feature_dim = hidden_dims[-1]
@@ -79,14 +111,26 @@ class RecognitionModel(nn.Module):
         self.component_head = nn.Linear(feature_dim, num_components)
 
         # Conditional Gaussian posterior q_phi(z | x, k).
-        self.mean_head = nn.Linear(feature_dim, num_components * latent_dim)
+        self.mean_head = nn.Linear(
+            feature_dim,
+            num_components * latent_dim,
+        )
         self.raw_variance_head = nn.Linear(
             feature_dim,
             num_components * latent_dim,
         )
 
-        # Initialize the variance head such that the effective initial
-        # variance equals initial_variance.
+        # Categorical and Gaussian-mean heads have independent initialization.
+        for head in (self.component_head, self.mean_head):
+            initialize_linear_layer(
+                head,
+                activation="identity",
+                weight_init=head_weight_init,
+                bias_init=head_bias_init,
+                bias_value=head_bias_value,
+            )
+
+        # Preserve the special variance-head initialization.
         target = initial_variance - variance_floor
         raw_initial = target + math.log(-math.expm1(-target))
 

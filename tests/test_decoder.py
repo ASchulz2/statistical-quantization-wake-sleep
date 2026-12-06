@@ -1,6 +1,7 @@
 
 import pytest
 import torch
+from torch import nn
 from torch.distributions import Bernoulli
 
 from statistical_wake_sleep.models.decoder import BernoulliDecoder
@@ -199,3 +200,43 @@ def test_initialize_output_bias_rejects_invalid_pixel_means():
         decoder.initialize_output_bias_from_pixel_means(
             torch.tensor([0.0, 0.25, 0.5, 1.5])
         )
+
+
+def test_configurable_decoder_initialization():
+    decoder = BernoulliDecoder(
+        latent_dim=2,
+        observation_dim=12,
+        hidden_dims=(16, 8),
+        activation="gelu",
+        weight_init="xavier_normal",
+        bias_init="zeros",
+        output_weight_init="orthogonal",
+        output_bias_init="constant",
+        output_bias_value=0.15,
+    )
+
+    assert isinstance(decoder.network[1], nn.GELU)
+    assert isinstance(decoder.network[3], nn.GELU)
+
+    hidden_linears = [
+        decoder.network[0],
+        decoder.network[2],
+    ]
+
+    for layer in hidden_linears:
+        assert isinstance(layer, nn.Linear)
+        assert torch.isfinite(layer.weight).all()
+        torch.testing.assert_close(
+            layer.bias,
+            torch.zeros_like(layer.bias),
+        )
+
+    output_layer = decoder.network[-1]
+
+    assert isinstance(output_layer, nn.Linear)
+    torch.testing.assert_close(
+        output_layer.bias,
+        torch.full_like(output_layer.bias, 0.15),
+    )
+
+    assert decoder(torch.randn(5, 2)).shape == (5, 12)

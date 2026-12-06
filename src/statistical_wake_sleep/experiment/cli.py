@@ -20,6 +20,11 @@ from statistical_wake_sleep.experiment.runner import (
     ExperimentRun,
     run_experiment,
 )
+from statistical_wake_sleep.models.networks import (
+    ACTIVATION_NAMES,
+    BIAS_INIT_NAMES,
+    WEIGHT_INIT_NAMES,
+)
 from statistical_wake_sleep.objectives import (
     GenerativeRegularizerWeights,
     ObjectiveConfig,
@@ -349,6 +354,115 @@ def build_parser() -> argparse.ArgumentParser:
         default=objective_defaults.generative_regularizers.codebook_standard_normal_kl,
         help="Weight of the codebook KL to a standard normal reference.",
     )
+    parser.add_argument(
+        "--learning-rate",
+        type=positive_float,
+        default=settings_defaults.learning_rate,
+        help="Adam learning rate.",
+    )
+    parser.add_argument(
+        "--num-components",
+        type=positive_int,
+        default=settings_defaults.num_components,
+        help="Number of categorical codebook components.",
+    )
+    parser.add_argument(
+        "--decoder-hidden-dims",
+        type=positive_int,
+        nargs="+",
+        default=settings_defaults.decoder_hidden_dims,
+        help="Decoder hidden-layer dimensions.",
+    )
+    parser.add_argument(
+        "--recognition-hidden-dims",
+        type=positive_int,
+        nargs="+",
+        default=settings_defaults.recognition_hidden_dims,
+        help="Recognition hidden-layer dimensions.",
+    )
+    # Recognition network configuration.
+    parser.add_argument(
+        "--recognition-activation",
+        choices=ACTIVATION_NAMES,
+        default=settings_defaults.recognition_activation,
+    )
+    parser.add_argument(
+        "--recognition-weight-init",
+        choices=WEIGHT_INIT_NAMES,
+        default=settings_defaults.recognition_weight_init,
+    )
+    parser.add_argument(
+        "--recognition-bias-init",
+        choices=BIAS_INIT_NAMES,
+        default=settings_defaults.recognition_bias_init,
+    )
+    parser.add_argument(
+        "--recognition-bias-value",
+        type=float,
+        default=settings_defaults.recognition_bias_value,
+    )
+    parser.add_argument(
+        "--recognition-negative-slope",
+        type=nonnegative_float,
+        default=settings_defaults.recognition_negative_slope,
+    )
+    parser.add_argument(
+        "--recognition-head-weight-init",
+        choices=WEIGHT_INIT_NAMES,
+        default=settings_defaults.recognition_head_weight_init,
+    )
+    parser.add_argument(
+        "--recognition-head-bias-init",
+        choices=BIAS_INIT_NAMES,
+        default=settings_defaults.recognition_head_bias_init,
+    )
+    parser.add_argument(
+        "--recognition-head-bias-value",
+        type=float,
+        default=settings_defaults.recognition_head_bias_value,
+    )
+
+    # Generative decoder configuration.
+    parser.add_argument(
+        "--decoder-activation",
+        choices=ACTIVATION_NAMES,
+        default=settings_defaults.decoder_activation,
+    )
+    parser.add_argument(
+        "--decoder-weight-init",
+        choices=WEIGHT_INIT_NAMES,
+        default=settings_defaults.decoder_weight_init,
+    )
+    parser.add_argument(
+        "--decoder-bias-init",
+        choices=BIAS_INIT_NAMES,
+        default=settings_defaults.decoder_bias_init,
+    )
+    parser.add_argument(
+        "--decoder-bias-value",
+        type=float,
+        default=settings_defaults.decoder_bias_value,
+    )
+    parser.add_argument(
+        "--decoder-negative-slope",
+        type=nonnegative_float,
+        default=settings_defaults.decoder_negative_slope,
+    )
+    parser.add_argument(
+        "--decoder-output-weight-init",
+        choices=WEIGHT_INIT_NAMES,
+        default=settings_defaults.decoder_output_weight_init,
+    )
+    parser.add_argument(
+        "--decoder-output-bias-init",
+        choices=BIAS_INIT_NAMES,
+        default=settings_defaults.decoder_output_bias_init,
+    )
+    parser.add_argument(
+        "--decoder-output-bias-value",
+        type=float,
+        default=settings_defaults.decoder_output_bias_value,
+    )
 
     return parser
 
@@ -367,9 +481,30 @@ def parse_arguments(
             data_dir=args.data_dir,
             seed=args.seed,
             batch_size=args.batch_size,
+            learning_rate=args.learning_rate,
+            num_components=args.num_components,
+            decoder_hidden_dims=tuple(args.decoder_hidden_dims),
+            recognition_hidden_dims=tuple(args.recognition_hidden_dims),
             validation_fraction=args.validation_fraction,
             num_posterior_samples=args.num_posterior_samples,
             download=args.download,
+            recognition_activation=args.recognition_activation,
+            recognition_weight_init=args.recognition_weight_init,
+            recognition_bias_init=args.recognition_bias_init,
+            recognition_bias_value=args.recognition_bias_value,
+            recognition_negative_slope=args.recognition_negative_slope,
+            recognition_head_weight_init=args.recognition_head_weight_init,
+            recognition_head_bias_init=args.recognition_head_bias_init,
+            recognition_head_bias_value=args.recognition_head_bias_value,
+
+            decoder_activation=args.decoder_activation,
+            decoder_weight_init=args.decoder_weight_init,
+            decoder_bias_init=args.decoder_bias_init,
+            decoder_bias_value=args.decoder_bias_value,
+            decoder_negative_slope=args.decoder_negative_slope,
+            decoder_output_weight_init=args.decoder_output_weight_init,
+            decoder_output_bias_init=args.decoder_output_bias_init,
+            decoder_output_bias_value=args.decoder_output_bias_value,
         )
 
         objective_config = ObjectiveConfig(

@@ -6,6 +6,14 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Literal
 
+from statistical_wake_sleep.models.networks import (
+    ACTIVATION_NAMES,
+    BIAS_INIT_NAMES,
+    WEIGHT_INIT_NAMES,
+    ActivationName,
+    BiasInitName,
+    WeightInitName,
+)
 from statistical_wake_sleep.objectives import ObjectiveConfig
 
 CategoricalPrior = Literal["learned", "uniform"]
@@ -45,6 +53,28 @@ class ExperimentSettings:
 
     download: bool = True
 
+    # Recognition network
+    recognition_activation: ActivationName = "relu"
+    recognition_weight_init: WeightInitName = "default"
+    recognition_bias_init: BiasInitName = "default"
+    recognition_bias_value: float = 0.0
+    recognition_negative_slope: float = 0.01
+
+    recognition_head_weight_init: WeightInitName = "default"
+    recognition_head_bias_init: BiasInitName = "default"
+    recognition_head_bias_value: float = 0.0
+
+    # Generative decoder
+    decoder_activation: ActivationName = "relu"
+    decoder_weight_init: WeightInitName = "default"
+    decoder_bias_init: BiasInitName = "default"
+    decoder_bias_value: float = 0.0
+    decoder_negative_slope: float = 0.01
+
+    decoder_output_weight_init: WeightInitName = "default"
+    decoder_output_bias_init: BiasInitName = "default"
+    decoder_output_bias_value: float = 0.0
+
     def __post_init__(self) -> None:
         if self.dataset != "MNIST":
             raise ValueError("Only MNIST is currently supported.")
@@ -78,6 +108,62 @@ class ExperimentSettings:
             *self.recognition_hidden_dims,
         )):
             raise ValueError("All hidden dimensions must be positive.")
+        for name in (
+            "recognition_activation",
+            "decoder_activation",
+        ):
+            value = getattr(self, name)
+            if not isinstance(value, str) or value not in ACTIVATION_NAMES:
+                raise ValueError(f"Invalid {name}: {value!r}.")
+
+        for name in (
+            "recognition_weight_init",
+            "recognition_head_weight_init",
+            "decoder_weight_init",
+            "decoder_output_weight_init",
+        ):
+            value = getattr(self, name)
+            if not isinstance(value, str) or value not in WEIGHT_INIT_NAMES:
+                raise ValueError(f"Invalid {name}: {value!r}.")
+
+        for name in (
+            "recognition_bias_init",
+            "recognition_head_bias_init",
+            "decoder_bias_init",
+            "decoder_output_bias_init",
+        ):
+            value = getattr(self, name)
+            if not isinstance(value, str) or value not in BIAS_INIT_NAMES:
+                raise ValueError(f"Invalid {name}: {value!r}.")
+
+        for name in (
+            "recognition_bias_value",
+            "recognition_head_bias_value",
+            "decoder_bias_value",
+            "decoder_output_bias_value",
+        ):
+            value = getattr(self, name)
+            if (
+                isinstance(value, bool)
+                or not isinstance(value, (int, float))
+                or not math.isfinite(value)
+            ):
+                raise ValueError(f"{name} must be finite.")
+
+        for name in (
+            "recognition_negative_slope",
+            "decoder_negative_slope",
+        ):
+            value = getattr(self, name)
+            if (
+                isinstance(value, bool)
+                or not isinstance(value, (int, float))
+                or not math.isfinite(value)
+                or value < 0.0
+            ):
+                raise ValueError(
+                    f"{name} must be finite and nonnegative."
+                )
 
 
 @dataclass(frozen=True, slots=True)

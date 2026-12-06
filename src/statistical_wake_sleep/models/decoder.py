@@ -7,6 +7,14 @@ import torch
 from torch import nn
 from torch.distributions import Bernoulli
 
+from .networks import (
+    ActivationName,
+    BiasInitName,
+    WeightInitName,
+    create_activation,
+    initialize_linear_layer,
+)
+
 
 class BernoulliDecoder(nn.Module):
     """MLP decoder defining p_theta(x | z) with Bernoulli observations."""
@@ -16,6 +24,14 @@ class BernoulliDecoder(nn.Module):
         latent_dim: int,
         observation_dim: int = 784,
         hidden_dims: tuple[int, ...] = (256, 512),
+        activation: ActivationName = "relu",
+        weight_init: WeightInitName = "default",
+        bias_init: BiasInitName = "default",
+        bias_value: float = 0.0,
+        output_weight_init: WeightInitName = "default",
+        output_bias_init: BiasInitName = "default",
+        output_bias_value: float = 0.0,
+        negative_slope: float = 0.01,
     ) -> None:
         super().__init__()
 
@@ -29,14 +45,43 @@ class BernoulliDecoder(nn.Module):
         dimensions = (latent_dim, *hidden_dims, observation_dim)
 
         layers: list[nn.Module] = []
-        for in_features, out_features in zip(
-            dimensions[:-1],
-            dimensions[1:],
-            strict=True,
+
+        for index, (in_features, out_features) in enumerate(
+            zip(
+                dimensions[:-1],
+                dimensions[1:],
+                strict=True,
+            )
         ):
-            layers.append(nn.Linear(in_features, out_features))
-            if out_features != observation_dim:
-                layers.append(nn.ReLU())
+            linear = nn.Linear(in_features, out_features)
+            is_output_layer = index == len(dimensions) - 2
+
+            if is_output_layer:
+                initialize_linear_layer(
+                    linear,
+                    activation="identity",
+                    weight_init=output_weight_init,
+                    bias_init=output_bias_init,
+                    bias_value=output_bias_value,
+                )
+                layers.append(linear)
+            else:
+                initialize_linear_layer(
+                    linear,
+                    activation=activation,
+                    weight_init=weight_init,
+                    bias_init=bias_init,
+                    bias_value=bias_value,
+                    negative_slope=negative_slope,
+                )
+
+                layers.append(linear)
+                layers.append(
+                    create_activation(
+                        activation,
+                        negative_slope=negative_slope,
+                    )
+                )
 
         self.network = nn.Sequential(*layers)
         self.latent_dim = latent_dim
