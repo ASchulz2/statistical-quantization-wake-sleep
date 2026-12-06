@@ -96,3 +96,55 @@ def test_disabled_wake_estimator_has_distinct_experiment_path():
     )
 
     assert "wake_disabled" in paths.checkpoint_dir.name
+
+def test_custom_network_initialization_has_distinct_experiment_path():
+    options = ExperimentOptions(
+        initialization="recognition-only",
+        mutual_information_weight=1.0,
+    )
+
+    leaky_relu_settings = ExperimentSettings(
+        recognition_activation="leaky_relu",
+        recognition_negative_slope=0.2,
+        recognition_weight_init="kaiming_normal",
+        recognition_bias_init="zeros",
+    )
+
+    gelu_settings = ExperimentSettings(
+        decoder_activation="gelu",
+        decoder_weight_init="xavier_normal",
+        decoder_bias_init="zeros",
+    )
+
+    leaky_paths = ExperimentPaths.create(options, leaky_relu_settings)
+    gelu_paths = ExperimentPaths.create(options, gelu_settings)
+
+    assert leaky_paths.checkpoint_dir != gelu_paths.checkpoint_dir
+    assert "_netcfg_" in leaky_paths.checkpoint_dir.name
+    assert "_netcfg_" in gelu_paths.checkpoint_dir.name
+
+
+def test_network_configuration_path_is_deterministic():
+    options = ExperimentOptions(initialization="recognition-only")
+
+    settings = ExperimentSettings(
+        recognition_activation="leaky_relu",
+        recognition_negative_slope=0.2,
+        recognition_weight_init="kaiming_normal",
+        recognition_bias_init="zeros",
+    )
+
+    first = ExperimentPaths.create(options, settings)
+    second = ExperimentPaths.create(options, settings)
+
+    assert first.checkpoint_dir == second.checkpoint_dir
+
+
+def test_default_network_configuration_has_no_path_suffix():
+    paths = ExperimentPaths.create(
+        ExperimentOptions(),
+        ExperimentSettings(),
+    )
+
+    assert "_netcfg_" not in paths.checkpoint_dir.name
+    assert paths.checkpoint_dir == Path("checkpoints/mnist_ws_seed42")

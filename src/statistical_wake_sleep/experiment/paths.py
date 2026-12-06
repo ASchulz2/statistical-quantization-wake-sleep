@@ -1,6 +1,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -9,6 +11,57 @@ from statistical_wake_sleep.experiment.config import (
     ExperimentSettings,
 )
 
+_NETWORK_INITIALIZATION_FIELDS = (
+    "recognition_activation",
+    "recognition_weight_init",
+    "recognition_bias_init",
+    "recognition_bias_value",
+    "recognition_negative_slope",
+    "recognition_head_weight_init",
+    "recognition_head_bias_init",
+    "recognition_head_bias_value",
+    "decoder_activation",
+    "decoder_weight_init",
+    "decoder_bias_init",
+    "decoder_bias_value",
+    "decoder_negative_slope",
+    "decoder_output_weight_init",
+    "decoder_output_bias_init",
+    "decoder_output_bias_value",
+)
+
+
+def _network_configuration_suffix(settings: ExperimentSettings) -> str:
+    """Return a stable suffix for non-default network initialization."""
+    defaults = ExperimentSettings()
+
+    if all(
+        getattr(settings, field) == getattr(defaults, field)
+        for field in _NETWORK_INITIALIZATION_FIELDS
+    ):
+        return ""
+
+    configuration = {
+        field: getattr(settings, field)
+        for field in _NETWORK_INITIALIZATION_FIELDS
+    }
+
+    # Include architecture dimensions once a custom initialization is used.
+    configuration["decoder_hidden_dims"] = settings.decoder_hidden_dims
+    configuration["recognition_hidden_dims"] = settings.recognition_hidden_dims
+
+    serialized = json.dumps(
+        configuration,
+        sort_keys=True,
+        separators=(",", ":"),
+        allow_nan=False,
+    )
+
+    fingerprint = hashlib.sha256(
+        serialized.encode("utf-8")
+    ).hexdigest()[:10]
+
+    return f"_netcfg_{fingerprint}"
 
 @dataclass(frozen=True, slots=True)
 class ExperimentPaths:
@@ -69,7 +122,7 @@ class ExperimentPaths:
                 f"_codebook_online_bs{settings.batch_size}"
                 f"_d{decay}_mass{min_mass}_vareps{variance_epsilon}"
             )
-
+        name += _network_configuration_suffix(settings)
         return cls(checkpoint_dir=root / name)
 
     @property
