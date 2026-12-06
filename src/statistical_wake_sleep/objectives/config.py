@@ -44,6 +44,17 @@ class SleepLossWeights:
 
 
 @dataclass(frozen=True, slots=True)
+class GenerativeRegularizerWeights:
+    """Weights of regularizers acting on the generative model."""
+
+    categorical_prior_uniform_kl: float = 0.0
+    codebook_standard_normal_kl: float = 0.0
+
+    def __post_init__(self) -> None:
+        _validate_nonnegative_weights(self)
+
+
+@dataclass(frozen=True, slots=True)
 class RecognitionObjectiveWeights:
     """Weights of additional recognition objectives and regularizers.
 
@@ -68,6 +79,9 @@ class ObjectiveConfig:
     wake: WakeLossWeights = WakeLossWeights()
     sleep: SleepLossWeights = SleepLossWeights()
     recognition: RecognitionObjectiveWeights = RecognitionObjectiveWeights()
+    generative_regularizers: GenerativeRegularizerWeights = (
+        GenerativeRegularizerWeights()
+    )
 
     def __post_init__(self) -> None:
         if not isinstance(self.wake, WakeLossWeights):
@@ -79,4 +93,12 @@ class ObjectiveConfig:
         if not isinstance(self.recognition, RecognitionObjectiveWeights):
             raise TypeError(
                 "recognition must be a RecognitionObjectiveWeights instance."
+            )
+        if not isinstance(
+            self.generative_regularizers,
+            GenerativeRegularizerWeights,
+        ):
+            raise TypeError(
+                "generative_regularizers must be a "
+                "GenerativeRegularizerWeights instance."
             )

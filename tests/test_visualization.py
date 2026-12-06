@@ -16,6 +16,10 @@ def make_history():
                     "epoch": epoch,
                     "wake_loss": 200.0 - 5.0 * epoch,
                     "sleep_loss": 5.0 - 0.5 * epoch,
+                    "mutual_information": 0.2 * epoch,
+                    "recognition_conditional_codebook_kl": 0.1 * epoch,
+                    "generative_categorical_prior_uniform_kl": 0.03 * epoch,
+                    "generative_codebook_standard_normal_kl": 0.04 * epoch,
                     "num_samples": 100,
                     "num_batches": 2,
                 },
@@ -104,6 +108,10 @@ def test_plot_experiment_history_creates_all_figures(tmp_path):
         "codebook_variances",
         "component_assignments",
         "component_usage_heatmaps",
+        "recognition_regularizers",
+        "recognition_commitment_mse",
+        "generative_categorical_prior_uniform_kl",
+        "generative_codebook_standard_normal_kl",
     }
 
     assert set(paths) == expected_names
@@ -187,3 +195,49 @@ def test_plot_experiment_history_creates_variance_decomposition_plot(
     plot_path = paths["posterior_variance_decomposition"]
     assert plot_path.is_file()
     assert plot_path.stat().st_size > 0
+
+def test_plot_experiment_history_creates_recognition_regularizer_plot(
+    tmp_path,
+):
+    history_path = tmp_path / "history.json"
+
+    history_path.write_text(
+        json.dumps(make_history()),
+        encoding="utf-8",
+    )
+
+    paths = plot_experiment_history(history_path)
+
+    assert "recognition_regularizers" in paths
+
+    plot_path = paths["recognition_regularizers"]
+    assert plot_path.is_file()
+    assert plot_path.stat().st_size > 0
+
+def test_plot_experiment_history_accepts_legacy_history_without_codebook_kl(
+    tmp_path,
+):
+    history = make_history()
+
+    for record in history["epochs"]:
+        record["training"].pop(
+            "recognition_conditional_codebook_kl",
+        )
+        record["training"].pop(
+            "generative_categorical_prior_uniform_kl",
+        )
+        record["training"].pop(
+            "generative_codebook_standard_normal_kl",
+        )
+
+    history_path = tmp_path / "legacy_history.json"
+    history_path.write_text(
+        json.dumps(history),
+        encoding="utf-8",
+    )
+
+    paths = plot_experiment_history(history_path)
+
+    assert "recognition_regularizers" in paths
+    assert paths["recognition_regularizers"].is_file()
+    assert paths["recognition_regularizers"].stat().st_size > 0

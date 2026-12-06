@@ -261,6 +261,43 @@ def plot_experiment_history(
         float(record["training"]["sleep_loss"])
         for record in records
     ]
+    training_conditional_codebook_kl = [
+        float(
+            record["training"].get(
+                "recognition_conditional_codebook_kl",
+                0.0,
+            )
+        )
+        for record in records
+    ]
+    training_soft_commitment_mse = [
+        float(
+            record["training"].get(
+                "recognition_soft_commitment_mse_per_dimension",
+                0.0,
+            )
+        )
+        for record in records
+    ]
+    training_categorical_prior_uniform_kl = [
+        float(
+            record["training"].get(
+                "generative_categorical_prior_uniform_kl",
+                0.0,
+            )
+        )
+        for record in records
+    ]
+
+    training_codebook_standard_normal_kl = [
+        float(
+            record["training"].get(
+                "generative_codebook_standard_normal_kl",
+                0.0,
+            )
+        )
+        for record in records
+    ]
 
     validation_wake = [
         float(record["validation"]["validation_wake_loss"])
@@ -387,7 +424,111 @@ def plot_experiment_history(
     )
 
     # ---------------------------------------------------------
-    # 2. Validation metrics
+    # 2. Recognition regularizers
+    # ---------------------------------------------------------
+    figure, axis = plt.subplots(figsize=(9, 5))
+
+    axis.plot(
+        epochs,
+        training_conditional_codebook_kl,
+        marker="o",
+        label="Conditional codebook KL",
+    )
+
+    axis.set_xlabel("Epoch")
+    axis.set_ylabel("KL divergence (nats)")
+    axis.set_title("Recognition conditional codebook regularization")
+    axis.grid(True, alpha=0.3)
+    mark_best_epoch(axis)
+    axis.legend()
+
+    figure.tight_layout()
+
+    output_files["recognition_regularizers"] = save_figure(
+        figure,
+        "recognition_regularizers.png",
+    )
+
+    # ---------------------------------------------------------
+    # 3. Recognition soft commitment MSE
+    # ---------------------------------------------------------
+    figure, axis = plt.subplots(figsize=(9, 5))
+
+    axis.plot(
+        epochs,
+        training_soft_commitment_mse,
+        marker="o",
+        label="Soft commitment MSE",
+    )
+
+    axis.set_xlabel("Epoch")
+    axis.set_ylabel("MSE per latent dimension")
+    axis.set_title("Recognition soft commitment")
+    axis.grid(True, alpha=0.3)
+    mark_best_epoch(axis)
+    axis.legend()
+
+    figure.tight_layout()
+
+    output_files["recognition_commitment_mse"] = save_figure(
+        figure,
+        "recognition_commitment_mse.png",
+    )
+
+    # ---------------------------------------------------------
+    # Generative categorical prior regularization
+    # ---------------------------------------------------------
+    figure, axis = plt.subplots(figsize=(9, 5))
+
+    axis.plot(
+        epochs,
+        training_categorical_prior_uniform_kl,
+        marker="o",
+        label="KL(p_pi || Uniform)",
+    )
+
+    axis.set_xlabel("Epoch")
+    axis.set_ylabel("KL divergence (nats)")
+    axis.set_title("Generative categorical prior regularization")
+    axis.grid(True, alpha=0.3)
+    mark_best_epoch(axis)
+    axis.legend()
+
+    figure.tight_layout()
+
+    # ---------------------------------------------------------
+    # Generative codebook regularization
+    # ---------------------------------------------------------
+    figure, axis = plt.subplots(figsize=(9, 5))
+
+    axis.plot(
+        epochs,
+        training_codebook_standard_normal_kl,
+        marker="o",
+        label="KL(p_eta || N(0,I))",
+    )
+
+    axis.set_xlabel("Epoch")
+    axis.set_ylabel("Mean component KL (nats)")
+    axis.set_title("Statistical codebook regularization")
+    axis.grid(True, alpha=0.3)
+    mark_best_epoch(axis)
+    axis.legend()
+
+    figure.tight_layout()
+
+    output_files["generative_codebook_standard_normal_kl"] = save_figure(
+        figure,
+        "generative_codebook_standard_normal_kl.png",
+    )
+
+    output_files["generative_categorical_prior_uniform_kl"] = save_figure(
+        figure,
+        "generative_categorical_prior_uniform_kl.png",
+    )
+
+    # ---------------------------------------------------------
+    # 4. Validation metrics
     # ---------------------------------------------------------
     figure, axes = plt.subplots(
         2,
@@ -431,7 +572,7 @@ def plot_experiment_history(
 
     
     # ---------------------------------------------------------
-    # 3. Categorical and information-theoretic diagnostics
+    # 5. Categorical and information-theoretic diagnostics
     # ---------------------------------------------------------
     figure, axes = plt.subplots(
         3,
@@ -501,7 +642,7 @@ def plot_experiment_history(
     )
 
     # ---------------------------------------------------------
-    # 4. Codebook variance evolution
+    # 6. Codebook variance evolution
     # ---------------------------------------------------------
     figure, axis = plt.subplots(figsize=(9, 5))
 
@@ -524,7 +665,7 @@ def plot_experiment_history(
     )
 
     # ---------------------------------------------------------
-    # 5. Posterior-mass-weighted variance decomposition
+    # 7. Posterior-mass-weighted variance decomposition
     # ---------------------------------------------------------
     if has_variance_decomposition:
         variance_series = {
@@ -572,7 +713,7 @@ def plot_experiment_history(
         )
 
     # ---------------------------------------------------------
-    # 6. Final component assignments and probabilities
+    # 8. Final component assignments and probabilities
     # ---------------------------------------------------------
     final_validation = records[-1]["validation"]
 
@@ -619,7 +760,7 @@ def plot_experiment_history(
     )
 
     # ---------------------------------------------------------
-    # 6. Component usage heatmaps across epochs
+    # 9. Component usage heatmaps across epochs
     # ---------------------------------------------------------
     posterior_matrix = np.asarray([
         record["validation"]["aggregate_posterior_probs"]

@@ -12,7 +12,11 @@ from statistical_wake_sleep.config import TrainingConfig
 from statistical_wake_sleep.models import WakeSleepModel
 from statistical_wake_sleep.objectives import (
     categorical_mutual_information,
+    categorical_prior_uniform_kl,
+    codebook_standard_normal_kl,
+    conditional_codebook_kl,
     sleep_objective_terms,
+    soft_commitment_mse,
     wake_objective_terms,
 )
 from statistical_wake_sleep.training.codebook_moments import (
@@ -28,6 +32,11 @@ class StepMetrics:
     sleep_loss: float
     batch_size: int
     mutual_information: float = 0.0
+    recognition_conditional_codebook_kl: float = 0.0
+    recognition_soft_commitment_mse_per_dimension: float = 0.0
+
+    generative_categorical_prior_uniform_kl: float = 0.0
+    generative_codebook_standard_normal_kl: float = 0.0
 
     wake_decoder_nll: float = 0.0
     wake_categorical_prior_nll: float = 0.0
@@ -35,6 +44,8 @@ class StepMetrics:
 
     sleep_categorical_posterior_nll: float = 0.0
     sleep_conditional_gaussian_posterior_nll: float = 0.0
+
+
 
 
 @dataclass(frozen=True)
@@ -47,6 +58,11 @@ class EpochMetrics:
     num_samples: int
     num_batches: int
     mutual_information: float = 0.0
+    recognition_conditional_codebook_kl: float = 0.0
+    recognition_soft_commitment_mse_per_dimension: float = 0.0
+
+    generative_categorical_prior_uniform_kl: float = 0.0
+    generative_codebook_standard_normal_kl: float = 0.0
 
     wake_decoder_nll: float = 0.0
     wake_categorical_prior_nll: float = 0.0
@@ -67,6 +83,28 @@ class WakeSleepTrainer:
         self.model = model
         self.config = config or TrainingConfig()
 
+        generative_weights = (
+            self.config.objective_config.generative_regularizers
+        )
+
+        if (
+            not self.model.generative.codebook.learnable_prior
+            and generative_weights.categorical_prior_uniform_kl > 0.0
+        ):
+            raise ValueError(
+                "categorical_prior_uniform_kl requires a learnable "
+                "categorical prior."
+            )
+
+        if (
+            self.config.codebook_update == "online-moments"
+            and generative_weights.codebook_standard_normal_kl > 0.0
+        ):
+            raise ValueError(
+                "codebook_standard_normal_kl requires "
+                "codebook_update='gradient'."
+            )
+
         # These recognition regularizers are configured but implemented
         # in a subsequent step. Reject nonzero weights rather than silently
         # ignoring them.
@@ -75,8 +113,6 @@ class WakeSleepTrainer:
             name: getattr(recognition_weights, name)
             for name in (
                 "categorical_prior_kl",
-                "conditional_codebook_kl",
-                "commitment_mse",
                 "standard_normal_kl",
             )
             if getattr(recognition_weights, name) > 0.0
@@ -289,10 +325,56 @@ class WakeSleepTrainer:
             )
         )
 
-        # Skip the optimizer step if every active Wake term is detached.
-        # This also handles frozen codebook/prior parameters.
-        if wake_loss.requires_grad:
-            wake_loss.backward()
+        generative_weights = (
+            self.config.objective_config.generative_regularizers
+        )
+
+        # Categorical prior regularizer.
+        prior_kl_weight = generative_weights.categorical_prior_uniform_kl
+
+        if prior_kl_weight > 0.0:
+            generative_categorical_prior_uniform_kl = (
+                categorical_prior_uniform_kl(self.model)
+            )
+            prior_kl_contribution = self._weighted_term(
+                generative_categorical_prior_uniform_kl,
+                prior_kl_weight,
+            )
+        else:
+            with torch.no_grad():
+                generative_categorical_prior_uniform_kl = (
+                    categorical_prior_uniform_kl(self.model)
+                )
+
+            prior_kl_contribution = wake_loss.new_zeros(())
+
+        # Statistical codebook regularizer.
+        codebook_kl_weight = generative_weights.codebook_standard_normal_kl
+
+        if codebook_kl_weight > 0.0:
+            generative_codebook_standard_normal_kl = (
+                codebook_standard_normal_kl(self.model)
+            )
+            codebook_kl_contribution = self._weighted_term(
+                generative_codebook_standard_normal_kl,
+                codebook_kl_weight,
+            )
+        else:
+            with torch.no_grad():
+                generative_codebook_standard_normal_kl = (
+                    codebook_standard_normal_kl(self.model)
+                )
+
+            codebook_kl_contribution = wake_loss.new_zeros(())
+
+        generative_loss = (
+            wake_loss
+            + prior_kl_contribution
+            + codebook_kl_contribution
+        )
+
+        if generative_loss.requires_grad:
+            generative_loss.backward()
             self.generative_optimizer.step()
 
         self._zero_gradients()
@@ -337,7 +419,64 @@ class WakeSleepTrainer:
 
             mutual_information_contribution = sleep_loss.new_zeros(())
 
-        recognition_loss = sleep_loss + mutual_information_contribution
+        conditional_codebook_kl_weight = (
+            recognition_weights.conditional_codebook_kl
+        )
+
+        if conditional_codebook_kl_weight > 0.0:
+            recognition_conditional_codebook_kl = (
+                conditional_codebook_kl(
+                    self.model,
+                    observations,
+                )
+            )
+            conditional_codebook_kl_contribution = self._weighted_term(
+                recognition_conditional_codebook_kl,
+                conditional_codebook_kl_weight,
+            )
+        else:
+            # Preserve the diagnostic without introducing gradients.
+            with torch.no_grad():
+                recognition_conditional_codebook_kl = (
+                    conditional_codebook_kl(
+                        self.model,
+                        observations,
+                    )
+                )
+
+            conditional_codebook_kl_contribution = sleep_loss.new_zeros(())
+
+        commitment_mse_weight = recognition_weights.commitment_mse
+
+        if commitment_mse_weight > 0.0:
+            recognition_soft_commitment_mse_per_dimension = (
+                soft_commitment_mse(
+                    self.model,
+                    observations,
+                )
+            )
+            commitment_mse_contribution = self._weighted_term(
+                recognition_soft_commitment_mse_per_dimension,
+                commitment_mse_weight,
+            )
+        else:
+            # Preserve the diagnostic without introducing gradients.
+            with torch.no_grad():
+                recognition_soft_commitment_mse_per_dimension = (
+                    soft_commitment_mse(
+                        self.model,
+                        observations,
+                    )
+                )
+
+            commitment_mse_contribution = sleep_loss.new_zeros(())
+
+        recognition_loss = (
+            sleep_loss
+            + mutual_information_contribution
+            + conditional_codebook_kl_contribution
+            + commitment_mse_contribution
+        )
 
         if recognition_loss.requires_grad:
             recognition_loss.backward()
@@ -360,6 +499,18 @@ class WakeSleepTrainer:
             ),
             sleep_conditional_gaussian_posterior_nll=float(
                 sleep_terms.conditional_gaussian_posterior_nll.detach().item()
+            ),
+            recognition_conditional_codebook_kl=float(
+                recognition_conditional_codebook_kl.detach().item()
+            ),
+            recognition_soft_commitment_mse_per_dimension=float(
+                recognition_soft_commitment_mse_per_dimension.detach().item()
+            ),
+            generative_categorical_prior_uniform_kl=float(
+                generative_categorical_prior_uniform_kl.detach().item()
+            ),
+            generative_codebook_standard_normal_kl=float(
+                generative_codebook_standard_normal_kl.detach().item()
             ),
         )
 
@@ -393,6 +544,10 @@ class WakeSleepTrainer:
             "wake_codebook_nll",
             "sleep_categorical_posterior_nll",
             "sleep_conditional_gaussian_posterior_nll",
+            "recognition_conditional_codebook_kl",
+            "recognition_soft_commitment_mse_per_dimension",
+            "generative_categorical_prior_uniform_kl",
+            "generative_codebook_standard_normal_kl",
         )
 
         epoch_results: list[EpochMetrics] = []

@@ -21,6 +21,7 @@ from statistical_wake_sleep.experiment.runner import (
     run_experiment,
 )
 from statistical_wake_sleep.objectives import (
+    GenerativeRegularizerWeights,
     ObjectiveConfig,
     RecognitionObjectiveWeights,
     SleepLossWeights,
@@ -318,6 +319,36 @@ def build_parser() -> argparse.ArgumentParser:
         default=options_defaults.wake_codebook_estimator,
         help="Wake codebook estimator: sampled, analytic, or disabled.",
     )
+    parser.add_argument(
+        "--conditional-codebook-kl-weight",
+        type=nonnegative_float,
+        default=objective_defaults.recognition.conditional_codebook_kl,
+        help=(
+            "Weight of the conditional Gaussian codebook KL "
+            "in the recognition objective."
+        ),
+    )
+    parser.add_argument(
+        "--commitment-mse-weight",
+        type=nonnegative_float,
+        default=objective_defaults.recognition.commitment_mse,
+        help=(
+            "Weight of the soft commitment MSE per latent dimension "
+            "in the recognition objective."
+        ),
+    )
+    parser.add_argument(
+        "--categorical-prior-uniform-kl-weight",
+        type=nonnegative_float,
+        default=objective_defaults.generative_regularizers.categorical_prior_uniform_kl,
+        help="Weight of KL(p_pi || Uniform) in the generative objective.",
+    )
+    parser.add_argument(
+        "--codebook-standard-normal-kl-weight",
+        type=nonnegative_float,
+        default=objective_defaults.generative_regularizers.codebook_standard_normal_kl,
+        help="Weight of the codebook KL to a standard normal reference.",
+    )
 
     return parser
 
@@ -359,6 +390,18 @@ def parse_arguments(
             ),
             recognition=RecognitionObjectiveWeights(
                 mutual_information_reward=args.mutual_information_weight,
+                conditional_codebook_kl=(
+                    args.conditional_codebook_kl_weight
+                ),
+                commitment_mse=args.commitment_mse_weight,
+            ),
+            generative_regularizers=GenerativeRegularizerWeights(
+                categorical_prior_uniform_kl=(
+                    args.categorical_prior_uniform_kl_weight
+                ),
+                codebook_standard_normal_kl=(
+                    args.codebook_standard_normal_kl_weight
+                ),
             ),
         )
 

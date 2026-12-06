@@ -1,12 +1,21 @@
 
 from statistical_wake_sleep.objectives.config import (
+    GenerativeRegularizerWeights,
     ObjectiveConfig,
     RecognitionObjectiveWeights,
     SleepLossWeights,
     WakeLossWeights,
 )
+from statistical_wake_sleep.objectives.generative import (
+    categorical_prior_uniform_kl,
+    codebook_standard_normal_kl,
+)
 from statistical_wake_sleep.objectives.mutual_information import (
     categorical_mutual_information,
+)
+from statistical_wake_sleep.objectives.recognition import (
+    conditional_codebook_kl,
+    soft_commitment_mse,
 )
 from statistical_wake_sleep.objectives.sleep import (
     SleepObjectiveTerms,
@@ -26,6 +35,9 @@ __all__ = [
     "ObjectiveConfig",
     "RecognitionObjectiveWeights",
     "SleepLossWeights",
+    "GenerativeRegularizerWeights",
+    "categorical_prior_uniform_kl",
+    "codebook_standard_normal_kl",
     "SleepObjectiveTerms",
     "WakeLossWeights",
     "WakeObjectiveTerms",
@@ -37,4 +49,6 @@ __all__ = [
     "wake_objective",
     "wake_objective_terms",
     "wake_objective_without_codebook",
+    "conditional_codebook_kl",
+    "soft_commitment_mse",
 ]

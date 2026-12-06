@@ -276,4 +276,8 @@ def test_factory_wires_objective_config(monkeypatch):
             "commitment_mse": 0.0,
             "standard_normal_kl": 0.0,
         },
+        "generative_regularizers": {
+            "categorical_prior_uniform_kl": 0.0,
+            "codebook_standard_normal_kl": 0.0,
+        },
     }
