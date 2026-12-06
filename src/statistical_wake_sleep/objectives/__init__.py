@@ -14,8 +14,10 @@ from statistical_wake_sleep.objectives.mutual_information import (
     categorical_mutual_information,
 )
 from statistical_wake_sleep.objectives.recognition import (
+    categorical_prior_kl,
     conditional_codebook_kl,
     soft_commitment_mse,
+    standard_normal_kl,
 )
 from statistical_wake_sleep.objectives.sleep import (
     SleepObjectiveTerms,
@@ -51,4 +53,6 @@ __all__ = [
     "wake_objective_without_codebook",
     "conditional_codebook_kl",
     "soft_commitment_mse",
+    "categorical_prior_kl",
+    "standard_normal_kl",
 ]

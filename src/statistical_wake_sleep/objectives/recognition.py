@@ -114,3 +114,71 @@ def soft_commitment_mse(
     return (
         component_probabilities * commitment_per_component
     ).sum(dim=-1).mean()
+
+
+def categorical_prior_kl(
+    model: WakeSleepModel,
+    observations: Tensor,
+) -> Tensor:
+    """Compute E_x[KL(q_phi(k|x) || p_pi(k))].
+
+    The generative categorical prior is treated as a fixed reference.
+    Gradients flow only through the recognition model.
+    """
+    if observations.ndim != 2:
+        raise ValueError(
+            "observations must have shape (batch_size, observation_dim)."
+        )
+
+    if observations.shape[0] == 0:
+        raise ValueError("observations must not be empty.")
+
+    logits, _, _ = model.recognition(observations)
+
+    log_posterior = torch.log_softmax(logits, dim=-1)
+    posterior_probabilities = log_posterior.exp()
+
+    log_prior = (
+        model.generative.codebook.log_prior_probs.detach().unsqueeze(0)
+    )
+
+    kl_per_observation = (
+        posterior_probabilities
+        * (log_posterior - log_prior)
+    ).sum(dim=-1)
+
+    return kl_per_observation.mean()
+
+
+def standard_normal_kl(
+    model: WakeSleepModel,
+    observations: Tensor,
+) -> Tensor:
+    """Compute E_x E_q(k|x)[KL(q(z|x,k) || N(0,I))].
+
+    Gradients flow only through the recognition model.
+    """
+    if observations.ndim != 2:
+        raise ValueError(
+            "observations must have shape (batch_size, observation_dim)."
+        )
+
+    if observations.shape[0] == 0:
+        raise ValueError("observations must not be empty.")
+
+    logits, posterior_means, posterior_variances = (
+        model.recognition(observations)
+    )
+
+    component_probabilities = torch.softmax(logits, dim=-1)
+
+    kl_per_component = 0.5 * (
+        posterior_means.square()
+        + posterior_variances
+        - posterior_variances.log()
+        - 1.0
+    ).sum(dim=-1)
+
+    return (
+        component_probabilities * kl_per_component
+    ).sum(dim=-1).mean()

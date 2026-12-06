@@ -2,9 +2,11 @@ import pytest
 import torch
 
 from statistical_wake_sleep.models import WakeSleepModel
-from statistical_wake_sleep.objectives import (
+from statistical_wake_sleep.objectives.recognition import (
+    categorical_prior_kl,
     conditional_codebook_kl,
     soft_commitment_mse,
+    standard_normal_kl,
 )
 
 
@@ -204,3 +206,152 @@ def test_soft_commitment_mse_rejects_empty_batch(model):
 
     with pytest.raises(ValueError, match="must not be empty"):
         soft_commitment_mse(model, observations)
+
+def test_categorical_prior_kl_matches_manual_calculation(
+    model,
+    observations,
+):
+    with torch.no_grad():
+        model.generative.codebook.logits.copy_(
+            torch.tensor([-2.0, -0.5, 0.7, 1.3])
+        )
+
+    logits, _, _ = model.recognition(observations)
+    log_q = torch.log_softmax(logits, dim=-1)
+    q = log_q.exp()
+    log_p = model.generative.codebook.log_prior_probs.detach()
+
+    expected = (
+        q * (log_q - log_p.unsqueeze(0))
+    ).sum(dim=-1).mean()
+
+    actual = categorical_prior_kl(model, observations)
+
+    torch.testing.assert_close(actual, expected)
+
+
+def test_categorical_prior_kl_is_nonnegative(model, observations):
+    loss = categorical_prior_kl(model, observations)
+
+    assert loss.ndim == 0
+    assert torch.isfinite(loss)
+    assert loss.item() >= -1e-7
+
+
+def test_categorical_prior_kl_only_updates_recognition(
+    model,
+    observations,
+):
+    with torch.no_grad():
+        model.generative.codebook.logits.copy_(
+            torch.tensor([-2.0, -0.5, 0.7, 1.3])
+        )
+
+    model.zero_grad(set_to_none=True)
+
+    loss = categorical_prior_kl(model, observations)
+    loss.backward()
+
+    assert any(
+        parameter.grad is not None
+        and torch.isfinite(parameter.grad).all()
+        and parameter.grad.abs().sum() > 0
+        for parameter in model.recognition.parameters()
+    )
+
+    assert all(
+        parameter.grad is None
+        for parameter in model.generative.parameters()
+    )
+
+
+@pytest.mark.parametrize(
+    "observations",
+    [
+        torch.zeros(12),
+        torch.zeros(2, 3, 4),
+    ],
+)
+def test_categorical_prior_kl_rejects_invalid_observation_shape(
+    model,
+    observations,
+):
+    with pytest.raises(ValueError, match="shape"):
+        categorical_prior_kl(model, observations)
+
+
+def test_categorical_prior_kl_rejects_empty_batch(model):
+    with pytest.raises(ValueError, match="must not be empty"):
+        categorical_prior_kl(model, torch.empty(0, 12))
+
+def test_standard_normal_kl_matches_manual_calculation(
+    model,
+    observations,
+):
+    logits, means, variances = model.recognition(observations)
+    probabilities = torch.softmax(logits, dim=-1)
+
+    kl_per_component = 0.5 * (
+        means.square()
+        + variances
+        - variances.log()
+        - 1.0
+    ).sum(dim=-1)
+
+    expected = (
+        probabilities * kl_per_component
+    ).sum(dim=-1).mean()
+
+    actual = standard_normal_kl(model, observations)
+
+    torch.testing.assert_close(actual, expected)
+
+
+def test_standard_normal_kl_is_nonnegative(model, observations):
+    loss = standard_normal_kl(model, observations)
+
+    assert loss.ndim == 0
+    assert torch.isfinite(loss)
+    assert loss.item() >= -1e-7
+
+
+def test_standard_normal_kl_only_updates_recognition(
+    model,
+    observations,
+):
+    model.zero_grad(set_to_none=True)
+
+    loss = standard_normal_kl(model, observations)
+    loss.backward()
+
+    assert any(
+        parameter.grad is not None
+        and torch.isfinite(parameter.grad).all()
+        and parameter.grad.abs().sum() > 0
+        for parameter in model.recognition.parameters()
+    )
+
+    assert all(
+        parameter.grad is None
+        for parameter in model.generative.parameters()
+    )
+
+
+@pytest.mark.parametrize(
+    "observations",
+    [
+        torch.zeros(12),
+        torch.zeros(2, 3, 4),
+    ],
+)
+def test_standard_normal_kl_rejects_invalid_observation_shape(
+    model,
+    observations,
+):
+    with pytest.raises(ValueError, match="shape"):
+        standard_normal_kl(model, observations)
+
+
+def test_standard_normal_kl_rejects_empty_batch(model):
+    with pytest.raises(ValueError, match="must not be empty"):
+        standard_normal_kl(model, torch.empty(0, 12))

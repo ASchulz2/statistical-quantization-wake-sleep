@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Iterator
-from dataclasses import dataclass
 
 import torch
 from torch import Tensor
@@ -22,54 +21,11 @@ from statistical_wake_sleep.objectives import (
 from statistical_wake_sleep.training.codebook_moments import (
     OnlineCodebookMomentUpdater,
 )
-
-
-@dataclass(frozen=True)
-class StepMetrics:
-    """Metrics returned by one Wake-Sleep training step."""
-
-    wake_loss: float
-    sleep_loss: float
-    batch_size: int
-    mutual_information: float = 0.0
-    recognition_conditional_codebook_kl: float = 0.0
-    recognition_soft_commitment_mse_per_dimension: float = 0.0
-
-    generative_categorical_prior_uniform_kl: float = 0.0
-    generative_codebook_standard_normal_kl: float = 0.0
-
-    wake_decoder_nll: float = 0.0
-    wake_categorical_prior_nll: float = 0.0
-    wake_codebook_nll: float = 0.0
-
-    sleep_categorical_posterior_nll: float = 0.0
-    sleep_conditional_gaussian_posterior_nll: float = 0.0
-
-
-
-
-@dataclass(frozen=True)
-class EpochMetrics:
-    """Sample-weighted mean losses for one training epoch."""
-
-    epoch: int
-    wake_loss: float
-    sleep_loss: float
-    num_samples: int
-    num_batches: int
-    mutual_information: float = 0.0
-    recognition_conditional_codebook_kl: float = 0.0
-    recognition_soft_commitment_mse_per_dimension: float = 0.0
-
-    generative_categorical_prior_uniform_kl: float = 0.0
-    generative_codebook_standard_normal_kl: float = 0.0
-
-    wake_decoder_nll: float = 0.0
-    wake_categorical_prior_nll: float = 0.0
-    wake_codebook_nll: float = 0.0
-
-    sleep_categorical_posterior_nll: float = 0.0
-    sleep_conditional_gaussian_posterior_nll: float = 0.0
+from statistical_wake_sleep.training.metrics import (
+    EpochMetricAccumulator,
+    EpochMetrics,
+    StepMetrics,
+)
 
 
 class WakeSleepTrainer:
@@ -535,52 +491,20 @@ class WakeSleepTrainer:
                 "more than one epoch."
             )
 
-        metric_names = (
-            "wake_loss",
-            "sleep_loss",
-            "mutual_information",
-            "wake_decoder_nll",
-            "wake_categorical_prior_nll",
-            "wake_codebook_nll",
-            "sleep_categorical_posterior_nll",
-            "sleep_conditional_gaussian_posterior_nll",
-            "recognition_conditional_codebook_kl",
-            "recognition_soft_commitment_mse_per_dimension",
-            "generative_categorical_prior_uniform_kl",
-            "generative_codebook_standard_normal_kl",
-        )
-
         epoch_results: list[EpochMetrics] = []
 
         for _epoch_offset in range(num_epochs):
-            totals = {name: 0.0 for name in metric_names}
-            num_samples = 0
-            num_batches = 0
+            accumulator = EpochMetricAccumulator()
 
             for batch in train_loader:
                 metrics = self.train_step(batch)
+                accumulator.update(metrics)
 
-                for name in metric_names:
-                    totals[name] += (
-                        getattr(metrics, name) * metrics.batch_size
-                    )
-
-                num_samples += metrics.batch_size
-                num_batches += 1
-
-            if num_batches == 0:
+            if accumulator.num_batches == 0:
                 raise ValueError("train_loader produced no batches.")
 
-            means = {
-                name: total / num_samples
-                for name, total in totals.items()
-            }
-
-            epoch_metrics = EpochMetrics(
+            epoch_metrics = accumulator.finalize(
                 epoch=len(self.history) + 1,
-                num_samples=num_samples,
-                num_batches=num_batches,
-                **means,
             )
 
             self.history.append(epoch_metrics)
