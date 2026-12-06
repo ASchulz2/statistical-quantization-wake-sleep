@@ -35,13 +35,18 @@ def test_validation_metrics_have_expected_shapes_and_ranges(
     model,
     observations,
 ):
-    labels = torch.arange(5)
+    labels = torch.arange(observations.shape[0])
     loader = [
         (observations[:3], labels[:3]),
         (observations[3:], labels[3:]),
     ]
 
-    metrics = evaluate_model(model, loader, device="cpu", seed=17)
+    metrics = evaluate_model(
+        model,
+        loader,
+        device="cpu",
+        seed=17,
+    )
 
     assert metrics.num_samples == 5
     assert metrics.num_batches == 2
@@ -49,7 +54,6 @@ def test_validation_metrics_have_expected_shapes_and_ranges(
 
     assert torch.isfinite(torch.tensor(metrics.validation_wake_loss))
     assert torch.isfinite(torch.tensor(metrics.reconstruction_nll))
-
     assert metrics.reconstruction_nll >= 0.0
 
     assert metrics.mean_posterior_entropy_nats >= 0.0
@@ -71,20 +75,61 @@ def test_validation_metrics_have_expected_shapes_and_ranges(
     assert metrics.codebook_variance_min <= metrics.codebook_variance_mean
     assert metrics.codebook_variance_mean <= metrics.codebook_variance_max
 
+    assert metrics.recognition_soft_commitment_mse_per_dimension >= 0.0
+    assert metrics.recognition_conditional_gaussian_kl_nats >= 0.0
+    assert metrics.recognition_conditional_gaussian_kl_nats_per_dimension >= 0.0
 
-def test_validation_metrics_match_manual_calculation(model, observations):
+    assert metrics.recognition_conditional_gaussian_kl_mean_nats >= 0.0
+    assert metrics.recognition_conditional_gaussian_kl_variance_nats >= 0.0
+
+    assert len(
+        metrics.recognition_soft_commitment_contribution_by_component
+    ) == 4
+    assert len(
+        metrics.recognition_conditional_gaussian_kl_contribution_by_component
+    ) == 4
+    assert len(
+        metrics.recognition_conditional_gaussian_kl_mean_contribution_by_component
+    ) == 4
+    assert len(
+        metrics.recognition_conditional_gaussian_kl_variance_contribution_by_component
+    ) == 4
+
+    assert sum(
+        metrics.recognition_soft_commitment_contribution_by_component
+    ) == pytest.approx(
+        metrics.recognition_soft_commitment_mse_per_dimension,
+        rel=1e-6,
+    )
+
+    assert sum(
+        metrics.recognition_conditional_gaussian_kl_contribution_by_component
+    ) == pytest.approx(
+        metrics.recognition_conditional_gaussian_kl_nats,
+        rel=1e-6,
+    )
+
+
+def test_validation_metrics_match_manual_calculation(
+    model,
+    observations,
+):
     seed = 17
+    num_posterior_samples = 2
     generator = torch.Generator(device="cpu").manual_seed(seed)
 
     with torch.no_grad():
         probabilities = model.recognition.component_probs(observations)
 
         tiny = torch.finfo(probabilities.dtype).tiny
+
         posterior_entropy = -(
-            probabilities * probabilities.clamp_min(tiny).log()
+            probabilities
+            * probabilities.clamp_min(tiny).log()
         ).sum(dim=-1).mean()
 
         aggregate_posterior = probabilities.mean(dim=0)
+
         aggregate_entropy = -(
             aggregate_posterior
             * aggregate_posterior.clamp_min(tiny).log()
@@ -92,21 +137,26 @@ def test_validation_metrics_match_manual_calculation(model, observations):
 
         expected_counts = torch.bincount(
             probabilities.argmax(dim=-1),
-            minlength=4,
+            minlength=model.num_components,
         )
 
         wake_loss_sum = 0.0
         reconstruction_nll_sum = 0.0
 
-        for _ in range(2):
+        for _ in range(num_posterior_samples):
             indices, latent = model.sample_posterior(
                 observations,
                 generator=generator,
             )
 
             wake_loss_sum += (
-                -model.log_joint(observations, latent, indices).sum().item()
+                -model.log_joint(
+                    observations,
+                    latent,
+                    indices,
+                ).sum().item()
             )
+
             reconstruction_nll_sum += (
                 -model.generative.decoder.log_prob(
                     observations,
@@ -119,26 +169,34 @@ def test_validation_metrics_match_manual_calculation(model, observations):
         [observations],
         device="cpu",
         seed=seed,
-        num_posterior_samples=2,
+        num_posterior_samples=num_posterior_samples,
     )
+
+    denominator = observations.shape[0] * num_posterior_samples
 
     torch.testing.assert_close(
         torch.tensor(metrics.validation_wake_loss),
-        torch.tensor(wake_loss_sum / 10),
+        torch.tensor(wake_loss_sum / denominator),
     )
+
     torch.testing.assert_close(
         torch.tensor(metrics.reconstruction_nll),
-        torch.tensor(reconstruction_nll_sum / 10),
+        torch.tensor(reconstruction_nll_sum / denominator),
     )
+
     torch.testing.assert_close(
         torch.tensor(metrics.mean_posterior_entropy_nats),
         posterior_entropy,
     )
+
     torch.testing.assert_close(
         torch.tensor(metrics.aggregate_posterior_entropy_nats),
         aggregate_entropy,
     )
-    assert metrics.hard_component_counts == tuple(expected_counts.tolist())
+
+    assert metrics.hard_component_counts == tuple(
+        expected_counts.tolist()
+    )
 
 
 @pytest.mark.parametrize(
@@ -162,6 +220,7 @@ def test_validation_wake_loss_respects_codebook_estimator(
         logits, posterior_means, posterior_variances = (
             model.recognition(observations)
         )
+
         responsibilities = torch.softmax(logits, dim=-1)
 
         expected_codebook = expected_codebook_log_prob(
@@ -223,6 +282,7 @@ def test_validation_is_reproducible(model, observations):
         seed=123,
         num_posterior_samples=3,
     )
+
     second = evaluate_model(
         model,
         [observations],
@@ -234,7 +294,10 @@ def test_validation_is_reproducible(model, observations):
     assert first == second
 
 
-@pytest.mark.parametrize("initial_training_mode", [True, False])
+@pytest.mark.parametrize(
+    "initial_training_mode",
+    [True, False],
+)
 def test_evaluation_restores_original_model_mode(
     model,
     observations,
@@ -242,7 +305,11 @@ def test_evaluation_restores_original_model_mode(
 ):
     model.train(initial_training_mode)
 
-    evaluate_model(model, [observations], device="cpu")
+    evaluate_model(
+        model,
+        [observations],
+        device="cpu",
+    )
 
     assert model.training is initial_training_mode
 
@@ -258,37 +325,80 @@ def test_evaluation_accepts_tensor_batches(model, observations):
     assert metrics.num_batches == 2
 
 
-def test_evaluation_does_not_create_parameter_gradients(model, observations):
-    evaluate_model(model, [observations], device="cpu")
+def test_evaluation_does_not_create_parameter_gradients(
+    model,
+    observations,
+):
+    evaluate_model(
+        model,
+        [observations],
+        device="cpu",
+    )
 
-    assert all(parameter.grad is None for parameter in model.parameters())
+    assert all(
+        parameter.grad is None
+        for parameter in model.parameters()
+    )
 
 
 def test_evaluation_rejects_empty_loader(model):
-    with pytest.raises(ValueError, match="data_loader produced no batches"):
+    with pytest.raises(
+        ValueError,
+        match="data_loader produced no batches",
+    ):
         evaluate_model(model, [], device="cpu")
 
 
-def test_evaluation_rejects_wrong_observation_dimension(model):
+def test_evaluation_rejects_wrong_observation_dimension(
+    model,
+):
     invalid_observations = torch.zeros(5, 10)
 
-    with pytest.raises(ValueError, match="Expected observation dimension 12"):
-        evaluate_model(model, [invalid_observations], device="cpu")
+    with pytest.raises(
+        ValueError,
+        match="Expected observation dimension 12",
+    ):
+        evaluate_model(
+            model,
+            [invalid_observations],
+            device="cpu",
+        )
 
 
-@pytest.mark.parametrize("seed", [-1, True, 1.5])
-def test_evaluation_rejects_invalid_seed(model, observations, seed):
-    with pytest.raises((TypeError, ValueError), match="seed"):
-        evaluate_model(model, [observations], device="cpu", seed=seed)
+@pytest.mark.parametrize(
+    "seed",
+    [-1, True, 1.5],
+)
+def test_evaluation_rejects_invalid_seed(
+    model,
+    observations,
+    seed,
+):
+    with pytest.raises(
+        (TypeError, ValueError),
+        match="seed",
+    ):
+        evaluate_model(
+            model,
+            [observations],
+            device="cpu",
+            seed=seed,
+        )
 
 
-@pytest.mark.parametrize("num_samples", [0, -1, 1.5, True])
+@pytest.mark.parametrize(
+    "num_samples",
+    [0, -1, 1.5, True],
+)
 def test_evaluation_rejects_invalid_posterior_sample_count(
     model,
     observations,
     num_samples,
 ):
-    with pytest.raises(ValueError, match="num_posterior_samples"):
+    with pytest.raises(
+        ValueError,
+        match="num_posterior_samples",
+    ):
         evaluate_model(
             model,
             [observations],
@@ -297,9 +407,14 @@ def test_evaluation_rejects_invalid_posterior_sample_count(
         )
 
 
-def test_information_metrics_match_manual_calculation(model, observations):
+def test_information_metrics_match_manual_calculation(
+    model,
+    observations,
+):
     with torch.no_grad():
-        probabilities = model.recognition.component_probs(observations).double()
+        probabilities = (
+            model.recognition.component_probs(observations).double()
+        )
         aggregate = probabilities.mean(dim=0)
 
         prior = torch.softmax(
@@ -340,23 +455,40 @@ def test_information_metrics_match_manual_calculation(model, observations):
         expected_mutual_information.item(),
         abs=1e-7,
     )
+
     assert metrics.aggregate_posterior_prior_kl_nats == pytest.approx(
         expected_kl.item(),
         abs=1e-7,
     )
+
     assert metrics.mutual_information_x_k_nats >= 0.0
     assert metrics.aggregate_posterior_prior_kl_nats >= 0.0
 
 
-def test_old_validation_metrics_can_be_loaded(model, observations):
-    """Old checkpoints without the new fields remain compatible."""
-    metrics = evaluate_model(model, [observations], device="cpu")
+def test_old_validation_metrics_can_be_loaded(
+    model,
+    observations,
+):
+    """Old checkpoints without newer optional diagnostics remain compatible."""
+    metrics = evaluate_model(
+        model,
+        [observations],
+        device="cpu",
+    )
 
     old_payload = asdict(metrics)
-    old_payload.pop("mutual_information_x_k_nats")
-    old_payload.pop("aggregate_posterior_prior_kl_nats")
 
-    for field in (
+    optional_fields = (
+        "mutual_information_x_k_nats",
+        "aggregate_posterior_prior_kl_nats",
+        "recognition_posterior_mean_rms",
+        "recognition_within_component_variance_mean",
+        "recognition_between_observation_variance_mean",
+        "recognition_total_posterior_variance_mean",
+        "recognition_within_component_variance_by_component",
+        "recognition_between_observation_variance_by_component",
+        "recognition_total_posterior_variance_by_component",
+        "codebook_mean_rms",
         "recognition_posterior_weighted_within_component_variance_mean",
         "recognition_posterior_weighted_between_observation_variance_mean",
         "recognition_posterior_weighted_between_component_variance_mean",
@@ -364,38 +496,74 @@ def test_old_validation_metrics_can_be_loaded(model, observations):
         "recognition_marginal_posterior_variance_mean",
         "recognition_component_mean_vectors",
         "recognition_global_mean_vector",
-    ):
+        "recognition_soft_commitment_mse_per_dimension",
+        "recognition_soft_commitment_contribution_by_component",
+        "recognition_conditional_gaussian_kl_nats",
+        "recognition_conditional_gaussian_kl_nats_per_dimension",
+        "recognition_conditional_gaussian_kl_contribution_by_component",
+        "recognition_conditional_gaussian_kl_mean_nats",
+        "recognition_conditional_gaussian_kl_variance_nats",
+        "recognition_conditional_gaussian_kl_mean_nats_per_dimension",
+        "recognition_conditional_gaussian_kl_variance_nats_per_dimension",
+        "recognition_conditional_gaussian_kl_mean_contribution_by_component",
+        "recognition_conditional_gaussian_kl_variance_contribution_by_component",
+    )
+
+    for field in optional_fields:
         old_payload.pop(field)
 
     restored = evaluation_metrics.ValidationMetrics(**old_payload)
 
+    # Information diagnostics have explicit backward-compatible derivations.
     assert restored.mutual_information_x_k_nats == pytest.approx(
         metrics.aggregate_posterior_entropy_nats
         - metrics.mean_posterior_entropy_nats,
     )
+
     assert restored.aggregate_posterior_prior_kl_nats == pytest.approx(
         metrics.aggregate_posterior_prior_kl_nats,
     )
 
-    assert (
-        restored.recognition_posterior_weighted_within_component_variance_mean
-        is None
+    # Optional scalar diagnostics default to None.
+    optional_scalar_fields = (
+        "recognition_posterior_mean_rms",
+        "recognition_within_component_variance_mean",
+        "recognition_between_observation_variance_mean",
+        "recognition_total_posterior_variance_mean",
+        "codebook_mean_rms",
+        "recognition_posterior_weighted_within_component_variance_mean",
+        "recognition_posterior_weighted_between_observation_variance_mean",
+        "recognition_posterior_weighted_between_component_variance_mean",
+        "recognition_posterior_weighted_conditional_variance_mean",
+        "recognition_marginal_posterior_variance_mean",
+        "recognition_soft_commitment_mse_per_dimension",
+        "recognition_conditional_gaussian_kl_nats",
+        "recognition_conditional_gaussian_kl_nats_per_dimension",
+        "recognition_conditional_gaussian_kl_mean_nats",
+        "recognition_conditional_gaussian_kl_variance_nats",
+        "recognition_conditional_gaussian_kl_mean_nats_per_dimension",
+        "recognition_conditional_gaussian_kl_variance_nats_per_dimension",
     )
-    assert (
-        restored.recognition_posterior_weighted_between_observation_variance_mean
-        is None
+
+    for field in optional_scalar_fields:
+        assert getattr(restored, field) is None
+
+    # Optional vector diagnostics default to empty tuples.
+    optional_vector_fields = (
+        "recognition_within_component_variance_by_component",
+        "recognition_between_observation_variance_by_component",
+        "recognition_total_posterior_variance_by_component",
+        "recognition_component_mean_vectors",
+        "recognition_global_mean_vector",
+        "recognition_soft_commitment_contribution_by_component",
+        "recognition_conditional_gaussian_kl_contribution_by_component",
+        "recognition_conditional_gaussian_kl_mean_contribution_by_component",
+        "recognition_conditional_gaussian_kl_variance_contribution_by_component",
     )
-    assert (
-        restored.recognition_posterior_weighted_between_component_variance_mean
-        is None
-    )
-    assert (
-        restored.recognition_posterior_weighted_conditional_variance_mean
-        is None
-    )
-    assert restored.recognition_marginal_posterior_variance_mean is None
-    assert restored.recognition_component_mean_vectors == ()
-    assert restored.recognition_global_mean_vector == ()
+
+    for field in optional_vector_fields:
+        assert getattr(restored, field) == ()
+
 
 def test_posterior_variance_decomposition_matches_manual_calculation(
     model,
@@ -499,7 +667,9 @@ def test_posterior_variance_decomposition_matches_manual_calculation(
 
     assert sum(
         metrics.recognition_within_component_variance_by_component
-    ) / model.num_components == pytest.approx(within.mean(dim=-1).mean().item())
+    ) / model.num_components == pytest.approx(
+        within.mean(dim=-1).mean().item()
+    )
 
     assert metrics.codebook_mean_rms is not None
 
@@ -547,4 +717,209 @@ def test_posterior_variance_decomposition_matches_manual_calculation(
             dtype=torch.float64,
         ),
         global_mean,
+    )
+
+
+def test_recognition_regularizer_diagnostics_match_manual_calculation(
+    model,
+    observations,
+):
+    with torch.no_grad():
+        logits, posterior_means, posterior_variances = (
+            model.recognition(observations)
+        )
+
+        responsibilities = torch.softmax(logits, dim=-1).double()
+        means = posterior_means.double()
+        variances = posterior_variances.double()
+
+        codebook = model.generative.codebook
+        codebook_means = codebook.means.detach().double()
+        codebook_variances = codebook.variances.detach().double()
+
+        difference = means - codebook_means.unsqueeze(0)
+        codebook_variance = codebook_variances.unsqueeze(0)
+
+        # ---------------------------------------------------------
+        # Soft commitment: responsibility-weighted mean mismatch
+        # ---------------------------------------------------------
+        commitment_per_component = difference.square().mean(dim=-1)
+
+        expected_commitment_by_component = (
+            responsibilities * commitment_per_component
+        ).mean(dim=0)
+
+        expected_commitment = expected_commitment_by_component.sum()
+
+        # ---------------------------------------------------------
+        # Analytic conditional Gaussian KL
+        # ---------------------------------------------------------
+        # Mean contribution:
+        # 0.5 * sum_j (m_j - mu_j)^2 / s_j
+        kl_mean_per_component = 0.5 * (
+            difference.square() / codebook_variance
+        ).sum(dim=-1)
+
+        # Variance contribution:
+        # 0.5 * sum_j [log(s_j / v_j) + v_j / s_j - 1]
+        kl_variance_per_component = 0.5 * (
+            torch.log(codebook_variance / variances)
+            + variances / codebook_variance
+            - 1.0
+        ).sum(dim=-1)
+
+        expected_kl_mean_by_component = (
+            responsibilities * kl_mean_per_component
+        ).mean(dim=0)
+
+        expected_kl_variance_by_component = (
+            responsibilities * kl_variance_per_component
+        ).mean(dim=0)
+
+        expected_kl_mean = expected_kl_mean_by_component.sum()
+        expected_kl_variance = expected_kl_variance_by_component.sum()
+
+        expected_kl_by_component = (
+            expected_kl_mean_by_component
+            + expected_kl_variance_by_component
+        )
+
+        expected_kl = expected_kl_mean + expected_kl_variance
+
+    metrics = evaluate_model(
+        model,
+        [observations[:3], observations[3:]],
+        device="cpu",
+    )
+
+    # -------------------------------------------------------------
+    # Soft commitment
+    # -------------------------------------------------------------
+    assert (
+        metrics.recognition_soft_commitment_mse_per_dimension
+        == pytest.approx(expected_commitment.item(), rel=1e-6)
+    )
+
+    torch.testing.assert_close(
+        torch.tensor(
+            metrics.recognition_soft_commitment_contribution_by_component,
+            dtype=torch.float64,
+        ),
+        expected_commitment_by_component,
+    )
+
+    assert sum(
+        metrics.recognition_soft_commitment_contribution_by_component
+    ) == pytest.approx(
+        metrics.recognition_soft_commitment_mse_per_dimension,
+        rel=1e-6,
+    )
+
+    # -------------------------------------------------------------
+    # Conditional Gaussian KL: mean and variance contributions
+    # -------------------------------------------------------------
+    assert (
+        metrics.recognition_conditional_gaussian_kl_mean_nats
+        == pytest.approx(expected_kl_mean.item(), rel=1e-6)
+    )
+
+    assert (
+        metrics.recognition_conditional_gaussian_kl_variance_nats
+        == pytest.approx(expected_kl_variance.item(), rel=1e-6)
+    )
+
+    assert (
+        metrics.recognition_conditional_gaussian_kl_nats
+        == pytest.approx(expected_kl.item(), rel=1e-6)
+    )
+
+    assert (
+        metrics.recognition_conditional_gaussian_kl_nats_per_dimension
+        == pytest.approx(
+            expected_kl.item() / model.latent_dim,
+            rel=1e-6,
+        )
+    )
+
+    assert (
+        metrics.recognition_conditional_gaussian_kl_mean_nats_per_dimension
+        == pytest.approx(
+            expected_kl_mean.item() / model.latent_dim,
+            rel=1e-6,
+        )
+    )
+
+    assert (
+        metrics.recognition_conditional_gaussian_kl_variance_nats_per_dimension
+        == pytest.approx(
+            expected_kl_variance.item() / model.latent_dim,
+            rel=1e-6,
+        )
+    )
+
+    assert metrics.recognition_conditional_gaussian_kl_mean_nats >= 0.0
+    assert metrics.recognition_conditional_gaussian_kl_variance_nats >= 0.0
+
+    # -------------------------------------------------------------
+    # Per-component contribution checks
+    # -------------------------------------------------------------
+    torch.testing.assert_close(
+        torch.tensor(
+            metrics.recognition_conditional_gaussian_kl_mean_contribution_by_component,
+            dtype=torch.float64,
+        ),
+        expected_kl_mean_by_component,
+    )
+
+    torch.testing.assert_close(
+        torch.tensor(
+            metrics.recognition_conditional_gaussian_kl_variance_contribution_by_component,
+            dtype=torch.float64,
+        ),
+        expected_kl_variance_by_component,
+    )
+
+    torch.testing.assert_close(
+        torch.tensor(
+            metrics.recognition_conditional_gaussian_kl_contribution_by_component,
+            dtype=torch.float64,
+        ),
+        expected_kl_by_component,
+    )
+
+    assert sum(
+        metrics.recognition_conditional_gaussian_kl_mean_contribution_by_component
+    ) == pytest.approx(
+        metrics.recognition_conditional_gaussian_kl_mean_nats,
+        rel=1e-6,
+    )
+
+    assert sum(
+        metrics.recognition_conditional_gaussian_kl_variance_contribution_by_component
+    ) == pytest.approx(
+        metrics.recognition_conditional_gaussian_kl_variance_nats,
+        rel=1e-6,
+    )
+
+    assert sum(
+        metrics.recognition_conditional_gaussian_kl_contribution_by_component
+    ) == pytest.approx(
+        metrics.recognition_conditional_gaussian_kl_nats,
+        rel=1e-6,
+    )
+
+    # The component-wise KL must equal the sum of its two parts.
+    torch.testing.assert_close(
+        torch.tensor(
+            metrics.recognition_conditional_gaussian_kl_contribution_by_component,
+            dtype=torch.float64,
+        ),
+        torch.tensor(
+            metrics.recognition_conditional_gaussian_kl_mean_contribution_by_component,
+            dtype=torch.float64,
+        )
+        + torch.tensor(
+            metrics.recognition_conditional_gaussian_kl_variance_contribution_by_component,
+            dtype=torch.float64,
+        ),
     )
