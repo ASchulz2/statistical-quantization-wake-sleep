@@ -144,6 +144,34 @@ def print_epoch_metrics(
             f"{validation_metrics.codebook_mean_rms:.4f}"
         )
 
+    weighted_diagnostics = [
+        (
+            "Within-component W_q",
+            validation_metrics.recognition_posterior_weighted_within_component_variance_mean,
+        ),
+        (
+            "Between-observation B_q",
+            validation_metrics.recognition_posterior_weighted_between_observation_variance_mean,
+        ),
+        (
+            "Between-component C_q",
+            validation_metrics.recognition_posterior_weighted_between_component_variance_mean,
+        ),
+        (
+            "Conditional total W_q+B_q",
+            validation_metrics.recognition_posterior_weighted_conditional_variance_mean,
+        ),
+        (
+            "Marginal posterior total",
+            validation_metrics.recognition_marginal_posterior_variance_mean,
+        ),
+    ]
+
+    if weighted_diagnostics[0][1] is not None:
+        print("\nPosterior-mass-weighted variance decomposition")
+
+        for label, value in weighted_diagnostics:
+            print(f"  {label:<32} {value:.4f}")
 
 def print_component_diagnostics(
     validation_metrics: ValidationMetrics,

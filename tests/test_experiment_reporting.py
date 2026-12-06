@@ -58,6 +58,13 @@ def make_validation_metrics() -> ValidationMetrics:
         codebook_variance_max=2.0,
         mutual_information_x_k_nats=0.2,
         aggregate_posterior_prior_kl_nats=0.01,
+        recognition_posterior_weighted_within_component_variance_mean=0.2,
+        recognition_posterior_weighted_between_observation_variance_mean=0.5,
+        recognition_posterior_weighted_between_component_variance_mean=0.3,
+        recognition_posterior_weighted_conditional_variance_mean=0.7,
+        recognition_marginal_posterior_variance_mean=1.0,
+        recognition_component_mean_vectors=((0.0, 0.0), (1.0, 1.0)),
+        recognition_global_mean_vector=(0.5, 0.5),
     )
 
 
@@ -227,6 +234,9 @@ def test_print_epoch_metrics_includes_key_sections(capsys) -> None:
     assert "Categorical posterior" in output
     assert "Statistical codebook" in output
     assert "Mutual information I_q(X;K)" in output
+    assert "Posterior-mass-weighted variance decomposition" in output
+    assert "Between-component C_q" in output
+    assert "Marginal posterior total" in output
 
 
 def test_print_component_diagnostics_includes_all_components(

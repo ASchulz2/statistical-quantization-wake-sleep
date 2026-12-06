@@ -51,6 +51,37 @@ def make_history():
     }
 
 
+def make_history_with_variance_decomposition():
+    history = make_history()
+
+    for epoch, record in enumerate(history["epochs"], start=1):
+        validation = record["validation"]
+
+        within = 0.5 * epoch
+        between_observations = 1.0 * epoch
+        between_components = 0.25 * epoch
+        conditional = within + between_observations
+        marginal = conditional + between_components
+
+        validation.update(
+            recognition_posterior_weighted_within_component_variance_mean=(
+                within
+            ),
+            recognition_posterior_weighted_between_observation_variance_mean=(
+                between_observations
+            ),
+            recognition_posterior_weighted_between_component_variance_mean=(
+                between_components
+            ),
+            recognition_posterior_weighted_conditional_variance_mean=(
+                conditional
+            ),
+            recognition_marginal_posterior_variance_mean=marginal,
+        )
+
+    return history
+
+
 def test_plot_experiment_history_creates_all_figures(tmp_path):
     history_path = tmp_path / "history.json"
 
@@ -138,3 +169,21 @@ def test_plot_experiment_history_rejects_invalid_probabilities(tmp_path):
 def test_plot_experiment_history_rejects_missing_file(tmp_path):
     with pytest.raises(FileNotFoundError, match="History file not found"):
         plot_experiment_history(tmp_path / "missing.json")
+
+def test_plot_experiment_history_creates_variance_decomposition_plot(
+    tmp_path,
+):
+    history_path = tmp_path / "history.json"
+
+    history_path.write_text(
+        json.dumps(make_history_with_variance_decomposition()),
+        encoding="utf-8",
+    )
+
+    paths = plot_experiment_history(history_path)
+
+    assert "posterior_variance_decomposition" in paths
+
+    plot_path = paths["posterior_variance_decomposition"]
+    assert plot_path.is_file()
+    assert plot_path.stat().st_size > 0
