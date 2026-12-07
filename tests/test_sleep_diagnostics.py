@@ -8,7 +8,10 @@ import torch
 from statistical_wake_sleep.checkpointing import load_checkpoint, save_checkpoint
 from statistical_wake_sleep.config import TrainingConfig
 from statistical_wake_sleep.experiment.cli import parse_arguments
-from statistical_wake_sleep.experiment.config import ExperimentOptions, ExperimentSettings
+from statistical_wake_sleep.experiment.config import (
+    ExperimentOptions,
+    ExperimentSettings,
+)
 from statistical_wake_sleep.experiment.paths import ExperimentPaths
 from statistical_wake_sleep.models import WakeSleepModel
 from statistical_wake_sleep.objectives import sleep_objective_terms
@@ -25,10 +28,11 @@ def make_model() -> WakeSleepModel:
         decoder_hidden_dims=(8,),
         recognition_hidden_dims=(8,),
     )
+    logits = torch.tensor(
+        [math.log(0.1), math.log(0.2), math.log(0.3), math.log(0.4)]
+    )
     with torch.no_grad():
-        model.generative.codebook.logits.copy_(
-            torch.tensor([math.log(0.1), math.log(0.2), math.log(0.3), math.log(0.4)])
-        )
+        model.generative.codebook.logits.copy_(logits)
     return model
 
 
@@ -38,51 +42,83 @@ def _manual_stratified_terms(
     generator: torch.Generator,
 ) -> tuple[torch.Tensor, torch.Tensor, float, float]:
     codebook = model.generative.codebook
-    count = model.num_components
-    if batch_size >= count:
-        counts = torch.full((count,), batch_size // count, dtype=torch.long)
-        remainder = batch_size % count
+    num_components = model.num_components
+
+    if batch_size >= num_components:
+        counts = torch.full(
+            (num_components,),
+            batch_size // num_components,
+            dtype=torch.long,
+        )
+        remainder = batch_size % num_components
         if remainder:
-            counts[torch.randperm(count, generator=generator)[:remainder]] += 1
-        indices = torch.repeat_interleave(torch.arange(count), counts)
+            counts[torch.randperm(num_components, generator=generator)[:remainder]] += 1
+        indices = torch.repeat_interleave(
+            torch.arange(num_components),
+            counts,
+        )
         proposal = counts.to(codebook.means.dtype) / batch_size
         weights = codebook.prior_probs.detach()[indices] / proposal[indices]
     else:
-        indices = torch.randperm(count, generator=generator)[:batch_size]
-        weights = count * codebook.prior_probs.detach()[indices]
-        counts = torch.bincount(indices, minlength=count)
+        indices = torch.randperm(
+            num_components,
+            generator=generator,
+        )[:batch_size]
+        weights = num_components * codebook.prior_probs.detach()[indices]
+        counts = torch.bincount(indices, minlength=num_components)
 
     with torch.no_grad():
-        latent = codebook.sample_given_components(indices, generator=generator)
-        observations = model.generative.decoder.sample(latent, generator=generator)
+        latent = codebook.sample_given_components(
+            indices,
+            generator=generator,
+        )
+        observations = model.generative.decoder.sample(
+            latent,
+            generator=generator,
+        )
 
     posterior = model.recognition(observations)
     log_component = model.recognition.log_prob_component(
-        observations, indices, posterior_parameters=posterior
+        observations,
+        indices,
+        posterior_parameters=posterior,
     )
     log_latent = model.recognition.log_prob_given_component(
-        observations, latent, indices, posterior_parameters=posterior
+        observations,
+        latent,
+        indices,
+        posterior_parameters=posterior,
     )
     weights = weights.to(log_component.dtype)
     categorical = -(weights * log_component).mean()
     gaussian = -(weights * log_latent).mean()
-    ess = weights.sum().square() / weights.square().sum()
+    effective_sample_size = weights.sum().square() / weights.square().sum()
+
     return (
         categorical,
         gaussian,
         float((counts > 0).float().mean().item()),
-        float((ess / batch_size).clamp(max=1.0).item()),
+        float((effective_sample_size / batch_size).clamp(max=1.0).item()),
     )
 
 
 @pytest.mark.parametrize("batch_size", [9, 2])
-def test_stratified_sleep_uses_unbiased_importance_weighting(batch_size):
+def test_stratified_sleep_uses_unbiased_importance_weighting(
+    batch_size: int,
+) -> None:
     model = make_model()
     actual_generator = torch.Generator().manual_seed(7)
     expected_generator = torch.Generator().manual_seed(7)
 
-    expected_cat, expected_gauss, expected_coverage, expected_ess = (
-        _manual_stratified_terms(model, batch_size, expected_generator)
+    (
+        expected_categorical,
+        expected_gaussian,
+        expected_coverage,
+        expected_ess,
+    ) = _manual_stratified_terms(
+        model,
+        batch_size,
+        expected_generator,
     )
     actual = sleep_objective_terms(
         model,
@@ -91,10 +127,13 @@ def test_stratified_sleep_uses_unbiased_importance_weighting(batch_size):
         component_sampling="stratified",
     )
 
-    torch.testing.assert_close(actual.categorical_posterior_nll, expected_cat)
+    torch.testing.assert_close(
+        actual.categorical_posterior_nll,
+        expected_categorical,
+    )
     torch.testing.assert_close(
         actual.conditional_gaussian_posterior_nll,
-        expected_gauss,
+        expected_gaussian,
     )
     assert actual.diagnostics.component_coverage == pytest.approx(
         expected_coverage
@@ -104,7 +143,28 @@ def test_stratified_sleep_uses_unbiased_importance_weighting(batch_size):
     )
 
 
-def test_sleep_moment_ema_separates_within_and_between_variance():
+def test_stratified_sleep_gradients_only_reach_recognition() -> None:
+    model = make_model()
+    terms = sleep_objective_terms(
+        model,
+        batch_size=8,
+        generator=torch.Generator().manual_seed(19),
+        component_sampling="stratified",
+    )
+
+    terms.total.backward()
+
+    assert any(
+        parameter.grad is not None
+        for parameter in model.recognition_parameters()
+    )
+    assert all(
+        parameter.grad is None
+        for parameter in model.generative_parameters()
+    )
+
+
+def test_sleep_moment_ema_separates_within_and_between_variance() -> None:
     tracker = SleepMomentEMA(
         num_components=2,
         latent_dim=1,
@@ -127,7 +187,35 @@ def test_sleep_moment_ema_separates_within_and_between_variance():
     assert values.recovered_between_variance == pytest.approx(0.5)
 
 
-def test_sleep_moment_ema_state_round_trip_preserves_values():
+def test_sleep_moment_ema_preserves_unobserved_components_across_batches() -> None:
+    tracker = SleepMomentEMA(
+        num_components=2,
+        latent_dim=1,
+        decay=0.5,
+        min_effective_mass=0.5,
+        reference_batch_size=1,
+    )
+    tracker.update(
+        component_indices=torch.tensor([0]),
+        posterior_means=torch.tensor([[1.0]]),
+        posterior_variances=torch.tensor([[0.5]]),
+        codebook_means=torch.tensor([[1.0], [10.0]]),
+        codebook_variances=torch.tensor([[0.5], [2.0]]),
+    )
+    values = tracker.update(
+        component_indices=torch.tensor([1]),
+        posterior_means=torch.tensor([[10.0]]),
+        posterior_variances=torch.tensor([[2.0]]),
+        codebook_means=torch.tensor([[1.0], [10.0]]),
+        codebook_variances=torch.tensor([[0.5], [2.0]]),
+    )
+
+    assert values.component_coverage == 1.0
+    assert values.mean_rmse == pytest.approx(0.0, abs=1e-12)
+    assert tracker.num_updates == 2
+
+
+def test_sleep_moment_ema_state_round_trip_preserves_values() -> None:
     tracker = SleepMomentEMA(
         num_components=2,
         latent_dim=2,
@@ -142,6 +230,7 @@ def test_sleep_moment_ema_state_round_trip_preserves_values():
         torch.rand(2, 2) + 0.1,
     )
     expected = tracker.update(*inputs)
+
     restored = SleepMomentEMA(
         num_components=2,
         latent_dim=2,
@@ -155,7 +244,7 @@ def test_sleep_moment_ema_state_round_trip_preserves_values():
     assert restored.update(*inputs) == tracker.update(*inputs)
 
 
-def test_stratified_sleep_training_records_diagnostics():
+def test_stratified_sleep_training_records_diagnostics() -> None:
     model = make_model()
     trainer = WakeSleepTrainer(
         model,
@@ -178,28 +267,41 @@ def test_stratified_sleep_training_records_diagnostics():
     assert trainer.sleep_moment_ema_state_dict()["num_updates"] == 1
 
 
-def test_sleep_sampling_and_diagnostic_settings_are_exposed_in_cli():
+def test_sleep_sampling_and_diagnostic_settings_are_exposed_in_cli() -> None:
     parsed = parse_arguments(
         [
-            "--sleep-component-sampling", "stratified",
-            "--sleep-diagnostics-decay", "0.95",
-            "--sleep-diagnostics-min-effective-mass", "2.0",
+            "--sleep-component-sampling",
+            "stratified",
+            "--sleep-diagnostics-decay",
+            "0.95",
+            "--sleep-diagnostics-min-effective-mass",
+            "2.0",
         ]
     )
+
     assert parsed.options.sleep_component_sampling == "stratified"
     assert parsed.options.sleep_diagnostics_decay == pytest.approx(0.95)
     assert parsed.options.sleep_diagnostics_min_effective_mass == pytest.approx(2.0)
 
 
-def test_stratified_sleep_configuration_has_distinct_run_path():
+def test_stratified_sleep_configuration_has_distinct_run_path() -> None:
     options = ExperimentOptions(
         sleep_component_sampling="stratified",
         sleep_diagnostics_decay=0.95,
         sleep_diagnostics_min_effective_mass=2.0,
     )
     paths = ExperimentPaths.create(options, ExperimentSettings())
+
     assert "_sleep_stratified" in paths.checkpoint_dir.name
-    assert "_sleepdiag_d0p95_mass2" in paths.checkpoint_dir.name
+    assert "_sleepdiag_bs128_d0p95_mass2" in paths.checkpoint_dir.name
+
+
+def test_nondefault_sleep_reference_batch_size_has_distinct_run_path() -> None:
+    options = ExperimentOptions(sleep_component_sampling="standard")
+    settings = ExperimentSettings(batch_size=256)
+    paths = ExperimentPaths.create(options, settings)
+
+    assert "_sleepdiag_bs256_d0p99_mass1" in paths.checkpoint_dir.name
 
 
 @pytest.mark.parametrize(
@@ -211,15 +313,18 @@ def test_stratified_sleep_configuration_has_distinct_run_path():
         {"sleep_diagnostics_min_effective_mass": 0.0},
     ],
 )
-def test_training_config_rejects_invalid_sleep_diagnostics(kwargs):
+def test_training_config_rejects_invalid_sleep_diagnostics(
+    kwargs: dict[str, object],
+) -> None:
     with pytest.raises(ValueError):
         TrainingConfig(**kwargs)
 
 
-def test_sleep_diagnostic_ema_is_restored_from_checkpoint(tmp_path):
-    model = make_model()
+def test_sleep_diagnostic_ema_is_restored_from_checkpoint(
+    tmp_path,
+) -> None:
     trainer = WakeSleepTrainer(
-        model,
+        make_model(),
         TrainingConfig(
             sleep_diagnostics_reference_batch_size=5,
             seed=42,
