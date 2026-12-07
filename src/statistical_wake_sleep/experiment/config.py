@@ -29,6 +29,7 @@ InitializationMode = Literal[
 
 WakeCodebookEstimator = Literal["sampled", "analytic", "disabled"]
 CodebookUpdateMode = Literal["gradient", "online-moments"]
+SleepComponentSampling = Literal["standard", "stratified"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -189,6 +190,9 @@ class ExperimentOptions:
     online_moments_decay: float = 0.99
     online_moments_min_effective_mass: float = 1.0
     online_moments_variance_epsilon: float = 1e-4
+    sleep_component_sampling: SleepComponentSampling = "standard"
+    sleep_diagnostics_decay: float = 0.99
+    sleep_diagnostics_min_effective_mass: float = 1.0
     stage2_checkpoint: Path = Path(
         "checkpoints/mnist_ws_seed42_mi_0p5_init_posterior_codebook/"
         "best_mutual_information.pt"
@@ -261,6 +265,29 @@ class ExperimentOptions:
         ):
             raise ValueError(
                 "online_moments_variance_epsilon must be positive and finite."
+            )
+
+        if self.sleep_component_sampling not in {"standard", "stratified"}:
+            raise ValueError(
+                "sleep_component_sampling must be 'standard' or 'stratified'."
+            )
+        if (
+            isinstance(self.sleep_diagnostics_decay, bool)
+            or not isinstance(self.sleep_diagnostics_decay, (int, float))
+            or not math.isfinite(self.sleep_diagnostics_decay)
+            or not 0.0 <= self.sleep_diagnostics_decay < 1.0
+        ):
+            raise ValueError(
+                "sleep_diagnostics_decay must be finite and in [0, 1)."
+            )
+        if (
+            isinstance(self.sleep_diagnostics_min_effective_mass, bool)
+            or not isinstance(self.sleep_diagnostics_min_effective_mass, (int, float))
+            or not math.isfinite(self.sleep_diagnostics_min_effective_mass)
+            or self.sleep_diagnostics_min_effective_mass <= 0.0
+        ):
+            raise ValueError(
+                "sleep_diagnostics_min_effective_mass must be positive and finite."
             )
         if not isinstance(self.objective_config, ObjectiveConfig):
             raise TypeError(
