@@ -8,7 +8,6 @@ from torch import Tensor
 
 from statistical_wake_sleep.models import WakeSleepModel
 
-
 SleepComponentSampling = Literal["standard", "stratified"]
 
 
