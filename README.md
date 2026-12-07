@@ -30,6 +30,8 @@ If you are new to the repository, begin with the probabilistic model below, then
 - **Learning:** alternating Wake and Sleep updates with separate generative and recognition parameter groups.
 - **Wake estimator:** sampled, analytic, or disabled Gaussian codebook contribution.
 - **Codebook optimization:** gradient-based or online responsibility-weighted moment updates.
+- **Sleep sampling:** standard prior sampling or stratified component sampling with importance correction.
+- **Sleep diagnostics:** EMA comparisons between generated codebook moments and recognition-recovered moments.
 - **Optional regularization:** mutual-information regularization of categorical assignments.
 - **Dataset:** MNIST, with dynamic binarization for training and deterministic binarization for validation and test.
 - **Experiment support:** initialization strategies, checkpoint selection, resumable training, metrics, CSV diagnostics, and plots.
@@ -499,6 +501,9 @@ The main options are:
 | --online-moments-decay | 0.99 | EMA decay per reference batch |
 | --online-moments-min-effective-mass | 1.0 | Minimum decayed responsibility mass for updating a component |
 | --online-moments-variance-epsilon | 0.0001 | Positive variance margin above the codebook variance floor |
+| --sleep-component-sampling | standard | standard prior sampling or stratified component sampling |
+| --sleep-diagnostics-decay | 0.99 | EMA decay per reference batch for Sleep moment diagnostics |
+| --sleep-diagnostics-min-effective-mass | 1.0 | Minimum decayed component mass used in moment comparisons |
 
 ### Example: analytic Wake estimator with random initialization
 
@@ -517,6 +522,19 @@ ws-train --initialization random --codebook-update online-moments --wake-codeboo
 ```powershell
 ws-train --initialization random --codebook-update online-moments --wake-codebook-estimator disabled --epochs 20
 ```
+
+### Example: stratified Sleep sampling
+
+```powershell
+ws-train --sleep-component-sampling stratified --epochs 20
+```
+
+For `B >= M`, the sampler allocates `floor(B/M)` or `ceil(B/M)` samples to
+every component. Each sample from component `k` receives the importance
+weight `B * p_pi(k) / n_k`, where `n_k` is its component's allocated sample
+count. If `B < M`, a uniformly selected subset of distinct components is
+sampled and the Horvitz-Thompson weight `M * p_pi(k)` is used. Both estimators
+target the same prior-weighted Sleep objective as ordinary sampling.
 
 ### Example: recognition-only initialization
 
@@ -605,6 +623,16 @@ Recognition-posterior variance diagnostics provide additional information about 
 - **Codebook mean RMS:** root-mean-square magnitude of the Gaussian codebook means.
 
 Per-component variance decomposition values are also stored in the experiment history. These diagnostics help distinguish uncertainty within individual recognition distributions from variation in their means across observations.
+
+Sleep diagnostics are recorded in the same epoch history:
+
+- **Batch component coverage:** fraction of codebook components represented in the generated Sleep batch.
+- **Importance-weight ESS fraction:** effective sample size of the stratified importance weights divided by the batch size; it is 1 for standard prior sampling.
+- **EMA mean RMSE:** root-mean-square difference between the recognition-recovered component means and the corresponding generator means.
+- **EMA log-variance RMSE:** root-mean-square difference between their log variances.
+- **EMA recovered within/between variance:** decomposition of recognition-recovered variance into average conditional posterior variance and variation between posterior means.
+
+The Sleep EMA is diagnostic-only. It does not update the generative codebook and does not add a regularization term to the Sleep objective. Its sufficient statistics are stored in resumable checkpoints.
 
 The validation Wake loss is not a marginal log likelihood. The reconstruction NLL is evaluated using posterior latent samples and should not be interpreted as an exact marginal data likelihood.
 
