@@ -23,6 +23,7 @@ from statistical_wake_sleep.training.codebook_moments import (
     OnlineCodebookMomentUpdater,
 )
 from statistical_wake_sleep.training.metrics import StepMetrics
+from statistical_wake_sleep.training.sleep_diagnostics import SleepMomentEMA
 
 
 class TrainingStepExecutor:
@@ -71,6 +72,14 @@ class TrainingStepExecutor:
         self.recognition_optimizer = Adam(
             self.model.recognition_parameters(),
             lr=self.config.learning_rate,
+        )
+
+        self.sleep_moment_ema = SleepMomentEMA(
+            num_components=self.model.num_components,
+            latent_dim=self.model.latent_dim,
+            decay=self.config.sleep_diagnostics_decay,
+            min_effective_mass=self.config.sleep_diagnostics_min_effective_mass,
+            reference_batch_size=self.config.sleep_diagnostics_reference_batch_size,
         )
 
         self.generator = torch.Generator(device=self.device)
@@ -187,6 +196,12 @@ class TrainingStepExecutor:
             self.model.generative.codebook,
         )
 
+    def sleep_moment_ema_state_dict(self) -> dict:
+        return self.sleep_moment_ema.state_dict()
+
+    def load_sleep_moment_ema_state(self, state: dict | None) -> None:
+        self.sleep_moment_ema.load_state_dict(state)
+
     def train_step(self, batch: object) -> StepMetrics:
         """Perform recognition, codebook, Wake, and Sleep updates."""
         observations = self._prepare_observations(batch)
@@ -279,6 +294,14 @@ class TrainingStepExecutor:
             self.model,
             batch_size=batch_size,
             generator=self.generator,
+            component_sampling=self.config.sleep_component_sampling,
+        )
+        sleep_ema_metrics = self.sleep_moment_ema.update(
+            component_indices=sleep_terms.diagnostics.component_indices,
+            posterior_means=sleep_terms.diagnostics.posterior_means,
+            posterior_variances=sleep_terms.diagnostics.posterior_variances,
+            codebook_means=sleep_terms.diagnostics.codebook_means,
+            codebook_variances=sleep_terms.diagnostics.codebook_variances,
         )
 
         sleep_loss = (
@@ -398,5 +421,20 @@ class TrainingStepExecutor:
             ),
             generative_codebook_standard_normal_kl=float(
                 generative_codebook_standard_normal_kl.detach().item()
+            ),
+            sleep_batch_component_coverage=(
+                sleep_terms.diagnostics.component_coverage
+            ),
+            sleep_importance_weight_ess_fraction=(
+                sleep_terms.diagnostics.importance_weight_ess_fraction
+            ),
+            sleep_ema_mean_rmse=sleep_ema_metrics.mean_rmse,
+            sleep_ema_log_variance_rmse=sleep_ema_metrics.log_variance_rmse,
+            sleep_ema_component_coverage=sleep_ema_metrics.component_coverage,
+            sleep_ema_recovered_within_variance=(
+                sleep_ema_metrics.recovered_within_variance
+            ),
+            sleep_ema_recovered_between_variance=(
+                sleep_ema_metrics.recovered_between_variance
             ),
         )

@@ -30,6 +30,8 @@ If you are new to the repository, begin with the probabilistic model below, then
 - **Learning:** alternating Wake and Sleep updates with separate generative and recognition parameter groups.
 - **Wake estimator:** sampled, analytic, or disabled Gaussian codebook contribution.
 - **Codebook optimization:** gradient-based or online responsibility-weighted moment updates.
+- **Sleep sampling:** standard prior sampling or stratified component sampling with importance correction.
+- **Sleep diagnostics:** EMA comparisons between generated codebook moments and recognition-recovered moments.
 - **Optional regularization:** mutual-information regularization of categorical assignments.
 - **Dataset:** MNIST, with dynamic binarization for training and deterministic binarization for validation and test.
 - **Experiment support:** initialization strategies, checkpoint selection, resumable training, metrics, CSV diagnostics, and plots.
@@ -388,6 +390,52 @@ Training images use dynamic Bernoulli binarization: a new binary observation is 
 
 The default optimizer is Adam, with separate optimizer instances for the Wake and Sleep parameter groups.
 
+
+## Reference experiment: stratified Sleep on MNIST
+
+A 50-epoch stratified-Sleep run was completed with the following configuration:
+
+| Setting | Value |
+|---|---:|
+| Seed | 42 |
+| Training batch size | 256 |
+| Validation fraction | 0.2 |
+| Components $M$ | 64 |
+| Latent dimension | 2 (default) |
+| Decoder / recognition hidden dimensions | 128 / 128 |
+| Learning rate | $10^{-3}$ |
+| Categorical prior | Learned |
+| Wake codebook estimator | Sampled |
+| Codebook update | Online moments |
+| Online-moment decay / minimum mass | 0.99 / 1 |
+| Online-moment variance epsilon | $10^{-4}$ |
+| Mutual-information weight | 1.0 |
+| Conditional codebook KL weight | 1.0 |
+| Sleep component sampling | Stratified |
+| Sleep diagnostic decay / minimum mass | 0.99 / 1 |
+| Epochs | 50 |
+
+With $B=256$ and $M=64$, the stratified sampler draws exactly four Sleep samples per component in each full batch. The importance weight for a sample from component $k$ is $M p_\pi(k)$, preserving the prior-weighted Sleep objective despite equal component allocation.
+
+The observed run summary was:
+
+| Metric | Observed value |
+|---|---:|
+| Best validation Wake loss (epoch 50) | 190.784521 |
+| Final reconstruction NLL | 183.810927 |
+| Aggregate posterior perplexity | 17.58 |
+| Hard component utilization | 18 / 64 |
+| Best validation mutual information (epoch 47) | 2.702376 nats |
+| Codebook variance (minimum / mean / maximum) | 0.964577 / 2.337450 / 7.171513 |
+
+These values document one run with seed 42; they are not a comparison against standard Sleep sampling and do not establish a performance advantage. The relatively low aggregate perplexity and hard utilization indicate that the recognition aggregate posterior concentrates on a subset of the available components.
+
+The run can be reproduced with the experiment CLI by selecting `--sleep-component-sampling stratified` and the configuration above. For example, the essential strategy flags are:
+
+```powershell
+ws-train --seed 42 --batch-size 256 --num-components 64 --decoder-hidden-dims 128 --recognition-hidden-dims 128 --epochs 50 --categorical-prior learned --wake-codebook-estimator sampled --codebook-update online-moments --online-moments-decay 0.99 --online-moments-min-effective-mass 1 --online-moments-variance-epsilon 1e-4 --mutual-information-weight 1.0 --conditional-codebook-kl-weight 1 --sleep-component-sampling stratified --sleep-diagnostics-decay 0.99 --sleep-diagnostics-min-effective-mass 1
+```
+
 ## Installation
 
 Python 3.12 or newer is required.
@@ -499,6 +547,9 @@ The main options are:
 | --online-moments-decay | 0.99 | EMA decay per reference batch |
 | --online-moments-min-effective-mass | 1.0 | Minimum decayed responsibility mass for updating a component |
 | --online-moments-variance-epsilon | 0.0001 | Positive variance margin above the codebook variance floor |
+| --sleep-component-sampling | standard | standard prior sampling or stratified component sampling |
+| --sleep-diagnostics-decay | 0.99 | EMA decay per reference batch for Sleep moment diagnostics |
+| --sleep-diagnostics-min-effective-mass | 1.0 | Minimum decayed component mass used in moment comparisons |
 
 ### Example: analytic Wake estimator with random initialization
 
@@ -517,6 +568,19 @@ ws-train --initialization random --codebook-update online-moments --wake-codeboo
 ```powershell
 ws-train --initialization random --codebook-update online-moments --wake-codebook-estimator disabled --epochs 20
 ```
+
+### Example: stratified Sleep sampling
+
+```powershell
+ws-train --sleep-component-sampling stratified --epochs 20
+```
+
+For `B >= M`, the sampler allocates `floor(B/M)` or `ceil(B/M)` samples to
+every component. Each sample from component `k` receives the importance
+weight `B * p_pi(k) / n_k`, where `n_k` is its component's allocated sample
+count. If `B < M`, a uniformly selected subset of distinct components is
+sampled and the Horvitz-Thompson weight `M * p_pi(k)` is used. Both estimators
+target the same prior-weighted Sleep objective as ordinary sampling.
 
 ### Example: recognition-only initialization
 
@@ -561,7 +625,7 @@ checkpoints/
 
 The main files are:
 
-- **latest.pt** — state of the most recently completed epoch, including optimizer states, random-number-generator states, and online codebook moment sufficient statistics when that update mode is selected.
+- **latest.pt** — state of the most recently completed epoch, including optimizer states, random-number-generator states, online codebook moment sufficient statistics when selected, and Sleep diagnostic EMA state.
 - **best.pt** — checkpoint with the lowest validation Wake loss.
 - **best_mutual_information.pt** — checkpoint with the highest validation mutual information.
 - **history.json** — experiment configuration, per-epoch training and validation metrics, and best-checkpoint information.
@@ -606,6 +670,16 @@ Recognition-posterior variance diagnostics provide additional information about 
 
 Per-component variance decomposition values are also stored in the experiment history. These diagnostics help distinguish uncertainty within individual recognition distributions from variation in their means across observations.
 
+Sleep diagnostics are recorded in the same epoch history:
+
+- **Batch component coverage:** fraction of codebook components represented in the generated Sleep batch.
+- **Importance-weight ESS fraction:** effective sample size of the stratified importance weights divided by the batch size; it is 1 for standard prior sampling.
+- **EMA mean RMSE:** root-mean-square difference between the recognition-recovered component means and the corresponding generator means.
+- **EMA log-variance RMSE:** root-mean-square difference between their log variances.
+- **EMA recovered within/between variance:** decomposition of recognition-recovered variance into average conditional posterior variance and variation between posterior means.
+
+The Sleep EMA is diagnostic-only. It does not update the generative codebook and does not add a regularization term to the Sleep objective. Its sufficient statistics are stored in resumable checkpoints.
+
 The validation Wake loss is not a marginal log likelihood. The reconstruction NLL is evaluated using posterior latent samples and should not be interpreted as an exact marginal data likelihood.
 
 ### Generated figures
@@ -645,7 +719,8 @@ statistical-quantization-wake-sleep/
 │   ├── objectives/           # Wake and Sleep objectives
 │   ├── training/
 │   │   ├── ...               # Alternating Wake–Sleep trainer
-│   │   └── codebook_moments.py # Online responsibility-weighted Gaussian updates
+│   │   ├── codebook_moments.py # Online responsibility-weighted Gaussian updates
+│   │   └── sleep_diagnostics.py # Generator-to-recognition moment diagnostics
 │   ├── checkpointing.py      # Checkpoint serialization and restoration
 │   ├── config.py             # Training configuration
 │   ├── initialization.py     # Initialization and warm-start procedures

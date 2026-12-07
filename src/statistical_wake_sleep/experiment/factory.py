@@ -263,6 +263,12 @@ def _build_experiment_config(
         "online_moments_variance_epsilon": (
             options.online_moments_variance_epsilon
         ),
+        "sleep_component_sampling": options.sleep_component_sampling,
+        "sleep_diagnostics_decay": options.sleep_diagnostics_decay,
+        "sleep_diagnostics_min_effective_mass": (
+            options.sleep_diagnostics_min_effective_mass
+        ),
+        "sleep_diagnostics_reference_batch_size": settings.batch_size,
         "objective_config": asdict(options.objective_config),
     }
 
@@ -324,6 +330,12 @@ def create_experiment_components(
                 options.online_moments_variance_epsilon
             ),
             online_moments_reference_batch_size=settings.batch_size,
+            sleep_component_sampling=options.sleep_component_sampling,
+            sleep_diagnostics_decay=options.sleep_diagnostics_decay,
+            sleep_diagnostics_min_effective_mass=(
+                options.sleep_diagnostics_min_effective_mass
+            ),
+            sleep_diagnostics_reference_batch_size=settings.batch_size,
             seed=settings.seed,
             device="auto",
         ),

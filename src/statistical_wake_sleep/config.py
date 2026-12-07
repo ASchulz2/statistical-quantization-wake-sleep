@@ -25,6 +25,11 @@ class TrainingConfig:
     online_moments_variance_epsilon: float = 1e-4
     online_moments_reference_batch_size: int = 128
 
+    sleep_component_sampling: str = "standard"
+    sleep_diagnostics_decay: float = 0.99
+    sleep_diagnostics_min_effective_mass: float = 1.0
+    sleep_diagnostics_reference_batch_size: int = 128
+
     seed: int = 42
     device: str = "auto"
 
@@ -158,3 +163,28 @@ class TrainingConfig:
             raise ValueError(
                 "online_moments_reference_batch_size must be a positive integer."
             )
+
+        if self.sleep_component_sampling not in {"standard", "stratified"}:
+            raise ValueError(
+                "sleep_component_sampling must be 'standard' or 'stratified'."
+            )
+        if (
+            isinstance(self.sleep_diagnostics_decay, bool)
+            or not isinstance(self.sleep_diagnostics_decay, (int, float))
+            or not math.isfinite(self.sleep_diagnostics_decay)
+            or not 0.0 <= self.sleep_diagnostics_decay < 1.0
+        ):
+            raise ValueError("sleep_diagnostics_decay must be finite and in [0, 1).")
+        if (
+            isinstance(self.sleep_diagnostics_min_effective_mass, bool)
+            or not isinstance(self.sleep_diagnostics_min_effective_mass, (int, float))
+            or not math.isfinite(self.sleep_diagnostics_min_effective_mass)
+            or self.sleep_diagnostics_min_effective_mass <= 0.0
+        ):
+            raise ValueError("sleep_diagnostics_min_effective_mass must be positive and finite.")
+        if (
+            isinstance(self.sleep_diagnostics_reference_batch_size, bool)
+            or not isinstance(self.sleep_diagnostics_reference_batch_size, int)
+            or self.sleep_diagnostics_reference_batch_size <= 0
+        ):
+            raise ValueError("sleep_diagnostics_reference_batch_size must be a positive integer.")
