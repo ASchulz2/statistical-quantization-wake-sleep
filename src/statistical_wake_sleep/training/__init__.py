@@ -7,6 +7,10 @@ from statistical_wake_sleep.training.metrics import (
     EpochMetrics,
     StepMetrics,
 )
+from statistical_wake_sleep.training.sleep_diagnostics import (
+    SleepMomentEMA,
+    SleepMomentEMAValues,
+)
 from statistical_wake_sleep.training.trainer import WakeSleepTrainer
 
 __all__ = [
@@ -14,5 +18,7 @@ __all__ = [
     "EpochMetrics",
     "OnlineCodebookMomentUpdater",
     "StepMetrics",
+    "SleepMomentEMA",
+    "SleepMomentEMAValues",
     "WakeSleepTrainer",
 ]
