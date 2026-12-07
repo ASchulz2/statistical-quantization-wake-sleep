@@ -325,6 +325,24 @@ def build_parser() -> argparse.ArgumentParser:
         help="Wake codebook estimator: sampled, analytic, or disabled.",
     )
     parser.add_argument(
+        "--sleep-component-sampling",
+        choices=("standard", "stratified"),
+        default=options_defaults.sleep_component_sampling,
+        help="Sleep component sampling strategy.",
+    )
+    parser.add_argument(
+        "--sleep-diagnostics-decay",
+        type=decay_float,
+        default=options_defaults.sleep_diagnostics_decay,
+        help="EMA decay per reference batch for Sleep moment diagnostics.",
+    )
+    parser.add_argument(
+        "--sleep-diagnostics-min-effective-mass",
+        type=positive_float,
+        default=options_defaults.sleep_diagnostics_min_effective_mass,
+        help="Minimum component mass used in Sleep EMA moment comparisons.",
+    )
+    parser.add_argument(
         "--conditional-codebook-kl-weight",
         type=nonnegative_float,
         default=objective_defaults.recognition.conditional_codebook_kl,
@@ -557,6 +575,11 @@ def parse_arguments(
             ),
             online_moments_variance_epsilon=(
                 args.online_moments_variance_epsilon
+            ),
+            sleep_component_sampling=args.sleep_component_sampling,
+            sleep_diagnostics_decay=args.sleep_diagnostics_decay,
+            sleep_diagnostics_min_effective_mass=(
+                args.sleep_diagnostics_min_effective_mass
             ),
             stage2_checkpoint=args.stage2_checkpoint,
         )
