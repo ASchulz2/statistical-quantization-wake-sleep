@@ -99,6 +99,11 @@ class SleepMomentEMA:
         else:
             if any(value is None for value in self._state):
                 raise RuntimeError("Sleep moment EMA state is incomplete.")
+            if self._state[0].device != device:
+                self._state = [
+                    value.to(device=device)
+                    for value in self._state
+                ]
             for state, current in zip(self._state, batch_values, strict=True):
                 state.mul_(decay).add_(current)
 
