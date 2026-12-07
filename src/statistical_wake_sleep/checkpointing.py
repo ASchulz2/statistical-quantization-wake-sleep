@@ -173,6 +173,7 @@ def save_checkpoint(
         "codebook_moment_updater_state": (
             trainer.codebook_moment_updater_state_dict()
         ),
+        "sleep_moment_ema_state": trainer.sleep_moment_ema_state_dict(),
         "trainer_generator_state": trainer.generator.get_state(),
         "trainer_generator_device": str(trainer.generator.device),
         "trainer_history": [
@@ -256,6 +257,9 @@ def load_checkpoint(
     )
     trainer.load_codebook_moment_updater_state(
         checkpoint.get("codebook_moment_updater_state")
+    )
+    trainer.load_sleep_moment_ema_state(
+        checkpoint.get("sleep_moment_ema_state")
     )
 
     completed_epochs = checkpoint["completed_epochs"]
