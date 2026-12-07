@@ -122,6 +122,18 @@ class ExperimentPaths:
                 f"_codebook_online_bs{settings.batch_size}"
                 f"_d{decay}_mass{min_mass}_vareps{variance_epsilon}"
             )
+        if options.sleep_component_sampling == "stratified":
+            name += "_sleep_stratified"
+        if (
+            options.sleep_diagnostics_decay != 0.99
+            or options.sleep_diagnostics_min_effective_mass != 1.0
+        ):
+            decay = f"{options.sleep_diagnostics_decay:g}".replace(".", "p")
+            min_mass = (
+                f"{options.sleep_diagnostics_min_effective_mass:g}"
+                .replace(".", "p")
+            )
+            name += f"_sleepdiag_d{decay}_mass{min_mass}"
         name += _network_configuration_suffix(settings)
         return cls(checkpoint_dir=root / name)
 
