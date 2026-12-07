@@ -20,6 +20,8 @@ from statistical_wake_sleep.objectives.recognition import (
     standard_normal_kl,
 )
 from statistical_wake_sleep.objectives.sleep import (
+    SleepBatchDiagnostics,
+    SleepComponentSampling,
     SleepObjectiveTerms,
     sleep_objective,
     sleep_objective_terms,
@@ -40,6 +42,8 @@ __all__ = [
     "GenerativeRegularizerWeights",
     "categorical_prior_uniform_kl",
     "codebook_standard_normal_kl",
+    "SleepBatchDiagnostics",
+    "SleepComponentSampling",
     "SleepObjectiveTerms",
     "WakeLossWeights",
     "WakeObjectiveTerms",
