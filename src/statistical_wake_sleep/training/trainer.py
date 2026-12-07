@@ -112,6 +112,14 @@ class WakeSleepTrainer:
         """Restore online moment state from a resumable checkpoint."""
         self.step_executor.load_codebook_moment_updater_state(state)
 
+    def sleep_moment_ema_state_dict(self) -> dict:
+        """Return Sleep EMA diagnostics for resumable checkpoints."""
+        return self.step_executor.sleep_moment_ema_state_dict()
+
+    def load_sleep_moment_ema_state(self, state: dict | None) -> None:
+        """Restore Sleep EMA diagnostics from a checkpoint."""
+        self.step_executor.load_sleep_moment_ema_state(state)
+
     def train_step(self, batch: object) -> StepMetrics:
         """Execute one alternating Wake--Sleep optimization step."""
         return self.step_executor.train_step(batch)
