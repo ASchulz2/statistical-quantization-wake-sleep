@@ -35,7 +35,11 @@ class SleepObjectiveTerms:
 
     @property
     def total(self) -> Tensor:
-        return self.categorical_posterior_nll + self.conditional_gaussian_posterior_nll
+        """Return the unweighted sum of the two Sleep loss terms."""
+        return (
+            self.categorical_posterior_nll
+            + self.conditional_gaussian_posterior_nll
+        )
 
 
 def _stratified_component_batch(
@@ -43,27 +47,69 @@ def _stratified_component_batch(
     batch_size: int,
     generator: torch.Generator | None,
 ) -> tuple[Tensor, Tensor, Tensor, Tensor]:
-    """Generate balanced components and importance weights for the prior mixture."""
+    """Generate component-balanced samples with prior-correcting weights.
+
+    When B >= M, each component receives floor(B/M) or ceil(B/M) samples.
+    The component-specific proposal probability is n_k / B, where n_k is
+    the allocated number of samples for component k. When B < M, a uniformly
+    selected subset of B distinct components is used; its inclusion
+    probability is B/M and the corresponding Horvitz--Thompson weight is
+    M p_pi(k).
+    """
     codebook = model.generative.codebook
-    count = codebook.num_components
+    num_components = codebook.num_components
     device = codebook.means.device
 
-    if batch_size >= count:
-        counts = torch.full((count,), batch_size // count, dtype=torch.long, device=device)
-        remainder = batch_size % count
+    if batch_size >= num_components:
+        counts = torch.full(
+            (num_components,),
+            batch_size // num_components,
+            dtype=torch.long,
+            device=device,
+        )
+        remainder = batch_size % num_components
         if remainder:
-            counts[torch.randperm(count, device=device, generator=generator)[:remainder]] += 1
-        indices = torch.repeat_interleave(torch.arange(count, device=device), counts)
-        proposal_probs = counts.to(codebook.means.dtype) / batch_size
-        weights = codebook.prior_probs.detach()[indices] / proposal_probs[indices]
-    else:
-        # Uniform subset without replacement; Horvitz--Thompson correction.
-        indices = torch.randperm(count, device=device, generator=generator)[:batch_size]
-        weights = count * codebook.prior_probs.detach()[indices]
+            extra_components = torch.randperm(
+                num_components,
+                device=device,
+                generator=generator,
+            )[:remainder]
+            counts[extra_components] += 1
 
-    latent = codebook.sample_given_components(indices, generator=generator)
-    observations = model.generative.decoder.sample(latent, generator=generator)
-    return indices, latent, observations, weights
+        component_indices = torch.repeat_interleave(
+            torch.arange(num_components, device=device),
+            counts,
+        )
+        proposal_probs = counts.to(dtype=codebook.means.dtype) / batch_size
+        importance_weights = (
+            codebook.prior_probs.detach()[component_indices]
+            / proposal_probs[component_indices]
+        )
+    else:
+        component_indices = torch.randperm(
+            num_components,
+            device=device,
+            generator=generator,
+        )[:batch_size]
+        importance_weights = (
+            num_components * codebook.prior_probs.detach()[component_indices]
+        )
+
+    latent_vectors = codebook.sample_given_components(
+        component_indices,
+        generator=generator,
+    )
+    observations = model.generative.decoder.sample(
+        latent_vectors,
+        generator=generator,
+    )
+
+    return (
+        component_indices,
+        latent_vectors,
+        observations,
+        importance_weights,
+    )
 
 
 def sleep_objective_terms(
@@ -73,42 +119,61 @@ def sleep_objective_terms(
     *,
     component_sampling: SleepComponentSampling = "standard",
 ) -> SleepObjectiveTerms:
-    """Compute Sleep losses; stratified mode unbiasedly targets the prior mixture."""
+    """Compute Sleep losses using standard or stratified component sampling.
+
+    In stratified mode, importance weights correct the balanced proposal back
+    to the same categorical-prior-weighted Sleep objective as standard prior
+    sampling. All generated samples are detached from the generative model;
+    gradients flow only through the recognition network.
+    """
     if isinstance(batch_size, bool) or not isinstance(batch_size, int):
         raise TypeError("batch_size must be an integer.")
     if batch_size <= 0:
         raise ValueError("batch_size must be positive.")
     if component_sampling not in {"standard", "stratified"}:
-        raise ValueError("component_sampling must be 'standard' or 'stratified'.")
+        raise ValueError(
+            "component_sampling must be 'standard' or 'stratified'."
+        )
 
     with torch.no_grad():
         if component_sampling == "standard":
-            indices, latent, observations = model.sample_prior(
+            component_indices, latent_vectors, observations = model.sample_prior(
                 batch_size,
                 generator=generator,
             )
-            weights = torch.ones(batch_size, dtype=latent.dtype, device=latent.device)
+            importance_weights = torch.ones(
+                batch_size,
+                dtype=latent_vectors.dtype,
+                device=latent_vectors.device,
+            )
         else:
-            indices, latent, observations, weights = _stratified_component_batch(
+            (
+                component_indices,
+                latent_vectors,
+                observations,
+                importance_weights,
+            ) = _stratified_component_batch(
                 model,
                 batch_size,
                 generator,
             )
 
+        # Capture the generator parameters used to produce this Sleep batch.
         codebook = model.generative.codebook
-        target_means = codebook.means.detach().clone()
-        target_variances = codebook.variances.detach().clone()
+        codebook_means = codebook.means.detach().clone()
+        codebook_variances = codebook.variances.detach().clone()
 
+    # Share one recognition forward pass between both Sleep terms and diagnostics.
     posterior_parameters = model.recognition(observations)
     log_component = model.recognition.log_prob_component(
         observations,
-        indices,
+        component_indices,
         posterior_parameters=posterior_parameters,
     )
     log_latent = model.recognition.log_prob_given_component(
         observations,
-        latent,
-        indices,
+        latent_vectors,
+        component_indices,
         posterior_parameters=posterior_parameters,
     )
 
@@ -116,27 +181,40 @@ def sleep_objective_terms(
         categorical_nll = -log_component.mean()
         gaussian_nll = -log_latent.mean()
     else:
-        weights = weights.to(dtype=log_component.dtype)
+        weights = importance_weights.to(dtype=log_component.dtype)
         categorical_nll = -(weights * log_component).mean()
         gaussian_nll = -(weights * log_latent).mean()
 
-    actual_batch_size = indices.shape[0]
-    counts = torch.bincount(indices, minlength=model.num_components)
-    coverage = float((counts > 0).float().mean().item())
-    ess = weights.sum().square() / weights.square().sum().clamp_min(
-        torch.finfo(weights.dtype).tiny
+    actual_batch_size = component_indices.shape[0]
+    component_counts = torch.bincount(
+        component_indices,
+        minlength=model.num_components,
     )
-    ess_fraction = float((ess / actual_batch_size).clamp(max=1.0).item())
+    component_coverage = float(
+        (component_counts > 0).to(torch.float32).mean().item()
+    )
+
+    weight_sum = importance_weights.sum()
+    weight_square_sum = importance_weights.square().sum()
+    effective_sample_size = weight_sum.square() / weight_square_sum.clamp_min(
+        torch.finfo(weight_square_sum.dtype).tiny
+    )
+    ess_fraction = float(
+        (effective_sample_size / actual_batch_size).clamp(max=1.0).item()
+    )
 
     rows = torch.arange(actual_batch_size, device=observations.device)
-    _, means, variances = posterior_parameters
+    _, posterior_means, posterior_variances = posterior_parameters
     diagnostics = SleepBatchDiagnostics(
-        component_indices=indices.detach(),
-        posterior_means=means[rows, indices].detach(),
-        posterior_variances=variances[rows, indices].detach(),
-        codebook_means=target_means,
-        codebook_variances=target_variances,
-        component_coverage=coverage,
+        component_indices=component_indices.detach(),
+        posterior_means=posterior_means[rows, component_indices].detach(),
+        posterior_variances=posterior_variances[
+            rows,
+            component_indices,
+        ].detach(),
+        codebook_means=codebook_means,
+        codebook_variances=codebook_variances,
+        component_coverage=component_coverage,
         importance_weight_ess_fraction=ess_fraction,
     )
 
