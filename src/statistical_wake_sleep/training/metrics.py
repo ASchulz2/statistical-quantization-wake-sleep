@@ -28,6 +28,13 @@ class StepMetrics:
 
     sleep_categorical_posterior_nll: float = 0.0
     sleep_conditional_gaussian_posterior_nll: float = 0.0
+    sleep_batch_component_coverage: float = 0.0
+    sleep_importance_weight_ess_fraction: float = 1.0
+    sleep_ema_mean_rmse: float = 0.0
+    sleep_ema_log_variance_rmse: float = 0.0
+    sleep_ema_component_coverage: float = 0.0
+    sleep_ema_recovered_within_variance: float = 0.0
+    sleep_ema_recovered_between_variance: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -56,6 +63,13 @@ class EpochMetrics:
 
     sleep_categorical_posterior_nll: float = 0.0
     sleep_conditional_gaussian_posterior_nll: float = 0.0
+    sleep_batch_component_coverage: float = 0.0
+    sleep_importance_weight_ess_fraction: float = 1.0
+    sleep_ema_mean_rmse: float = 0.0
+    sleep_ema_log_variance_rmse: float = 0.0
+    sleep_ema_component_coverage: float = 0.0
+    sleep_ema_recovered_within_variance: float = 0.0
+    sleep_ema_recovered_between_variance: float = 0.0
 
 
 STEP_METRIC_NAMES = tuple(
