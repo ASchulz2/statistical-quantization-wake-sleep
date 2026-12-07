@@ -390,6 +390,52 @@ Training images use dynamic Bernoulli binarization: a new binary observation is 
 
 The default optimizer is Adam, with separate optimizer instances for the Wake and Sleep parameter groups.
 
+
+## Reference experiment: stratified Sleep on MNIST
+
+A 50-epoch stratified-Sleep run was completed with the following configuration:
+
+| Setting | Value |
+|---|---:|
+| Seed | 42 |
+| Training batch size | 256 |
+| Validation fraction | 0.2 |
+| Components $M$ | 64 |
+| Latent dimension | 2 (default) |
+| Decoder / recognition hidden dimensions | 128 / 128 |
+| Learning rate | $10^{-3}$ |
+| Categorical prior | Learned |
+| Wake codebook estimator | Sampled |
+| Codebook update | Online moments |
+| Online-moment decay / minimum mass | 0.99 / 1 |
+| Online-moment variance epsilon | $10^{-4}$ |
+| Mutual-information weight | 1.0 |
+| Conditional codebook KL weight | 1.0 |
+| Sleep component sampling | Stratified |
+| Sleep diagnostic decay / minimum mass | 0.99 / 1 |
+| Epochs | 50 |
+
+With $B=256$ and $M=64$, the stratified sampler draws exactly four Sleep samples per component in each full batch. The importance weight for a sample from component $k$ is $M p_\pi(k)$, preserving the prior-weighted Sleep objective despite equal component allocation.
+
+The observed run summary was:
+
+| Metric | Observed value |
+|---|---:|
+| Best validation Wake loss (epoch 50) | 190.784521 |
+| Final reconstruction NLL | 183.810927 |
+| Aggregate posterior perplexity | 17.58 |
+| Hard component utilization | 18 / 64 |
+| Best validation mutual information (epoch 47) | 2.702376 nats |
+| Codebook variance (minimum / mean / maximum) | 0.964577 / 2.337450 / 7.171513 |
+
+These values document one run with seed 42; they are not a comparison against standard Sleep sampling and do not establish a performance advantage. The relatively low aggregate perplexity and hard utilization indicate that the recognition aggregate posterior concentrates on a subset of the available components.
+
+The run can be reproduced with the experiment CLI by selecting `--sleep-component-sampling stratified` and the configuration above. For example, the essential strategy flags are:
+
+```powershell
+ws-train --seed 42 --batch-size 256 --num-components 64 --decoder-hidden-dims 128 --recognition-hidden-dims 128 --epochs 50 --categorical-prior learned --wake-codebook-estimator sampled --codebook-update online-moments --online-moments-decay 0.99 --online-moments-min-effective-mass 1 --online-moments-variance-epsilon 1e-4 --mutual-information-weight 1.0 --conditional-codebook-kl-weight 1 --sleep-component-sampling stratified --sleep-diagnostics-decay 0.99 --sleep-diagnostics-min-effective-mass 1
+```
+
 ## Installation
 
 Python 3.12 or newer is required.
