@@ -579,7 +579,7 @@ checkpoints/
 
 The main files are:
 
-- **latest.pt** — state of the most recently completed epoch, including optimizer states, random-number-generator states, and online codebook moment sufficient statistics when that update mode is selected.
+- **latest.pt** — state of the most recently completed epoch, including optimizer states, random-number-generator states, online codebook moment sufficient statistics when selected, and Sleep diagnostic EMA state.
 - **best.pt** — checkpoint with the lowest validation Wake loss.
 - **best_mutual_information.pt** — checkpoint with the highest validation mutual information.
 - **history.json** — experiment configuration, per-epoch training and validation metrics, and best-checkpoint information.
@@ -673,7 +673,8 @@ statistical-quantization-wake-sleep/
 │   ├── objectives/           # Wake and Sleep objectives
 │   ├── training/
 │   │   ├── ...               # Alternating Wake–Sleep trainer
-│   │   └── codebook_moments.py # Online responsibility-weighted Gaussian updates
+│   │   ├── codebook_moments.py # Online responsibility-weighted Gaussian updates
+│   │   └── sleep_diagnostics.py # Generator-to-recognition moment diagnostics
 │   ├── checkpointing.py      # Checkpoint serialization and restoration
 │   ├── config.py             # Training configuration
 │   ├── initialization.py     # Initialization and warm-start procedures
