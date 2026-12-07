@@ -268,6 +268,7 @@ def _build_experiment_config(
         "sleep_diagnostics_min_effective_mass": (
             options.sleep_diagnostics_min_effective_mass
         ),
+        "sleep_diagnostics_reference_batch_size": settings.batch_size,
         "objective_config": asdict(options.objective_config),
     }
 
