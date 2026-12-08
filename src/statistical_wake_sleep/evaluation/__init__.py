@@ -19,6 +19,7 @@ from statistical_wake_sleep.evaluation.samples import (
 )
 from statistical_wake_sleep.evaluation.visualization import (
     plot_experiment_history,
+    plot_recognition_component_means,
 )
 
 __all__ = [
@@ -29,6 +30,7 @@ __all__ = [
     "plot_component_mean_decodings",
     "plot_component_probability_generations",
     "plot_experiment_history",
+    "plot_recognition_component_means",
     "plot_generation_comparison",
     "plot_generations",
     "plot_prior_generation_comparison",
