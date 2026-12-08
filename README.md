@@ -764,6 +764,7 @@ statistical-quantization-wake-sleep/
 │   ├── initialization.py     # Initialization and warm-start procedures
 │   └── reproducibility.py    # Random seed setup
 ├── tests/                    # Automated tests
+├── scripts/                  # Interactive checkpoint generation utilities
 ├── results/                  # Selected experiment results
 ├── checkpoints/              # Local checkpoints (not version-controlled)
 ├── data/                     # Downloaded datasets (not version-controlled)
@@ -801,7 +802,7 @@ python -m pytest -q
 Run Ruff over the source, tests, and compatibility entrypoint:
 
 ```powershell
-ruff check src tests train.py
+ruff check src tests scripts train.py
 ```
 
 The tests cover probability distributions and sampling, model interfaces, Wake and Sleep objectives, gradient ownership, training behavior, initialization, checkpoint restoration, evaluation metrics, artifact generation, and command-line behavior.
