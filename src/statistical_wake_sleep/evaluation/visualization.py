@@ -223,6 +223,183 @@ def _aggregate_prior_kl_from_history(validation: dict) -> float:
 
 
 
+
+def plot_recognition_component_means(
+    component_mean_vectors: list[list[float]] | tuple[tuple[float, ...], ...],
+    global_mean_vector: list[float] | tuple[float, ...],
+    aggregate_posterior_probs: list[float] | tuple[float, ...],
+    output_path: str | Path,
+    *,
+    checkpoint_label: str,
+) -> Path:
+    """Plot two-dimensional recognition component means and posterior masses."""
+    import matplotlib
+
+    matplotlib.use("Agg", force=True)
+
+    import matplotlib.pyplot as plt
+    import numpy as np
+    from matplotlib.lines import Line2D
+
+    component_means = np.asarray(component_mean_vectors, dtype=np.float64)
+    global_mean = np.asarray(global_mean_vector, dtype=np.float64)
+    component_probs = np.asarray(aggregate_posterior_probs, dtype=np.float64)
+
+    if (
+        component_means.ndim != 2
+        or component_means.shape[0] == 0
+        or component_means.shape[1] != 2
+    ):
+        raise ValueError(
+            "Recognition component means must have shape (num_components, 2)."
+        )
+
+    num_components = component_means.shape[0]
+
+    if global_mean.shape != (2,):
+        raise ValueError("Recognition global mean must have shape (2,).")
+
+    if component_probs.shape != (num_components,):
+        raise ValueError(
+            "Recognition component means and aggregate probabilities "
+            "have inconsistent component counts."
+        )
+
+    if not all(
+        np.isfinite(values).all()
+        for values in (component_means, global_mean, component_probs)
+    ):
+        raise ValueError(
+            "Recognition component-mean diagnostics must contain "
+            "only finite values."
+        )
+
+    if np.any(component_probs < 0.0) or not np.isclose(
+        component_probs.sum(),
+        1.0,
+        atol=1e-4,
+    ):
+        raise ValueError("Aggregate posterior probabilities are invalid.")
+
+    between_component_contribution = (
+        component_probs
+        * ((component_means - global_mean[None, :]) ** 2).mean(axis=1)
+    )
+
+    # Label both high-mass components and geometrically influential
+    # low-mass components.
+    label_count = min(5, num_components)
+    selected_components = set(
+        np.argsort(component_probs)[-label_count:].tolist()
+    )
+    selected_components.update(
+        np.argsort(between_component_contribution)[-label_count:].tolist()
+    )
+
+    coordinates = np.concatenate(
+        (component_means, global_mean[None, :]),
+        axis=0,
+    )
+    lower = coordinates.min(axis=0)
+    upper = coordinates.max(axis=0)
+    padding = 0.08 * np.maximum(upper - lower, 1.0)
+
+    figure, axis = plt.subplots(figsize=(8, 7))
+
+    points = axis.scatter(
+        component_means[:, 0],
+        component_means[:, 1],
+        s=35.0 + 1100.0 * component_probs,
+        alpha=0.78,
+        edgecolors="black",
+        linewidths=0.55,
+        zorder=2,
+    )
+
+    axis.scatter(
+        global_mean[0],
+        global_mean[1],
+        marker="*",
+        s=230,
+        color="black",
+        edgecolors="white",
+        linewidths=0.8,
+        label="Global posterior mean",
+        zorder=5,
+    )
+
+    for rank, component in enumerate(sorted(selected_components)):
+        offset = (5, 5) if rank % 2 == 0 else (-8, -8)
+        axis.annotate(
+            str(component),
+            component_means[component],
+            xytext=offset,
+            textcoords="offset points",
+            fontsize=8,
+            zorder=6,
+        )
+
+    axis.set_xlabel("Recognition mean, dimension 1")
+    axis.set_ylabel("Recognition mean, dimension 2")
+    axis.set_xlim(lower[0] - padding[0], upper[0] + padding[0])
+    axis.set_ylim(lower[1] - padding[1], upper[1] + padding[1])
+    axis.set_aspect("equal", adjustable="box")
+    axis.grid(True, alpha=0.25)
+
+    reference_masses = np.unique(
+        np.round(
+            np.quantile(component_probs, [0.25, 0.50, 0.75, 1.0]),
+            6,
+        )
+    )
+    point_color = points.get_facecolors()[0]
+    legend_handles = [
+        Line2D(
+            [],
+            [],
+            marker="o",
+            linestyle="None",
+            markerfacecolor=point_color,
+            markeredgecolor="black",
+            markersize=np.sqrt(35.0 + 1100.0 * mass),
+            label=f"{mass:.1%}",
+        )
+        for mass in reference_masses
+    ]
+    legend_handles.append(
+        Line2D(
+            [],
+            [],
+            marker="*",
+            linestyle="None",
+            markerfacecolor="black",
+            markeredgecolor="white",
+            markersize=12,
+            label="Global mean",
+        )
+    )
+    axis.legend(
+        handles=legend_handles,
+        title=r"Aggregate posterior mass $\bar q(k)$",
+        fontsize=8,
+    )
+
+    figure.suptitle(
+        f"Recognition component-mean geometry — {checkpoint_label}\n"
+        "Marker area represents aggregate posterior mass"
+    )
+    figure.tight_layout()
+
+    path = Path(output_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        figure.savefig(path, dpi=160, bbox_inches="tight")
+    finally:
+        plt.close(figure)
+
+    return path
+
+
 def plot_experiment_history(
     history_path: str | Path,
     output_dir: str | Path | None = None,
@@ -847,183 +1024,36 @@ def plot_experiment_history(
     if raw_component_means and raw_global_mean:
         component_means = np.asarray(raw_component_means, dtype=np.float64)
         global_mean = np.asarray(raw_global_mean, dtype=np.float64)
-        component_probs = np.asarray(
-            mean_validation["aggregate_posterior_probs"],
-            dtype=np.float64,
-        )
 
         if (
             component_means.ndim != 2
             or component_means.shape[0] != num_components
+            or component_means.shape[1] == 0
         ):
             raise ValueError(
                 "Recognition component means must have shape "
-                f"({num_components}, latent_dim)."
+                "(num_components, latent_dim)."
             )
 
-        latent_dim = component_means.shape[1]
-
-        if global_mean.shape != (latent_dim,):
+        if global_mean.shape != (component_means.shape[1],):
             raise ValueError(
                 "Recognition global mean must match the component-mean "
                 "latent dimension."
             )
 
-        if component_probs.shape != (num_components,):
-            raise ValueError(
-                "Recognition component means and aggregate probabilities "
-                "have inconsistent component counts."
-            )
-
-        if not all(
-            np.isfinite(values).all()
-            for values in (component_means, global_mean, component_probs)
-        ):
-            raise ValueError(
-                "Recognition component-mean diagnostics contain "
-                "non-finite values."
-            )
-
-        if np.any(component_probs < 0.0) or not np.isclose(
-            component_probs.sum(),
-            1.0,
-            atol=1e-4,
-        ):
-            raise ValueError(
-                "Aggregate posterior probabilities for recognition "
-                "component means are invalid."
-            )
-
-        if latent_dim == 2:
-            from matplotlib.lines import Line2D
-
-            between_component_contribution = (
-                component_probs
-                * ((component_means - global_mean[None, :]) ** 2).mean(
-                    axis=1
-                )
-            )
-
-            # Label high-mass components as well as components that make a
-            # large contribution to between-component posterior variance.
-            label_count = min(5, num_components)
-            selected_components = set(
-                np.argsort(component_probs)[-label_count:].tolist()
-            )
-            selected_components.update(
-                np.argsort(between_component_contribution)[
-                    -label_count:
-                ].tolist()
-            )
-
-            coordinates = np.concatenate(
-                (component_means, global_mean[None, :]),
-                axis=0,
-            )
-            lower = coordinates.min(axis=0)
-            upper = coordinates.max(axis=0)
-            padding = 0.08 * np.maximum(upper - lower, 1.0)
-
-            figure, axis = plt.subplots(figsize=(8, 7))
-
-            points = axis.scatter(
-                component_means[:, 0],
-                component_means[:, 1],
-                s=35.0 + 1100.0 * component_probs,
-                alpha=0.78,
-                edgecolors="black",
-                linewidths=0.55,
-                zorder=2,
-            )
-
-            axis.scatter(
-                global_mean[0],
-                global_mean[1],
-                marker="*",
-                s=230,
-                color="black",
-                edgecolors="white",
-                linewidths=0.8,
-                label="Global posterior mean",
-                zorder=5,
-            )
-
-            for rank, component in enumerate(sorted(selected_components)):
-                offset = (5, 5) if rank % 2 == 0 else (-8, -8)
-                axis.annotate(
-                    str(component),
-                    component_means[component],
-                    xytext=offset,
-                    textcoords="offset points",
-                    fontsize=8,
-                    zorder=6,
-                )
-
-            axis.set_xlabel("Recognition mean, dimension 1")
-            axis.set_ylabel("Recognition mean, dimension 2")
-            axis.set_xlim(
-                lower[0] - padding[0],
-                upper[0] + padding[0],
-            )
-            axis.set_ylim(
-                lower[1] - padding[1],
-                upper[1] + padding[1],
-            )
-            axis.set_aspect("equal", adjustable="box")
-            axis.grid(True, alpha=0.25)
-
-            reference_masses = np.unique(
-                np.round(
-                    np.quantile(
-                        component_probs,
-                        [0.25, 0.50, 0.75, 1.0],
-                    ),
-                    6,
-                )
-            )
-            point_color = points.get_facecolors()[0]
-            legend_handles = [
-                Line2D(
-                    [],
-                    [],
-                    marker="o",
-                    linestyle="None",
-                    markerfacecolor=point_color,
-                    markeredgecolor="black",
-                    markersize=np.sqrt(35.0 + 1100.0 * mass),
-                    label=f"{mass:.1%}",
-                )
-                for mass in reference_masses
-            ]
-            legend_handles.append(
-                Line2D(
-                    [],
-                    [],
-                    marker="*",
-                    linestyle="None",
-                    markerfacecolor="black",
-                    markeredgecolor="white",
-                    markersize=12,
-                    label="Global mean",
-                )
-            )
-            axis.legend(
-                handles=legend_handles,
-                title=r"Aggregate posterior mass $\bar q(k)$",
-                fontsize=8,
-            )
-
+        if component_means.shape[1] == 2:
             selected_epoch = int(best_wake_record["training"]["epoch"])
-            figure.suptitle(
-                "Recognition component-mean geometry — "
-                f"best validation-Wake checkpoint, epoch {selected_epoch}\n"
-                "Marker area represents aggregate posterior mass"
-            )
-            figure.tight_layout()
-
-            output_files["recognition_component_means"] = save_figure(
-                figure,
-                "recognition_component_means.png",
+            output_files["recognition_component_means"] = (
+                plot_recognition_component_means(
+                    raw_component_means,
+                    raw_global_mean,
+                    mean_validation["aggregate_posterior_probs"],
+                    output_path / "recognition_component_means.png",
+                    checkpoint_label=(
+                        "best validation-Wake checkpoint, "
+                        f"epoch {selected_epoch}"
+                    ),
+                )
             )
 
     return output_files
