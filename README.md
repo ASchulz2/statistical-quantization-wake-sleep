@@ -699,6 +699,44 @@ Figures for the best validation-Wake checkpoint are generated separately from fi
 
 The two-dimensional Gaussian visualization shows component means and covariance contours. The contours represent the 68.3% probability regions of the corresponding two-dimensional Gaussians.
 
+### Interactive generation from a saved checkpoint
+
+The interactive generation script loads a trained checkpoint without creating
+MNIST data loaders or restoring optimizer state. It reconstructs the model
+architecture from the checkpoint's saved experiment configuration and loads
+the trained model parameters.
+
+Run the script from the repository root:
+
+```powershell
+python .\scripts\generate_from_checkpoint.py
+```
+
+By default, it loads the best validation-Wake checkpoint
+(`best.pt`) from the 400-epoch stratified-Sleep reference run. This checkpoint
+corresponds to epoch 390. To generate from the final epoch instead, pass the
+`latest.pt` path explicitly:
+
+```powershell
+python .\scripts\generate_from_checkpoint.py --checkpoint "runs\mnist_ws_seed42_m64_h128_bs256_online_moments_stratified_sleep\mnist_ws_seed42_mi_1_codebook_online_bs512_d0p99_mass1_vareps0p0001_sleep_stratified_sleepdiag_bs512_d0p99_mass1_netcfg_ee7d51307d\latest.pt"
+```
+
+The script generates an initial grid of 32 images, then prompts for the number
+of images in the next round. Enter a positive integer to generate another
+grid; press Enter or type `q` to stop. Each round uses a distinct seed and is
+saved as a separate PNG under the checkpoint folder's
+`interactive_generations/` directory. Existing files are not overwritten;
+the script advances to the next unused round number.
+
+The grids contain Bernoulli observations sampled from the complete learned
+generative model
+$p_\pi(k)p_\eta(z\mid k)p_\theta(x\mid z)$, not decoder probabilities at
+fixed latent points. Component indices are displayed above the generated
+images. The device, output directory, initial sample count, grid columns, and
+seed can be changed through command-line options; use
+`python .\scripts\generate_from_checkpoint.py --help` for details.
+
+
 To regenerate artifacts from an existing checkpoint and history without extending training, resume with the already completed total epoch count. For example, if the run has completed 10 epochs:
 
 ```powershell
