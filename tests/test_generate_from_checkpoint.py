@@ -1,0 +1,127 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+import torch
+
+from scripts import generate_from_checkpoint as generation
+from statistical_wake_sleep.models import WakeSleepModel
+
+
+def _small_model() -> WakeSleepModel:
+    return WakeSleepModel(
+        num_components=3,
+        latent_dim=2,
+        observation_dim=4,
+        decoder_hidden_dims=(8,),
+        recognition_hidden_dims=(8,),
+        recognition_activation="tanh",
+        decoder_activation="tanh",
+    )
+
+
+def test_load_generation_model_reconstructs_checkpoint_architecture(
+    tmp_path: Path,
+) -> None:
+    original = _small_model()
+    checkpoint_path = tmp_path / "model.pt"
+    experiment_config = {
+        "num_components": 3,
+        "latent_dim": 2,
+        "observation_dim": 4,
+        "decoder_hidden_dims": [8],
+        "recognition_hidden_dims": [8],
+        "categorical_prior": "learned",
+        "recognition_activation": "tanh",
+        "decoder_activation": "tanh",
+        "batch_size": 4,
+        "seed": 42,
+    }
+    torch.save(
+        {
+            "completed_epochs": 12,
+            "model_state_dict": original.state_dict(),
+            "extra_state": {"experiment_config": experiment_config},
+        },
+        checkpoint_path,
+    )
+
+    loaded, epoch, settings = generation.load_generation_model(
+        checkpoint_path,
+        torch.device("cpu"),
+    )
+
+    assert epoch == 12
+    assert settings.num_components == 3
+    assert settings.latent_dim == 2
+    assert settings.decoder_hidden_dims == (8,)
+    assert settings.recognition_hidden_dims == (8,)
+    assert loaded.training is False
+
+    for name, value in original.state_dict().items():
+        assert torch.equal(loaded.state_dict()[name], value)
+
+
+def test_load_generation_model_requires_experiment_metadata(
+    tmp_path: Path,
+) -> None:
+    checkpoint_path = tmp_path / "missing_metadata.pt"
+    torch.save(
+        {
+            "completed_epochs": 1,
+            "model_state_dict": {},
+            "extra_state": {},
+        },
+        checkpoint_path,
+    )
+
+    try:
+        generation.load_generation_model(
+            checkpoint_path,
+            torch.device("cpu"),
+        )
+    except ValueError as exc:
+        assert "experiment_config" in str(exc)
+    else:
+        raise AssertionError("Expected missing experiment metadata to fail.")
+
+
+def test_interactive_generation_prompts_for_additional_rounds(
+    monkeypatch,
+    tmp_path: Path,
+) -> None:
+    model = _small_model()
+    calls: list[dict[str, object]] = []
+
+    def fake_plot_generations(
+        model_arg: WakeSleepModel,
+        output_path: Path,
+        **kwargs: object,
+    ) -> Path:
+        assert model_arg is model
+        calls.append({"output_path": output_path, **kwargs})
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        output_path.touch()
+        return output_path
+
+    responses = iter(("not-a-number", "5", ""))
+    monkeypatch.setattr(generation, "plot_generations", fake_plot_generations)
+    monkeypatch.setattr("builtins.input", lambda _prompt: next(responses))
+
+    generation.run_interactive_generation(
+        model,
+        checkpoint_label="test checkpoint",
+        output_dir=tmp_path / "generated",
+        initial_num_images=2,
+        columns=2,
+        seed=45,
+        device=torch.device("cpu"),
+    )
+
+    assert len(calls) == 2
+    assert calls[0]["num_images"] == 2
+    assert calls[1]["num_images"] == 5
+    assert calls[0]["seed"] == 45
+    assert calls[1]["seed"] == 46
+    assert calls[0]["output_path"] == tmp_path / "generated" / "round_0001_n0002.png"
+    assert calls[1]["output_path"] == tmp_path / "generated" / "round_0002_n0005.png"
