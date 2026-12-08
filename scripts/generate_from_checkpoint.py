@@ -204,7 +204,7 @@ def run_interactive_generation(
     num_images = initial_num_images
 
     while True:
-        scale_label = f"{standard_deviation_scale:g}".replace(".", "p")
+        scale_label = repr(float(standard_deviation_scale)).replace(".", "p")
         output_path = output_dir / (
             f"round_{round_number:04d}_n{num_images:04d}_std{scale_label}.png"
         )
