@@ -89,7 +89,11 @@ def make_run(
         model=live_model,
         trainer=SimpleNamespace(device=torch.device("cpu")),
         data=SimpleNamespace(validation=object()),
-        experiment_config={"seed": 42},
+        experiment_config={
+            "seed": 42,
+            "num_posterior_samples": 2,
+            "wake_codebook_estimator": "analytic",
+        },
     )
 
     state = SimpleNamespace(
@@ -116,6 +120,37 @@ def install_artifact_mocks(monkeypatch):
     import statistical_wake_sleep.experiment.artifacts as artifacts
 
     plot_calls: list[tuple[str, float, Path]] = []
+    evaluated_model_weights: list[float] = []
+    evaluation_calls: list[dict[str, object]] = []
+
+    def fake_evaluate_model(model, data_loader, **kwargs):
+        evaluated_model_weights.append(float(model.weight.detach().item()))
+        evaluation_calls.append(kwargs)
+        return SimpleNamespace(
+            recognition_component_mean_vectors=(
+                (-1.0, 0.0),
+                (1.0, 0.5),
+            ),
+            recognition_global_mean_vector=(0.0, 0.25),
+            aggregate_posterior_probs=(0.6, 0.4),
+        )
+
+    def fake_plot_recognition_means(
+        component_mean_vectors,
+        global_mean_vector,
+        aggregate_posterior_probs,
+        output_path,
+        *,
+        checkpoint_label,
+    ):
+        plot_calls.append(
+            (
+                "recognition_component_means",
+                evaluated_model_weights[-1],
+                Path(output_path),
+            )
+        )
+        return Path(output_path)
 
     def make_plot(name: str, path_index: int):
         def fake_plot(model, *args, **kwargs):
@@ -133,6 +168,18 @@ def install_artifact_mocks(monkeypatch):
         lambda history_path, output_dir=None: {
             "history": Path(output_dir) / "training_history.png"
         },
+    )
+
+    monkeypatch.setattr(
+        artifacts,
+        "evaluate_model",
+        fake_evaluate_model,
+    )
+
+    monkeypatch.setattr(
+        artifacts,
+        "plot_recognition_component_means",
+        fake_plot_recognition_means,
     )
 
     monkeypatch.setattr(
@@ -183,7 +230,7 @@ def install_artifact_mocks(monkeypatch):
         make_plot("codebook_gaussians", 0),
     )
 
-    return plot_calls
+    return plot_calls, evaluation_calls
 
 
 def test_generate_artifacts_loads_best_checkpoints_independently(
@@ -191,7 +238,7 @@ def test_generate_artifacts_loads_best_checkpoints_independently(
     monkeypatch,
 ) -> None:
     run = make_run(tmp_path)
-    plot_calls = install_artifact_mocks(monkeypatch)
+    plot_calls, evaluation_calls = install_artifact_mocks(monkeypatch)
 
     live_weight_before = run.components.model.weight.detach().clone()
 
@@ -231,6 +278,20 @@ def test_generate_artifacts_loads_best_checkpoints_independently(
     assert result.component_digit_tables["best_mi"].is_file()
 
     assert "history" in result.plot_paths
+    assert "recognition_component_means" in result.plot_paths
+    assert evaluation_calls == [
+        {
+            "device": torch.device("cpu"),
+            "seed": 43,
+            "num_posterior_samples": 2,
+            "wake_codebook_estimator": "analytic",
+        }
+    ]
+    assert (
+        "recognition_component_means",
+        2.0,
+        run.paths.plots / "recognition_component_means.png",
+    ) in plot_calls
     assert "reconstructions" in result.plot_paths
     assert "codebook_gaussians" in result.plot_paths
     assert "prior_generations_best_mi" in result.plot_paths
