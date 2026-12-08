@@ -111,9 +111,11 @@ def load_generation_model(
     if not isinstance(checkpoint, dict):
         raise ValueError("Invalid checkpoint: expected a dictionary.")
 
-    experiment_config = checkpoint.get("extra_state", {}).get(
-        "experiment_config"
-    )
+    extra_state = checkpoint.get("extra_state")
+    if not isinstance(extra_state, dict):
+        raise ValueError("Checkpoint is missing extra_state metadata.")
+
+    experiment_config = extra_state.get("experiment_config")
     if not isinstance(experiment_config, dict):
         raise ValueError(
             "Checkpoint is missing extra_state.experiment_config; "
@@ -312,10 +314,12 @@ def main(argv: list[str] | None = None) -> None:
 
     print(f"Checkpoint: {args.checkpoint}")
     print(f"Completed epochs in checkpoint: {completed_epochs}")
-    print(f"Architecture: M={settings.num_components}, "
-          f"d_z={settings.latent_dim}, "
-          f"decoder={settings.decoder_hidden_dims}, "
-          f"recognition={settings.recognition_hidden_dims}")
+    print(
+        f"Architecture: M={settings.num_components}, "
+        f"d_z={settings.latent_dim}, "
+        f"decoder={settings.decoder_hidden_dims}, "
+        f"recognition={settings.recognition_hidden_dims}"
+    )
     print(f"Device: {device}")
     print(f"Output directory: {output_dir}")
 
