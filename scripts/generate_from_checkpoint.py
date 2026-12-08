@@ -195,7 +195,7 @@ def run_interactive_generation(
     initial_num_images: int,
     columns: int,
     seed: int,
-    standard_deviation_scale: float,
+    standard_deviation_scale: float = 1.0,
     device: torch.device,
 ) -> None:
     """Generate paired samples/probabilities and prompt for further rounds."""
