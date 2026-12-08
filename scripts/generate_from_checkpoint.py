@@ -327,7 +327,9 @@ def main(argv: list[str] | None = None) -> None:
     top_count = min(8, prior.numel())
     probabilities, indices = torch.topk(prior, k=top_count)
     print("Most probable prior components:")
-    for index, probability in zip(indices.tolist(), probabilities.tolist()):
+    for index, probability in zip(
+        indices.tolist(), probabilities.tolist(), strict=True
+    ):
         print(f"  k={index:02d}: p(k)={probability:.4f}")
 
     run_interactive_generation(
