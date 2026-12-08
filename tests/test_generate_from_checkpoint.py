@@ -123,5 +123,9 @@ def test_interactive_generation_prompts_for_additional_rounds(
     assert calls[1]["num_images"] == 5
     assert calls[0]["seed"] == 45
     assert calls[1]["seed"] == 46
-    assert calls[0]["output_path"] == tmp_path / "generated" / "round_0001_n0002.png"
-    assert calls[1]["output_path"] == tmp_path / "generated" / "round_0002_n0005.png"
+    assert calls[0]["output_path"] == (
+        tmp_path / "generated" / "round_0001_n0002.png"
+    )
+    assert calls[1]["output_path"] == (
+        tmp_path / "generated" / "round_0002_n0005.png"
+    )
