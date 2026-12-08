@@ -105,7 +105,11 @@ def test_interactive_generation_prompts_for_additional_rounds(
         return output_path
 
     responses = iter(("not-a-number", "5", "0.5", ""))
-    monkeypatch.setattr(generation, "plot_generation_comparison", fake_plot_generation_comparison)
+    monkeypatch.setattr(
+        generation,
+        "plot_generation_comparison",
+        fake_plot_generation_comparison,
+    )
     monkeypatch.setattr("builtins.input", lambda _prompt: next(responses))
 
     generation.run_interactive_generation(
