@@ -13,7 +13,7 @@ from typing import Any
 
 import torch
 
-from statistical_wake_sleep.evaluation import plot_generations
+from statistical_wake_sleep.evaluation import plot_generation_comparison
 from statistical_wake_sleep.experiment.config import ExperimentSettings
 from statistical_wake_sleep.models import WakeSleepModel
 
@@ -175,6 +175,17 @@ def _nonnegative_integer(value: str) -> int:
     return number
 
 
+def _nonnegative_float(value: str) -> float:
+    try:
+        number = float(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError("must be a number") from exc
+
+    if not torch.isfinite(torch.tensor(number)) or number < 0.0:
+        raise argparse.ArgumentTypeError("must be finite and nonnegative")
+    return number
+
+
 def run_interactive_generation(
     model: WakeSleepModel,
     *,
@@ -183,36 +194,40 @@ def run_interactive_generation(
     initial_num_images: int,
     columns: int,
     seed: int,
+    standard_deviation_scale: float,
     device: torch.device,
 ) -> None:
-    """Generate an initial grid, then prompt for any additional rounds."""
+    """Generate paired samples/probabilities and prompt for further rounds."""
     output_dir.mkdir(parents=True, exist_ok=True)
     round_number = 1
     num_images = initial_num_images
 
     while True:
+        scale_label = f"{standard_deviation_scale:g}".replace(".", "p")
         output_path = output_dir / (
-            f"round_{round_number:04d}_n{num_images:04d}.png"
+            f"round_{round_number:04d}_n{num_images:04d}_std{scale_label}.png"
         )
         while output_path.exists():
             round_number += 1
             output_path = output_dir / (
-                f"round_{round_number:04d}_n{num_images:04d}.png"
+                f"round_{round_number:04d}_n{num_images:04d}_std{scale_label}.png"
             )
 
         round_seed = seed + round_number - 1
-        saved_path = plot_generations(
+        saved_path = plot_generation_comparison(
             model,
             output_path,
             num_images=num_images,
             columns=columns,
             seed=round_seed,
+            standard_deviation_scale=standard_deviation_scale,
             device=device,
             image_shape=(1, 28, 28),
             checkpoint_label=f"{checkpoint_label} | round {round_number}",
         )
         print(
-            f"Generated {num_images} images in round {round_number}: "
+            f"Generated {num_images} sample/probability pairs in round "
+            f"{round_number} (std scale {standard_deviation_scale:g}): "
             f"{saved_path}"
         )
 
@@ -240,7 +255,38 @@ def run_interactive_generation(
                 print("Please enter a positive integer, or press Enter to quit.")
                 continue
 
+            while True:
+                try:
+                    scale_response = input(
+                        "Latent standard-deviation scale "
+                        f"[{standard_deviation_scale:g}] (Enter keeps it): "
+                    ).strip()
+                except EOFError:
+                    print("\\nInput stream closed. Ending generation.")
+                    return
+
+                if not scale_response:
+                    next_standard_deviation_scale = standard_deviation_scale
+                    break
+
+                try:
+                    next_standard_deviation_scale = float(scale_response)
+                except ValueError:
+                    print("Please enter a finite nonnegative number.")
+                    continue
+
+                if (
+                    not torch.isfinite(
+                        torch.tensor(next_standard_deviation_scale)
+                    )
+                    or next_standard_deviation_scale < 0.0
+                ):
+                    print("Please enter a finite nonnegative number.")
+                    continue
+                break
+
             num_images = next_num_images
+            standard_deviation_scale = next_standard_deviation_scale
             round_number += 1
             break
 
@@ -286,6 +332,16 @@ def build_argument_parser() -> argparse.ArgumentParser:
         help="Seed for generation; each additional round uses the next seed.",
     )
     parser.add_argument(
+        "--std-scale",
+        type=_nonnegative_float,
+        default=1.0,
+        dest="standard_deviation_scale",
+        help=(
+            "Scale applied to each codebook standard deviation before decoding "
+            "(default: 1.0; 0 decodes component means)."
+        ),
+    )
+    parser.add_argument(
         "--device",
         choices=("auto", "cpu", "cuda"),
         default="auto",
@@ -322,6 +378,10 @@ def main(argv: list[str] | None = None) -> None:
     )
     print(f"Device: {device}")
     print(f"Output directory: {output_dir}")
+    print(
+        "Latent standard-deviation scale: "
+        f"{args.standard_deviation_scale:g}"
+    )
 
     prior = model.generative.codebook.prior_probs.detach().cpu()
     top_count = min(8, prior.numel())
@@ -339,6 +399,7 @@ def main(argv: list[str] | None = None) -> None:
         initial_num_images=args.num_images,
         columns=args.columns,
         seed=args.seed,
+        standard_deviation_scale=args.standard_deviation_scale,
         device=device,
     )
 
