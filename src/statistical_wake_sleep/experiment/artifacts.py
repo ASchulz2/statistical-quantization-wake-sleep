@@ -15,13 +15,13 @@ from statistical_wake_sleep.evaluation import (
     evaluate_component_digit_associations,
     evaluate_model,
     plot_codebook_gaussians,
-    plot_recognition_component_means,
     plot_component_generations,
     plot_component_mean_decodings,
     plot_component_probability_generations,
     plot_experiment_history,
     plot_generations,
     plot_prior_generation_comparison,
+    plot_recognition_component_means,
     plot_reconstructions,
 )
 from statistical_wake_sleep.experiment.reporting import (
