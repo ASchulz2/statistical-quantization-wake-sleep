@@ -263,7 +263,7 @@ def run_interactive_generation(
                         f"[{standard_deviation_scale:g}] (Enter keeps it): "
                     ).strip()
                 except EOFError:
-                    print("\\nInput stream closed. Ending generation.")
+                    print("\nInput stream closed. Ending generation.")
                     return
 
                 if not scale_response:
