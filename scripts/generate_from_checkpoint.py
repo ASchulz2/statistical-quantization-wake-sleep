@@ -7,6 +7,7 @@ It does not construct training data loaders or restore optimizer state.
 from __future__ import annotations
 
 import argparse
+import math
 from dataclasses import fields
 from pathlib import Path
 from typing import Any
@@ -181,7 +182,7 @@ def _nonnegative_float(value: str) -> float:
     except ValueError as exc:
         raise argparse.ArgumentTypeError("must be a number") from exc
 
-    if not torch.isfinite(torch.tensor(number)) or number < 0.0:
+    if not math.isfinite(number) or number < 0.0:
         raise argparse.ArgumentTypeError("must be finite and nonnegative")
     return number
 
@@ -276,9 +277,7 @@ def run_interactive_generation(
                     continue
 
                 if (
-                    not torch.isfinite(
-                        torch.tensor(next_standard_deviation_scale)
-                    )
+                    not math.isfinite(next_standard_deviation_scale)
                     or next_standard_deviation_scale < 0.0
                 ):
                     print("Please enter a finite nonnegative number.")
