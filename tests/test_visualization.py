@@ -241,3 +241,56 @@ def test_plot_experiment_history_accepts_legacy_history_without_codebook_kl(
     assert "recognition_regularizers" in paths
     assert paths["recognition_regularizers"].is_file()
     assert paths["recognition_regularizers"].stat().st_size > 0
+
+
+def test_plot_experiment_history_creates_recognition_component_mean_plot(
+    tmp_path,
+):
+    history = make_history()
+    for epoch, record in enumerate(history["epochs"], start=1):
+        record["validation"].update(
+            recognition_component_mean_vectors=[
+                [-1.0 - 0.1 * epoch, 0.0],
+                [1.0 + 0.1 * epoch, 0.5],
+                [0.0, 1.0 + 0.1 * epoch],
+            ],
+            recognition_global_mean_vector=[0.0, 0.4],
+        )
+
+    history_path = tmp_path / "history.json"
+    history_path.write_text(
+        json.dumps(history),
+        encoding="utf-8",
+    )
+
+    paths = plot_experiment_history(history_path)
+
+    assert "recognition_component_means" in paths
+    plot_path = paths["recognition_component_means"]
+    assert plot_path.is_file()
+    assert plot_path.stat().st_size > 0
+
+
+def test_plot_experiment_history_skips_component_mean_plot_for_higher_latent_dim(
+    tmp_path,
+):
+    history = make_history()
+    for record in history["epochs"]:
+        record["validation"].update(
+            recognition_component_mean_vectors=[
+                [-1.0, 0.0, 0.5],
+                [1.0, 0.5, -0.5],
+                [0.0, 1.0, 0.0],
+            ],
+            recognition_global_mean_vector=[0.0, 0.4, 0.0],
+        )
+
+    history_path = tmp_path / "history.json"
+    history_path.write_text(
+        json.dumps(history),
+        encoding="utf-8",
+    )
+
+    paths = plot_experiment_history(history_path)
+
+    assert "recognition_component_means" not in paths
