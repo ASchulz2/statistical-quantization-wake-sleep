@@ -93,7 +93,7 @@ def test_interactive_generation_prompts_for_additional_rounds(
     model = _small_model()
     calls: list[dict[str, object]] = []
 
-    def fake_plot_generations(
+    def fake_plot_generation_comparison(
         model_arg: WakeSleepModel,
         output_path: Path,
         **kwargs: object,
@@ -104,8 +104,12 @@ def test_interactive_generation_prompts_for_additional_rounds(
         output_path.touch()
         return output_path
 
-    responses = iter(("not-a-number", "5", ""))
-    monkeypatch.setattr(generation, "plot_generations", fake_plot_generations)
+    responses = iter(("not-a-number", "5", "0.5", ""))
+    monkeypatch.setattr(
+        generation,
+        "plot_generation_comparison",
+        fake_plot_generation_comparison,
+    )
     monkeypatch.setattr("builtins.input", lambda _prompt: next(responses))
 
     generation.run_interactive_generation(
@@ -121,11 +125,13 @@ def test_interactive_generation_prompts_for_additional_rounds(
     assert len(calls) == 2
     assert calls[0]["num_images"] == 2
     assert calls[1]["num_images"] == 5
+    assert calls[0]["standard_deviation_scale"] == 1.0
+    assert calls[1]["standard_deviation_scale"] == 0.5
     assert calls[0]["seed"] == 45
     assert calls[1]["seed"] == 46
     assert calls[0]["output_path"] == (
-        tmp_path / "generated" / "round_0001_n0002.png"
+        tmp_path / "generated" / "round_0001_n0002_std1p0.png"
     )
     assert calls[1]["output_path"] == (
-        tmp_path / "generated" / "round_0002_n0005.png"
+        tmp_path / "generated" / "round_0002_n0005_std0p5.png"
     )
