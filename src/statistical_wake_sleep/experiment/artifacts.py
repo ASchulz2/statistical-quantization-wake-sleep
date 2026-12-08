@@ -13,6 +13,8 @@ import torch
 from statistical_wake_sleep.evaluation import (
     ComponentDigitAssociations,
     evaluate_component_digit_associations,
+    evaluate_model,
+    plot_recognition_component_means,
     plot_codebook_gaussians,
     plot_component_generations,
     plot_component_mean_decodings,
@@ -285,6 +287,40 @@ def generate_experiment_artifacts(
         run,
         run.paths.best_wake,
     )
+
+    # Histories created before recognition component-mean diagnostics were
+    # introduced cannot supply the geometry plot. Re-evaluate the best-Wake
+    # checkpoint against the experiment's validation split in that case.
+    if (
+        "recognition_component_means" not in plot_paths
+        and best_wake_model.latent_dim == 2
+    ):
+        settings = run.components.experiment_config
+        validation_metrics = evaluate_model(
+            best_wake_model,
+            run.components.data.validation,
+            device=run.components.trainer.device,
+            seed=int(settings["seed"]) + 1,
+            num_posterior_samples=int(
+                settings.get("num_posterior_samples", 1)
+            ),
+            wake_codebook_estimator=settings.get(
+                "wake_codebook_estimator",
+                "sampled",
+            ),
+        )
+        plot_paths["recognition_component_means"] = (
+            plot_recognition_component_means(
+                validation_metrics.recognition_component_mean_vectors,
+                validation_metrics.recognition_global_mean_vector,
+                validation_metrics.aggregate_posterior_probs,
+                run.paths.plots / "recognition_component_means.png",
+                checkpoint_label=(
+                    "best validation-Wake checkpoint, "
+                    f"epoch {run.state.best_epoch:02d}"
+                ),
+            )
+        )
 
     best_wake_suffix = (
         f"best_wake_epoch_{run.state.best_epoch:02d}"
