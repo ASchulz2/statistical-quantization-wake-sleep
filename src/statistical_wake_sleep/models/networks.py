@@ -5,11 +5,11 @@ from __future__ import annotations
 import math
 from typing import Literal
 
-ArchitectureName = Literal["mlp", "conv"]
-ARCHITECTURE_NAMES = ("mlp", "conv")
-
 import torch
 from torch import nn
+
+ArchitectureName = Literal["mlp", "conv"]
+ARCHITECTURE_NAMES = ("mlp", "conv")
 
 ActivationName = Literal[
     "relu",
