@@ -153,8 +153,11 @@ def test_wake_sleep_model_supports_convolutional_decoder():
         decoder_architecture="conv",
         recognition_hidden_dims=(16, 8),
     )
-    observations = torch.rand(5, 784)
-    latents = torch.randn(5, 2)
+    device = next(model.parameters()).device
+    observations = torch.bernoulli(
+        torch.full((5, 784), 0.5, device=device)
+    )
+    latents = torch.randn(5, 2, device=device)
 
     logits = model.generative.decoder(latents)
     log_prob = model.generative.decoder.log_prob(observations, latents)
