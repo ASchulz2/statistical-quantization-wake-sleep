@@ -9,10 +9,10 @@ from typing import Literal
 from statistical_wake_sleep.models.networks import (
     ACTIVATION_NAMES,
     ARCHITECTURE_NAMES,
-    ArchitectureName,
     BIAS_INIT_NAMES,
     WEIGHT_INIT_NAMES,
     ActivationName,
+    ArchitectureName,
     BiasInitName,
     WeightInitName,
 )
