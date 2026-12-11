@@ -374,7 +374,8 @@ def test_factory_forwards_and_records_convolutional_decoder(monkeypatch):
     decoder = components.model.generative.decoder
     assert decoder.architecture == "conv"
     assert components.experiment_config["decoder_architecture"] == "conv"
-    assert decoder(torch.randn(3, 2)).shape == (3, 784)
+    device = next(decoder.parameters()).device
+    assert decoder(torch.randn(3, 2, device=device)).shape == (3, 784)
 
 
 def test_factory_applies_stage1_pixel_bias_for_convolutional_decoder(
@@ -409,7 +410,8 @@ def test_factory_applies_stage1_pixel_bias_for_convolutional_decoder(
     assert components.initialization_summary[
         "mean_decoder_output_bias"
     ] == pytest.approx(expected_bias.item())
+    output_bias = components.model.generative.decoder.output_bias
     torch.testing.assert_close(
-        components.model.generative.decoder.output_bias,
-        torch.full((1, 1, 28, 28), expected_bias.item()),
+        output_bias,
+        torch.full_like(output_bias, expected_bias.item()),
     )
