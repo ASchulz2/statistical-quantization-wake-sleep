@@ -27,6 +27,7 @@ If you are new to the repository, begin with the probabilistic model below, then
 
 - **Model:** a joint discrete–continuous latent-variable generative model.
 - **Codebook:** $M$ component-specific diagonal Gaussian distributions.
+- **Network architectures:** MLP defaults, with independently selectable convolutional MNIST recognition encoder and Bernoulli decoder.
 - **Learning:** alternating Wake and Sleep updates with separate generative and recognition parameter groups.
 - **Wake estimator:** sampled, analytic, or disabled Gaussian codebook contribution.
 - **Codebook optimization:** gradient-based or online responsibility-weighted moment updates.
@@ -119,6 +120,10 @@ q_\phi(k\mid x)\,q_\phi(z\mid x,k).
 ```
 
 The categorical head predicts component probabilities. Component-conditioned Gaussian heads predict a mean vector and diagonal variances for each component. The recognition distributions and the generative codebook are parameterized independently; their Gaussian parameters are not tied.
+
+The default recognition encoder is an MLP with hidden dimensions $(512,256)$. An optional convolutional MNIST encoder can be selected with `--recognition-architecture conv`. It reshapes the flattened observation to a single-channel $28\times28$ image, applies two stride-two convolutional layers (channels $1\to32\to64$), and flattens the resulting $64\times7\times7$ feature map before the configurable dense feature head. The existing categorical and component-conditioned Gaussian heads are shared by both encoder architectures, so the posterior interface is unchanged. The convolutional encoder requires $D=784$.
+
+The recognition encoder and generative decoder architectures are configured independently. Either network can remain an MLP while the other is convolutional, or both can use their convolutional implementation.
 
 ## Wake–Sleep learning
 
@@ -289,9 +294,10 @@ The default MNIST model has the following architecture:
 |---|---|
 | Statistical codebook | $M$ categorical components, each with a $d$-dimensional mean and diagonal variance |
 | Categorical prior | Learnable softmax prior or fixed uniform prior |
-| Decoder | MLP with hidden dimensions $(256,512)$ |
+| Decoder | MLP with hidden dimensions $(256,512)$ by default; optional convolutional Bernoulli decoder |
 | Observation distribution | Factorized Bernoulli |
-| Recognition encoder | MLP with hidden dimensions $(512,256)$ |
+| Recognition encoder | MLP with hidden dimensions $(512,256)$ by default; optional convolutional MNIST encoder |
+| Architecture selection | Recognition encoder and decoder can independently use MLP or convolutional implementations |
 | Categorical recognition head | Predicts $q_\phi(k\mid x)$ |
 | Conditional Gaussian heads | Predict component-conditioned means and diagonal variances |
 | Combined model | WakeSleepModel, with separate generative and recognition parameter groups |
@@ -548,6 +554,7 @@ The main options are:
 | --categorical-prior | learned | learned or uniform |
 | --mutual-information-weight | 0.0 | Weight beta of the mutual-information term |
 | --initialization | random | Initialization strategy |
+| --recognition-architecture | mlp | Recognition encoder architecture: mlp or conv |
 | --decoder-architecture | mlp | Decoder architecture: mlp or conv |
 | --codebook-warmup-checkpoint | Configured path | Recognition warm-up checkpoint for posterior-codebook initialization |
 | --codebook-shrinkage-strength | 10.0 | Shrinkage pseudo-count for posterior moments |
@@ -607,6 +614,38 @@ and maps the resulting features to the same categorical and component-wise
 Gaussian heads used by the MLP. The decoder and statistical codebook remain
 unchanged. Existing checkpoints without an explicit architecture field are
 interpreted as using the MLP encoder.
+
+### Convolutional Bernoulli decoder
+
+The generative network can use the original MLP decoder (the default) or an
+optional convolutional Bernoulli decoder:
+
+```powershell
+ws-train --decoder-architecture conv --epochs 10
+```
+
+The convolutional decoder projects each latent vector to a
+$64\times7\times7$ feature map, upsamples it with transposed convolutions to a
+single-channel $28\times28$ image, and returns flattened 784-dimensional
+Bernoulli logits. It preserves the flattened likelihood interface and supports
+the existing empirical pixel-frequency output-bias initialization. The
+convolutional decoder requires $D=784$; the statistical codebook and
+Wake–Sleep objectives are unchanged.
+
+### Combined convolutional encoder and decoder
+
+The two architecture choices can also be enabled together:
+
+```powershell
+ws-train --recognition-architecture conv --decoder-architecture conv --epochs 20
+```
+
+This selects convolutional networks on both sides of the latent-variable
+model. The categorical prior, statistical Gaussian codebook, and Wake–Sleep
+training objectives remain the same. Both MLP implementations remain the
+defaults. The selected architectures are stored in checkpoint metadata and
+reconstructed by the checkpoint-generation script; legacy checkpoints without
+architecture metadata default to MLP implementations.
 
 ### Example: recognition-only initialization
 
@@ -718,6 +757,7 @@ The artifact pipeline generates:
 - Validation reconstructions.
 - Generations sampled from the complete learned prior.
 - Component-balanced generations for inspecting individual components.
+- Two-dimensional recognition component-mean geometry, including the global posterior mean and aggregate posterior component masses.
 - Decoder probabilities at component means.
 - Two-dimensional Gaussian codebook visualizations when $d=2$.
 
