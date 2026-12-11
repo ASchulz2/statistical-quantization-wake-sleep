@@ -143,3 +143,32 @@ def test_wake_sleep_model_forwards_independent_network_configurations():
         atol=1e-5,
         rtol=1e-5,
     )
+
+
+def test_wake_sleep_model_supports_convolutional_decoder():
+    model = WakeSleepModel(
+        num_components=4,
+        latent_dim=2,
+        observation_dim=784,
+        decoder_architecture="conv",
+        recognition_hidden_dims=(16, 8),
+    )
+    observations = torch.rand(5, 784)
+    latents = torch.randn(5, 2)
+
+    logits = model.generative.decoder(latents)
+    log_prob = model.generative.decoder.log_prob(observations, latents)
+    prior_components, prior_latents, generated = model.sample_prior(5)
+
+    assert logits.shape == (5, 784)
+    assert log_prob.shape == (5,)
+    assert prior_components.shape == (5,)
+    assert prior_latents.shape == (5, 2)
+    assert generated.shape == (5, 784)
+
+    model.generative.decoder(latents).square().mean().backward()
+    assert all(
+        parameter.grad is not None
+        and torch.isfinite(parameter.grad).all()
+        for parameter in model.generative.decoder.parameters()
+    )

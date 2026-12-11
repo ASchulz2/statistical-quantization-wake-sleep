@@ -225,16 +225,18 @@ def load_recognition_warmup_checkpoint(
         "num_components": model.num_components,
         "latent_dim": model.latent_dim,
         "observation_dim": model.observation_dim,
+        "decoder_architecture": model.generative.decoder.architecture,
         "categorical_prior": "learned",
         "mutual_information_weight": 0.5,
         "initialization": "recognition-only",
     }
 
-    mismatches = {
-        key: (expected, config.get(key))
-        for key, expected in expected_config.items()
-        if config.get(key) != expected
-    }
+    legacy_defaults = {"decoder_architecture": "mlp"}
+    mismatches = {}
+    for key, expected in expected_config.items():
+        actual = config.get(key, legacy_defaults.get(key))
+        if actual != expected:
+            mismatches[key] = (expected, actual)
 
     if mismatches:
         details = "; ".join(
@@ -322,16 +324,18 @@ def load_stage2_checkpoint(
         "num_components": model.num_components,
         "latent_dim": model.latent_dim,
         "observation_dim": model.observation_dim,
+        "decoder_architecture": model.generative.decoder.architecture,
         "categorical_prior": "learned",
         "mutual_information_weight": 0.5,
         "initialization": "posterior-codebook",
     }
 
-    mismatches = {
-        key: (expected, config.get(key))
-        for key, expected in expected_config.items()
-        if config.get(key) != expected
-    }
+    legacy_defaults = {"decoder_architecture": "mlp"}
+    mismatches = {}
+    for key, expected in expected_config.items():
+        actual = config.get(key, legacy_defaults.get(key))
+        if actual != expected:
+            mismatches[key] = (expected, actual)
 
     if mismatches:
         details = "; ".join(

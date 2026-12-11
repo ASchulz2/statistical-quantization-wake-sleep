@@ -290,3 +290,47 @@ def test_load_stage2_checkpoint_requires_best_mi_checkpoint(
 
     with pytest.raises(ValueError, match="not the best-MI Stage 2 checkpoint"):
         load_stage2_checkpoint(model, path)
+
+
+def test_load_recognition_warmup_checkpoint_rejects_decoder_architecture_mismatch(
+    tmp_path,
+):
+    convolutional_model = WakeSleepModel(
+        num_components=3,
+        latent_dim=2,
+        observation_dim=784,
+        decoder_architecture="conv",
+        recognition_hidden_dims=(8, 8),
+    )
+    payload = _warmup_checkpoint_payload(
+        convolutional_model,
+        decoder_architecture="mlp",
+    )
+    path = tmp_path / "warmup_mlp.pt"
+    torch.save(payload, path)
+
+    with pytest.raises(ValueError, match="decoder_architecture"):
+        load_recognition_warmup_checkpoint(convolutional_model, path)
+
+
+def test_load_stage2_checkpoint_rejects_decoder_architecture_mismatch(
+    tmp_path,
+):
+    from statistical_wake_sleep.initialization import load_stage2_checkpoint
+
+    convolutional_model = WakeSleepModel(
+        num_components=3,
+        latent_dim=2,
+        observation_dim=784,
+        decoder_architecture="conv",
+        recognition_hidden_dims=(8, 8),
+    )
+    payload = _stage2_checkpoint_payload(
+        convolutional_model,
+        decoder_architecture="mlp",
+    )
+    path = tmp_path / "stage2_mlp.pt"
+    torch.save(payload, path)
+
+    with pytest.raises(ValueError, match="decoder_architecture"):
+        load_stage2_checkpoint(convolutional_model, path)

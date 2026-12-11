@@ -392,6 +392,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="Decoder hidden-layer dimensions.",
     )
     parser.add_argument(
+        "--decoder-architecture",
+        choices=("mlp", "conv"),
+        default=settings_defaults.decoder_architecture,
+        help="Decoder architecture: MLP or convolutional MNIST decoder.",
+    )
+    parser.add_argument(
         "--recognition-hidden-dims",
         type=positive_int,
         nargs="+",
@@ -502,6 +508,7 @@ def parse_arguments(
             learning_rate=args.learning_rate,
             num_components=args.num_components,
             decoder_hidden_dims=tuple(args.decoder_hidden_dims),
+            decoder_architecture=args.decoder_architecture,
             recognition_hidden_dims=tuple(args.recognition_hidden_dims),
             validation_fraction=args.validation_fraction,
             num_posterior_samples=args.num_posterior_samples,

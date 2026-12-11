@@ -99,6 +99,15 @@ p_\theta(x\mid z)
 
 Log probabilities are summed over the observation dimensions.
 
+The default decoder is an MLP. An optional convolutional decoder can be
+selected with `--decoder-architecture conv`. It projects each latent vector
+to a $64\times7\times7$ feature map, applies transposed-convolution blocks to
+produce a $1\times28\times28$ image, and returns the flattened 784 Bernoulli
+logits expected by the likelihood and training objectives. The statistical
+codebook and Wake–Sleep objectives are unchanged. The convolutional decoder
+currently supports the MNIST observation shape only. Its per-pixel output bias
+also preserves the existing pixel-frequency initialization strategies.
+
 ### Recognition model
 
 The recognition model approximates the latent posterior using
@@ -539,6 +548,7 @@ The main options are:
 | --categorical-prior | learned | learned or uniform |
 | --mutual-information-weight | 0.0 | Weight beta of the mutual-information term |
 | --initialization | random | Initialization strategy |
+| --decoder-architecture | mlp | Decoder architecture: mlp or conv |
 | --codebook-warmup-checkpoint | Configured path | Recognition warm-up checkpoint for posterior-codebook initialization |
 | --codebook-shrinkage-strength | 10.0 | Shrinkage pseudo-count for posterior moments |
 | --stage2-checkpoint | Configured path | Stage 2 checkpoint used for Stage 3 initialization |

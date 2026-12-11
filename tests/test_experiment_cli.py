@@ -270,3 +270,15 @@ def test_parse_arguments_accepts_network_initialization_settings():
     assert settings.decoder_output_weight_init == "orthogonal"
     assert settings.decoder_output_bias_init == "constant"
     assert settings.decoder_output_bias_value == 0.15
+
+
+
+def test_parse_arguments_accepts_decoder_architecture():
+    config = cli.parse_arguments(
+        [
+            "--decoder-architecture",
+            "conv",
+        ]
+    )
+
+    assert config.settings.decoder_architecture == "conv"

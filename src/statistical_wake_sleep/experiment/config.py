@@ -6,6 +6,10 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Literal
 
+from statistical_wake_sleep.models.decoder import (
+    DECODER_ARCHITECTURES,
+    DecoderArchitecture,
+)
 from statistical_wake_sleep.models.networks import (
     ACTIVATION_NAMES,
     BIAS_INIT_NAMES,
@@ -76,6 +80,9 @@ class ExperimentSettings:
     decoder_output_bias_init: BiasInitName = "default"
     decoder_output_bias_value: float = 0.0
 
+    # Kept at the end to preserve the positional order of existing settings.
+    decoder_architecture: DecoderArchitecture = "mlp"
+
     def __post_init__(self) -> None:
         if self.dataset != "MNIST":
             raise ValueError("Only MNIST is currently supported.")
@@ -103,6 +110,23 @@ class ExperimentSettings:
 
         if not self.decoder_hidden_dims or not self.recognition_hidden_dims:
             raise ValueError("Hidden dimensions must not be empty.")
+
+        if (
+            not isinstance(self.decoder_architecture, str)
+            or self.decoder_architecture not in DECODER_ARCHITECTURES
+        ):
+            raise ValueError(
+                f"Invalid decoder_architecture: {self.decoder_architecture!r}."
+            )
+
+        if (
+            self.decoder_architecture == "conv"
+            and self.observation_dim != 784
+        ):
+            raise ValueError(
+                "The convolutional decoder currently requires "
+                "observation_dim=784 (28 x 28 MNIST images)."
+            )
 
         if any(width <= 0 for width in (
             *self.decoder_hidden_dims,
