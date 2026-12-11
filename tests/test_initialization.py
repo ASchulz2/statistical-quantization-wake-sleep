@@ -290,3 +290,20 @@ def test_load_stage2_checkpoint_requires_best_mi_checkpoint(
 
     with pytest.raises(ValueError, match="not the best-MI Stage 2 checkpoint"):
         load_stage2_checkpoint(model, path)
+
+
+def test_load_recognition_warmup_checkpoint_rejects_architecture_mismatch(
+    model,
+    tmp_path,
+):
+    path = tmp_path / "warmup_conv.pt"
+    torch.save(
+        _warmup_checkpoint_payload(
+            model,
+            recognition_architecture="conv",
+        ),
+        path,
+    )
+
+    with pytest.raises(ValueError, match="recognition architecture"):
+        load_recognition_warmup_checkpoint(model, path)

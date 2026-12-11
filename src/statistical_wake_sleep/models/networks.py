@@ -5,6 +5,9 @@ from __future__ import annotations
 import math
 from typing import Literal
 
+ArchitectureName = Literal["mlp", "conv"]
+ARCHITECTURE_NAMES = ("mlp", "conv")
+
 import torch
 from torch import nn
 
@@ -136,7 +139,7 @@ def _kaiming_parameters(
 
 
 def initialize_linear_layer(
-    layer: nn.Linear,
+    layer: nn.Linear | nn.Conv2d,
     *,
     activation: ActivationName = "relu",
     weight_init: WeightInitName = "auto",
@@ -144,9 +147,9 @@ def initialize_linear_layer(
     negative_slope: float = 0.01,
     bias_value: float = 0.0,
 ) -> None:
-    """Initialize a linear layer's weights and biases."""
-    if not isinstance(layer, nn.Linear):
-        raise TypeError("layer must be an nn.Linear instance.")
+    """Initialize a linear or convolutional layer's weights and biases."""
+    if not isinstance(layer, (nn.Linear, nn.Conv2d)):
+        raise TypeError("layer must be an nn.Linear or nn.Conv2d instance.")
 
     if activation not in _ACTIVATIONS:
         raise ValueError(f"Unsupported activation: {activation!r}.")
@@ -221,6 +224,29 @@ def initialize_linear_layer(
                 nn.init.constant_(layer.bias, float(bias_value))
 
             # "default" intentionally preserves nn.Linear's bias.
+
+
+def initialize_conv2d_layer(
+    layer: nn.Conv2d,
+    *,
+    activation: ActivationName = "relu",
+    weight_init: WeightInitName = "auto",
+    bias_init: BiasInitName = "default",
+    negative_slope: float = 0.01,
+    bias_value: float = 0.0,
+) -> None:
+    """Initialize a convolutional layer's weights and biases."""
+    if not isinstance(layer, nn.Conv2d):
+        raise TypeError("layer must be an nn.Conv2d instance.")
+
+    initialize_linear_layer(
+        layer,
+        activation=activation,
+        weight_init=weight_init,
+        bias_init=bias_init,
+        negative_slope=negative_slope,
+        bias_value=bias_value,
+    )
 
 
 def initialize_linear_layers(

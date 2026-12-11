@@ -18,6 +18,7 @@ def test_default_experiment_settings():
     assert settings.batch_size == 128
     assert settings.num_components == 32
     assert settings.latent_dim == 2
+    assert settings.recognition_architecture == "mlp"
 
 
 def test_default_experiment_options():
@@ -168,6 +169,8 @@ def test_default_network_initialization_settings():
 @pytest.mark.parametrize(
     "kwargs",
     [
+        {"recognition_architecture": "invalid"},
+        {"recognition_architecture": "conv", "observation_dim": 12},
         {"recognition_activation": "invalid"},
         {"decoder_activation": "invalid"},
         {"recognition_weight_init": "invalid"},
@@ -183,3 +186,9 @@ def test_default_network_initialization_settings():
 def test_invalid_network_initialization_settings(kwargs):
     with pytest.raises(ValueError):
         ExperimentSettings(**kwargs)
+
+
+def test_convolutional_recognition_architecture_is_valid_for_mnist():
+    settings = ExperimentSettings(recognition_architecture="conv")
+
+    assert settings.recognition_architecture == "conv"

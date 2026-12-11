@@ -9,10 +9,13 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 from .networks import (
+    ARCHITECTURE_NAMES,
     ActivationName,
+    ArchitectureName,
     BiasInitName,
     WeightInitName,
     create_activation,
+    initialize_conv2d_layer,
     initialize_linear_layer,
 )
 
@@ -45,6 +48,7 @@ class RecognitionModel(nn.Module):
         num_components: int = 32,
         latent_dim: int = 2,
         hidden_dims: tuple[int, ...] = (512, 256),
+        architecture: ArchitectureName = "mlp",
         variance_floor: float = 1e-4,
         initial_variance: float = 1.0,
         activation: ActivationName = "relu",
@@ -57,6 +61,14 @@ class RecognitionModel(nn.Module):
         negative_slope: float = 0.01,
     ) -> None:
         super().__init__()
+
+        if architecture not in ARCHITECTURE_NAMES:
+            raise ValueError(f"Unsupported recognition architecture: {architecture!r}.")
+        if architecture == "conv" and observation_dim != 784:
+            raise ValueError(
+                "The convolutional recognition architecture currently expects "
+                "flattened MNIST observations with dimension 784."
+            )
 
         if observation_dim <= 0:
             raise ValueError("observation_dim must be positive.")
@@ -72,40 +84,103 @@ class RecognitionModel(nn.Module):
             raise ValueError("initial_variance must exceed variance_floor.")
 
         self.observation_dim = observation_dim
+        self.architecture = architecture
+        self.feature_dim = hidden_dims[-1]
         self.num_components = num_components
         self.latent_dim = latent_dim
         self.variance_floor = float(variance_floor)
 
-        # Shared observation encoder.
-        dimensions = (observation_dim, *hidden_dims)
-        layers: list[nn.Module] = []
+        # Shared observation encoder. The MLP path preserves the original
+        # module layout and state-dictionary keys for existing checkpoints.
+        if architecture == "mlp":
+            dimensions = (observation_dim, *hidden_dims)
+            layers: list[nn.Module] = []
 
-        for in_features, out_features in zip(
-            dimensions[:-1],
-            dimensions[1:],
-            strict=True,
-        ):
-            linear = nn.Linear(in_features, out_features)
+            for in_features, out_features in zip(
+                dimensions[:-1],
+                dimensions[1:],
+                strict=True,
+            ):
+                linear = nn.Linear(in_features, out_features)
 
-            initialize_linear_layer(
-                linear,
-                activation=activation,
-                weight_init=weight_init,
-                bias_init=bias_init,
-                bias_value=bias_value,
-                negative_slope=negative_slope,
+                initialize_linear_layer(
+                    linear,
+                    activation=activation,
+                    weight_init=weight_init,
+                    bias_init=bias_init,
+                    bias_value=bias_value,
+                    negative_slope=negative_slope,
+                )
+
+                layers.append(linear)
+                layers.append(
+                    create_activation(
+                        activation,
+                        negative_slope=negative_slope,
+                    )
+                )
+
+            self.encoder = nn.Sequential(*layers)
+        else:
+            convolutional_layers = (
+                nn.Conv2d(1, 32, kernel_size=4, stride=2, padding=1),
+                nn.Conv2d(32, 64, kernel_size=4, stride=2, padding=1),
             )
 
-            layers.append(linear)
-            layers.append(
+            for convolution in convolutional_layers:
+                initialize_conv2d_layer(
+                    convolution,
+                    activation=activation,
+                    weight_init=weight_init,
+                    bias_init=bias_init,
+                    bias_value=bias_value,
+                    negative_slope=negative_slope,
+                )
+
+            layers = [
+                convolutional_layers[0],
                 create_activation(
                     activation,
                     negative_slope=negative_slope,
-                )
-            )
+                ),
+                convolutional_layers[1],
+                create_activation(
+                    activation,
+                    negative_slope=negative_slope,
+                ),
+                nn.Flatten(start_dim=1),
+            ]
 
-        self.encoder = nn.Sequential(*layers)
-        feature_dim = hidden_dims[-1]
+            # Two stride-two convolutions map 28x28 images to 7x7 feature maps.
+            dimensions = (64 * 7 * 7, *hidden_dims)
+
+            for in_features, out_features in zip(
+                dimensions[:-1],
+                dimensions[1:],
+                strict=True,
+            ):
+                linear = nn.Linear(in_features, out_features)
+
+                initialize_linear_layer(
+                    linear,
+                    activation=activation,
+                    weight_init=weight_init,
+                    bias_init=bias_init,
+                    bias_value=bias_value,
+                    negative_slope=negative_slope,
+                )
+
+                layers.append(linear)
+                layers.append(
+                    create_activation(
+                        activation,
+                        negative_slope=negative_slope,
+                    )
+                )
+
+            self.encoder = nn.Sequential(*layers)
+
+        feature_dim = self.feature_dim
 
         # Categorical posterior q_phi(k | x).
         self.component_head = nn.Linear(feature_dim, num_components)
@@ -184,7 +259,13 @@ class RecognitionModel(nn.Module):
                 f"{self.observation_dim}; received shape {tuple(x.shape)}."
             )
 
-        features = self.encoder(x)
+        if self.architecture == "conv":
+            leading_shape = x.shape[:-1]
+            images = x.reshape(-1, 1, 28, 28)
+            features = self.encoder(images)
+            features = features.reshape(*leading_shape, self.feature_dim)
+        else:
+            features = self.encoder(x)
 
         logits = self.component_head(features)
         means = self.mean_head(features).reshape(

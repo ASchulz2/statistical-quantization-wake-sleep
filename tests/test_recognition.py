@@ -313,3 +313,43 @@ def test_configurable_encoder_and_head_initialization():
         variances,
         torch.full_like(variances, 0.7),
     )
+
+
+def test_convolutional_encoder_preserves_posterior_shapes_and_leading_dims():
+    torch.manual_seed(42)
+    model = RecognitionModel(
+        observation_dim=784,
+        num_components=5,
+        latent_dim=3,
+        hidden_dims=(32, 16),
+        architecture="conv",
+    )
+
+    observations = torch.rand(2, 3, 784)
+    logits, means, variances = model(observations)
+
+    assert isinstance(model.encoder[0], nn.Conv2d)
+    assert logits.shape == (2, 3, 5)
+    assert means.shape == (2, 3, 5, 3)
+    assert variances.shape == (2, 3, 5, 3)
+    assert torch.isfinite(logits).all()
+    assert torch.isfinite(means).all()
+    assert torch.isfinite(variances).all()
+    assert torch.all(variances > model.variance_floor)
+
+    loss = logits.square().mean() + means.square().mean() + variances.mean()
+    loss.backward()
+
+    assert model.encoder[0].weight.grad is not None
+    assert torch.isfinite(model.encoder[0].weight.grad).all()
+
+
+def test_convolutional_encoder_rejects_non_mnist_observation_dimension():
+    with pytest.raises(ValueError, match="observation dimension 784"):
+        RecognitionModel(
+            observation_dim=12,
+            num_components=4,
+            latent_dim=2,
+            hidden_dims=(16,),
+            architecture="conv",
+        )
