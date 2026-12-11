@@ -67,7 +67,7 @@ class RecognitionModel(nn.Module):
         if architecture == "conv" and observation_dim != 784:
             raise ValueError(
                 "The convolutional recognition architecture currently expects "
-                "flattened MNIST observations with dimension 784."
+                "flattened MNIST observations with observation dimension 784."
             )
 
         if observation_dim <= 0:
