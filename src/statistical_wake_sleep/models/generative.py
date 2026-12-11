@@ -7,7 +7,7 @@ import torch
 from torch import nn
 
 from .codebook import StatisticalCodebook
-from .decoder import BernoulliDecoder
+from .decoder import BernoulliDecoder, DecoderArchitecture
 from .networks import ActivationName, BiasInitName, WeightInitName
 
 
@@ -31,6 +31,7 @@ class GenerativeModel(nn.Module):
         decoder_output_bias_init: BiasInitName = "default",
         decoder_output_bias_value: float = 0.0,
         decoder_negative_slope: float = 0.01,
+        decoder_architecture: DecoderArchitecture = "mlp",
     ) -> None:
         super().__init__()
 
@@ -46,6 +47,7 @@ class GenerativeModel(nn.Module):
             latent_dim=latent_dim,
             observation_dim=observation_dim,
             hidden_dims=decoder_hidden_dims,
+            architecture=decoder_architecture,
             activation=decoder_activation,
             weight_init=decoder_weight_init,
             bias_init=decoder_bias_init,

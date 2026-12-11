@@ -19,6 +19,7 @@ def test_default_experiment_settings():
     assert settings.num_components == 32
     assert settings.latent_dim == 2
     assert settings.recognition_architecture == "mlp"
+    assert settings.decoder_architecture == "mlp"
 
 
 def test_default_experiment_options():
@@ -192,3 +193,19 @@ def test_convolutional_recognition_architecture_is_valid_for_mnist():
     settings = ExperimentSettings(recognition_architecture="conv")
 
     assert settings.recognition_architecture == "conv"
+
+
+def test_convolutional_decoder_requires_mnist_observation_shape():
+    settings = ExperimentSettings(decoder_architecture="conv")
+    assert settings.decoder_architecture == "conv"
+
+    with pytest.raises(ValueError, match="observation_dim=784"):
+        ExperimentSettings(
+            observation_dim=12,
+            decoder_architecture="conv",
+        )
+
+
+def test_invalid_decoder_architecture_is_rejected():
+    with pytest.raises(ValueError, match="decoder_architecture"):
+        ExperimentSettings(decoder_architecture="invalid")

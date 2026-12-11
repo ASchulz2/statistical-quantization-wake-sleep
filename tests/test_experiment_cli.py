@@ -275,10 +275,15 @@ def test_parse_arguments_accepts_network_initialization_settings():
 
 def test_parse_arguments_accepts_convolutional_recognition_architecture():
     config = cli.parse_arguments(
-        [
-            "--recognition-architecture",
-            "conv",
-        ]
+        ["--recognition-architecture", "conv"]
     )
 
     assert config.settings.recognition_architecture == "conv"
+
+
+def test_parse_arguments_accepts_decoder_architecture():
+    config = cli.parse_arguments(
+        ["--decoder-architecture", "conv"]
+    )
+
+    assert config.settings.decoder_architecture == "conv"

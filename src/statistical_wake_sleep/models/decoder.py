@@ -1,23 +1,29 @@
-
-"""Bernoulli observation model for the generative decoder."""
+"""Bernoulli observation model for MLP and convolutional decoders."""
 
 import math
+from typing import Literal
 
 import torch
 from torch import nn
 from torch.distributions import Bernoulli
 
 from .networks import (
+    ACTIVATION_NAMES,
+    BIAS_INIT_NAMES,
     ActivationName,
     BiasInitName,
     WeightInitName,
     create_activation,
+    initialize_conv_transpose2d_layer,
     initialize_linear_layer,
 )
 
+DecoderArchitecture = Literal["mlp", "conv"]
+DECODER_ARCHITECTURES = ("mlp", "conv")
+
 
 class BernoulliDecoder(nn.Module):
-    """MLP decoder defining p_theta(x | z) with Bernoulli observations."""
+    """Decoder defining p_theta(x | z) with flattened Bernoulli observations."""
 
     def __init__(
         self,
@@ -32,6 +38,7 @@ class BernoulliDecoder(nn.Module):
         output_bias_init: BiasInitName = "default",
         output_bias_value: float = 0.0,
         negative_slope: float = 0.01,
+        architecture: DecoderArchitecture = "mlp",
     ) -> None:
         super().__init__()
 
@@ -41,51 +48,153 @@ class BernoulliDecoder(nn.Module):
             raise ValueError("observation_dim must be positive.")
         if not hidden_dims or any(dim <= 0 for dim in hidden_dims):
             raise ValueError("hidden_dims must contain positive dimensions.")
-
-        dimensions = (latent_dim, *hidden_dims, observation_dim)
-
-        layers: list[nn.Module] = []
-
-        for index, (in_features, out_features) in enumerate(
-            zip(
-                dimensions[:-1],
-                dimensions[1:],
-                strict=True,
+        if architecture not in DECODER_ARCHITECTURES:
+            raise ValueError(f"Unsupported decoder architecture: {architecture!r}.")
+        if activation not in ACTIVATION_NAMES:
+            raise ValueError(f"Unsupported decoder activation: {activation!r}.")
+        if output_bias_init not in BIAS_INIT_NAMES:
+            raise ValueError(
+                f"Unsupported output bias initialization: {output_bias_init!r}."
             )
+        if (
+            isinstance(output_bias_value, bool)
+            or not isinstance(output_bias_value, (int, float))
+            or not math.isfinite(output_bias_value)
         ):
-            linear = nn.Linear(in_features, out_features)
-            is_output_layer = index == len(dimensions) - 2
+            raise ValueError("output_bias_value must be finite.")
+        if architecture == "conv" and observation_dim != 784:
+            raise ValueError(
+                "The convolutional decoder currently requires "
+                "observation_dim=784 (28 x 28 MNIST images)."
+            )
 
-            if is_output_layer:
-                initialize_linear_layer(
-                    linear,
-                    activation="identity",
-                    weight_init=output_weight_init,
-                    bias_init=output_bias_init,
-                    bias_value=output_bias_value,
-                )
-                layers.append(linear)
-            else:
-                initialize_linear_layer(
-                    linear,
-                    activation=activation,
-                    weight_init=weight_init,
-                    bias_init=bias_init,
-                    bias_value=bias_value,
-                    negative_slope=negative_slope,
-                )
-
-                layers.append(linear)
-                layers.append(
-                    create_activation(
-                        activation,
-                        negative_slope=negative_slope,
-                    )
-                )
-
-        self.network = nn.Sequential(*layers)
         self.latent_dim = latent_dim
         self.observation_dim = observation_dim
+        self.architecture = architecture
+
+        if architecture == "mlp":
+            dimensions = (latent_dim, *hidden_dims, observation_dim)
+            layers: list[nn.Module] = []
+
+            for index, (in_features, out_features) in enumerate(
+                zip(
+                    dimensions[:-1],
+                    dimensions[1:],
+                    strict=True,
+                )
+            ):
+                linear = nn.Linear(in_features, out_features)
+                is_output_layer = index == len(dimensions) - 2
+
+                if is_output_layer:
+                    initialize_linear_layer(
+                        linear,
+                        activation="identity",
+                        weight_init=output_weight_init,
+                        bias_init=output_bias_init,
+                        bias_value=output_bias_value,
+                    )
+                    layers.append(linear)
+                else:
+                    initialize_linear_layer(
+                        linear,
+                        activation=activation,
+                        weight_init=weight_init,
+                        bias_init=bias_init,
+                        bias_value=bias_value,
+                        negative_slope=negative_slope,
+                    )
+                    layers.append(linear)
+                    layers.append(
+                        create_activation(
+                            activation,
+                            negative_slope=negative_slope,
+                        )
+                    )
+
+            # Keep the original MLP module names and parameter layout so
+            # existing MLP checkpoints remain strictly loadable.
+            self.network = nn.Sequential(*layers)
+        else:
+            self.projection = nn.Linear(latent_dim, 64 * 7 * 7)
+            initialize_linear_layer(
+                self.projection,
+                activation=activation,
+                weight_init=weight_init,
+                bias_init=bias_init,
+                bias_value=bias_value,
+                negative_slope=negative_slope,
+            )
+            self.projection_activation = create_activation(
+                activation,
+                negative_slope=negative_slope,
+            )
+
+            first_upsample = nn.ConvTranspose2d(
+                64,
+                32,
+                kernel_size=4,
+                stride=2,
+                padding=1,
+            )
+            output_layer = nn.ConvTranspose2d(
+                32,
+                1,
+                kernel_size=4,
+                stride=2,
+                padding=1,
+                bias=False,
+            )
+            initialize_conv_transpose2d_layer(
+                first_upsample,
+                activation=activation,
+                weight_init=weight_init,
+                bias_init=bias_init,
+                bias_value=bias_value,
+                negative_slope=negative_slope,
+            )
+            initialize_conv_transpose2d_layer(
+                output_layer,
+                activation="identity",
+                weight_init=output_weight_init,
+                bias_init="zeros",
+            )
+            self.network = nn.Sequential(
+                first_upsample,
+                create_activation(
+                    activation,
+                    negative_slope=negative_slope,
+                ),
+                output_layer,
+            )
+
+            # A spatial output bias is needed to represent independent
+            # empirical pixel frequencies before latent-dependent features
+            # have learned useful structure.
+            self.spatial_output_bias = nn.Parameter(
+                torch.zeros(1, 1, 28, 28)
+            )
+            if output_bias_init == "constant":
+                nn.init.constant_(
+                    self.spatial_output_bias,
+                    float(output_bias_value),
+                )
+
+    @property
+    def output_bias(self) -> torch.Tensor:
+        """Return the learnable Bernoulli output bias in pixel order."""
+        if self.architecture == "mlp":
+            output_layer = self.network[-1]
+            if (
+                not isinstance(output_layer, nn.Linear)
+                or output_layer.bias is None
+            ):
+                raise RuntimeError(
+                    "The MLP decoder must have a biased linear output."
+                )
+            return output_layer.bias
+
+        return self.spatial_output_bias
 
     @torch.no_grad()
     def initialize_from_pixel_means(
@@ -97,7 +206,7 @@ class BernoulliDecoder(nn.Module):
     ) -> None:
         """Initialize decoder output to empirical Bernoulli pixel means.
 
-        The final-layer bias is set to the clipped logit of the empirical
+        The per-pixel output bias is set to the clipped logit of the empirical
         pixel frequencies. Small nonzero output weights retain a weak
         dependence on the latent representation.
         """
@@ -110,10 +219,11 @@ class BernoulliDecoder(nn.Module):
         ):
             raise ValueError("output_weight_std must be finite and positive.")
 
+        output_bias = self.output_bias
         pixel_means = torch.as_tensor(
             pixel_means,
-            dtype=self.network[-1].bias.dtype,
-            device=self.network[-1].bias.device,
+            dtype=output_bias.dtype,
+            device=output_bias.device,
         )
 
         if pixel_means.shape != (self.observation_dim,):
@@ -129,19 +239,23 @@ class BernoulliDecoder(nn.Module):
             raise ValueError("pixel_means must lie in the interval [0, 1].")
 
         output_layer = self.network[-1]
-        if not isinstance(output_layer, nn.Linear):
-            raise RuntimeError("The decoder output layer must be linear.")
+        if self.architecture == "mlp":
+            if not isinstance(output_layer, nn.Linear):
+                raise RuntimeError("The MLP decoder output layer must be linear.")
+        elif not isinstance(output_layer, nn.ConvTranspose2d):
+            raise RuntimeError(
+                "The convolutional decoder output layer must be ConvTranspose2d."
+            )
 
         clipped_means = pixel_means.clamp(
             min=epsilon,
             max=1.0 - epsilon,
         )
-
         output_layer.weight.normal_(
             mean=0.0,
             std=output_weight_std,
         )
-        output_layer.bias.copy_(torch.logit(clipped_means))
+        output_bias.copy_(torch.logit(clipped_means).reshape_as(output_bias))
 
     @torch.no_grad()
     def initialize_output_bias_from_pixel_means(
@@ -151,24 +265,14 @@ class BernoulliDecoder(nn.Module):
         epsilon: float = 1e-4,
     ) -> None:
         """Initialize only the Bernoulli output bias from empirical pixel means."""
-        if not 0.0 < epsilon < 0.5:
-            raise ValueError("epsilon must be in (0, 0.5).")
-
-        output_layer = self.network[-1]
-
-        if not isinstance(output_layer, nn.Linear):
-            raise TypeError("The decoder output layer must be nn.Linear.")
-
-        if output_layer.bias is None:
-            raise ValueError("The decoder output layer must have a bias.")
+        if not math.isfinite(epsilon) or not 0.0 < epsilon < 0.5:
+            raise ValueError("epsilon must be finite and in (0, 0.5).")
 
         if pixel_means.ndim != 1:
             raise ValueError("pixel_means must be a one-dimensional tensor.")
 
-        if pixel_means.numel() != output_layer.out_features:
-            raise ValueError(
-                "pixel_means must match the decoder output dimension."
-            )
+        if pixel_means.numel() != self.observation_dim:
+            raise ValueError("pixel_means must match the decoder output dimension.")
 
         if not torch.isfinite(pixel_means).all():
             raise ValueError("pixel_means must contain only finite values.")
@@ -176,24 +280,36 @@ class BernoulliDecoder(nn.Module):
         if torch.any((pixel_means < 0.0) | (pixel_means > 1.0)):
             raise ValueError("pixel_means must lie in [0, 1].")
 
+        output_bias = self.output_bias
         means = pixel_means.to(
-            device=output_layer.bias.device,
-            dtype=output_layer.bias.dtype,
+            device=output_bias.device,
+            dtype=output_bias.dtype,
         )
-
-        output_layer.bias.copy_(
-            torch.logit(means.clamp(epsilon, 1.0 - epsilon))
+        output_bias.copy_(
+            torch.logit(
+                means.clamp(epsilon, 1.0 - epsilon).reshape_as(output_bias)
+            )
         )
 
     def forward(self, z: torch.Tensor) -> torch.Tensor:
-        """Return Bernoulli logits for the observation distribution."""
+        """Return flattened Bernoulli logits for the observation distribution."""
         if z.shape[-1] != self.latent_dim:
             raise ValueError(
                 f"Expected latent dimension {self.latent_dim}, "
                 f"received {z.shape[-1]}."
             )
 
-        return self.network(z)
+        if self.architecture == "mlp":
+            return self.network(z)
+
+        leading_shape = z.shape[:-1]
+        features = self.projection_activation(
+            self.projection(z.reshape(-1, self.latent_dim))
+        )
+        features = features.reshape(-1, 64, 7, 7)
+        logits = self.network(features) + self.spatial_output_bias
+
+        return logits.reshape(*leading_shape, self.observation_dim)
 
     def distribution(self, z: torch.Tensor) -> Bernoulli:
         """Construct p_theta(x | z)."""

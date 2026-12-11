@@ -179,3 +179,98 @@ def test_load_generation_model_reconstructs_convolutional_recognition(
     assert settings.recognition_architecture == "conv"
     assert loaded.recognition.architecture == "conv"
     assert isinstance(loaded.recognition.encoder[0], torch.nn.Conv2d)
+
+
+def test_load_generation_model_reconstructs_convolutional_decoder(
+    tmp_path: Path,
+) -> None:
+    original = WakeSleepModel(
+        num_components=3,
+        latent_dim=2,
+        observation_dim=784,
+        decoder_architecture="conv",
+        recognition_hidden_dims=(8,),
+    )
+    checkpoint_path = tmp_path / "convolutional_model.pt"
+    experiment_config = {
+        "num_components": 3,
+        "latent_dim": 2,
+        "observation_dim": 784,
+        "decoder_architecture": "conv",
+        "recognition_hidden_dims": [8],
+        "categorical_prior": "learned",
+        "batch_size": 4,
+        "seed": 42,
+    }
+    torch.save(
+        {
+            "completed_epochs": 7,
+            "model_state_dict": original.state_dict(),
+            "extra_state": {"experiment_config": experiment_config},
+        },
+        checkpoint_path,
+    )
+
+    loaded, epoch, settings = generation.load_generation_model(
+        checkpoint_path,
+        torch.device("cpu"),
+    )
+
+    assert epoch == 7
+    assert settings.decoder_architecture == "conv"
+    assert loaded.generative.decoder.architecture == "conv"
+    assert loaded.generative.decoder(torch.randn(2, 2)).shape == (2, 784)
+
+    for name, value in original.state_dict().items():
+        assert torch.equal(loaded.state_dict()[name], value)
+
+
+def test_load_generation_model_reconstructs_convolutional_encoder_and_decoder(
+    tmp_path: Path,
+) -> None:
+    original = WakeSleepModel(
+        num_components=3,
+        latent_dim=2,
+        observation_dim=784,
+        decoder_hidden_dims=(8,),
+        recognition_hidden_dims=(16,),
+        recognition_architecture="conv",
+        decoder_architecture="conv",
+    )
+    checkpoint_path = tmp_path / "cnn_cnn_model.pt"
+    experiment_config = {
+        "num_components": 3,
+        "latent_dim": 2,
+        "observation_dim": 784,
+        "decoder_hidden_dims": [8],
+        "recognition_hidden_dims": [16],
+        "recognition_architecture": "conv",
+        "decoder_architecture": "conv",
+        "categorical_prior": "learned",
+        "batch_size": 4,
+        "seed": 42,
+    }
+    torch.save(
+        {
+            "completed_epochs": 8,
+            "model_state_dict": original.state_dict(),
+            "extra_state": {"experiment_config": experiment_config},
+        },
+        checkpoint_path,
+    )
+
+    loaded, epoch, settings = generation.load_generation_model(
+        checkpoint_path,
+        torch.device("cpu"),
+    )
+
+    assert epoch == 8
+    assert settings.recognition_architecture == "conv"
+    assert settings.decoder_architecture == "conv"
+    assert loaded.recognition.architecture == "conv"
+    assert loaded.generative.decoder.architecture == "conv"
+    assert isinstance(loaded.recognition.encoder[0], torch.nn.Conv2d)
+    assert loaded.generative.decoder(torch.randn(2, 2)).shape == (2, 784)
+
+    for name, value in original.state_dict().items():
+        assert torch.equal(loaded.state_dict()[name], value)
