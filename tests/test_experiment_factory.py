@@ -351,3 +351,21 @@ def test_factory_forwards_network_settings_and_records_metadata(monkeypatch):
     assert metadata["decoder_weight_init"] == "xavier_normal"
     assert metadata["decoder_output_weight_init"] == "orthogonal"
     assert metadata["decoder_output_bias_value"] == 0.15
+
+
+
+def test_factory_wires_convolutional_recognition_architecture(monkeypatch):
+    install_fake_data(monkeypatch)
+    settings = ExperimentSettings(
+        observation_dim=784,
+        recognition_hidden_dims=(16,),
+        recognition_architecture="conv",
+    )
+
+    components = factory.create_experiment_components(
+        ExperimentOptions(),
+        settings,
+    )
+
+    assert components.model.recognition.architecture == "conv"
+    assert components.experiment_config["recognition_architecture"] == "conv"

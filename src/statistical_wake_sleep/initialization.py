@@ -24,6 +24,21 @@ class PosteriorStatistics:
         return self.responsibilities.shape[0]
 
 
+def _validate_recognition_architecture(
+    config: dict[str, object],
+    model: WakeSleepModel,
+) -> None:
+    """Check that a checkpoint uses the model's recognition architecture."""
+    expected = model.recognition.architecture
+    actual = config.get("recognition_architecture", "mlp")
+
+    if actual != expected:
+        raise ValueError(
+            "Incompatible recognition architecture: "
+            f"expected {expected!r}, received {actual!r}."
+        )
+
+
 def _prepare_observations(
     batch: object,
     observation_dim: int,
@@ -219,6 +234,8 @@ def load_recognition_warmup_checkpoint(
     if not isinstance(config, dict):
         raise ValueError("Warm-up checkpoint has no experiment configuration.")
 
+    _validate_recognition_architecture(config, model)
+
     expected_config = {
         "dataset": "MNIST",
         "seed": 42,
@@ -315,6 +332,8 @@ def load_stage2_checkpoint(
     config = extra_state.get("experiment_config")
     if not isinstance(config, dict):
         raise ValueError("Stage 2 checkpoint has no experiment configuration.")
+
+    _validate_recognition_architecture(config, model)
 
     expected_config = {
         "dataset": "MNIST",

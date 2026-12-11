@@ -8,9 +8,11 @@ from typing import Literal
 
 from statistical_wake_sleep.models.networks import (
     ACTIVATION_NAMES,
+    ARCHITECTURE_NAMES,
     BIAS_INIT_NAMES,
     WEIGHT_INIT_NAMES,
     ActivationName,
+    ArchitectureName,
     BiasInitName,
     WeightInitName,
 )
@@ -55,6 +57,7 @@ class ExperimentSettings:
     download: bool = True
 
     # Recognition network
+    recognition_architecture: ArchitectureName = "mlp"
     recognition_activation: ActivationName = "relu"
     recognition_weight_init: WeightInitName = "default"
     recognition_bias_init: BiasInitName = "default"
@@ -109,6 +112,19 @@ class ExperimentSettings:
             *self.recognition_hidden_dims,
         )):
             raise ValueError("All hidden dimensions must be positive.")
+        if self.recognition_architecture not in ARCHITECTURE_NAMES:
+            raise ValueError(
+                f"Invalid recognition_architecture: {self.recognition_architecture!r}."
+            )
+        if (
+            self.recognition_architecture == "conv"
+            and self.observation_dim != 784
+        ):
+            raise ValueError(
+                "The convolutional recognition architecture requires "
+                "observation_dim=784 for MNIST."
+            )
+
         for name in (
             "recognition_activation",
             "decoder_activation",

@@ -22,6 +22,7 @@ from statistical_wake_sleep.experiment.runner import (
 )
 from statistical_wake_sleep.models.networks import (
     ACTIVATION_NAMES,
+    ARCHITECTURE_NAMES,
     BIAS_INIT_NAMES,
     WEIGHT_INIT_NAMES,
 )
@@ -400,6 +401,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     # Recognition network configuration.
     parser.add_argument(
+        "--recognition-architecture",
+        choices=ARCHITECTURE_NAMES,
+        default=settings_defaults.recognition_architecture,
+        help="Recognition encoder architecture: mlp or conv.",
+    )
+    parser.add_argument(
         "--recognition-activation",
         choices=ACTIVATION_NAMES,
         default=settings_defaults.recognition_activation,
@@ -506,6 +513,7 @@ def parse_arguments(
             validation_fraction=args.validation_fraction,
             num_posterior_samples=args.num_posterior_samples,
             download=args.download,
+            recognition_architecture=args.recognition_architecture,
             recognition_activation=args.recognition_activation,
             recognition_weight_init=args.recognition_weight_init,
             recognition_bias_init=args.recognition_bias_init,

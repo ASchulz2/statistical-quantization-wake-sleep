@@ -6,7 +6,12 @@ import torch
 from torch import nn
 
 from .generative import GenerativeModel
-from .networks import ActivationName, BiasInitName, WeightInitName
+from .networks import (
+    ActivationName,
+    ArchitectureName,
+    BiasInitName,
+    WeightInitName,
+)
 from .recognition import RecognitionModel
 
 
@@ -36,6 +41,7 @@ class WakeSleepModel(nn.Module):
         recognition_initial_variance: float = 1.0,
         decoder_hidden_dims: tuple[int, ...] = (256, 512),
         recognition_hidden_dims: tuple[int, ...] = (512, 256),
+        recognition_architecture: ArchitectureName = "mlp",
         learnable_prior: bool = True,
         # Recognition network
         recognition_activation: ActivationName = "relu",
@@ -82,6 +88,7 @@ class WakeSleepModel(nn.Module):
             num_components=num_components,
             latent_dim=latent_dim,
             hidden_dims=recognition_hidden_dims,
+            architecture=recognition_architecture,
             variance_floor=recognition_variance_floor,
             initial_variance=recognition_initial_variance,
             activation=recognition_activation,

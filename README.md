@@ -582,6 +582,22 @@ count. If `B < M`, a uniformly selected subset of distinct components is
 sampled and the Horvitz-Thompson weight `M * p_pi(k)` is used. Both estimators
 target the same prior-weighted Sleep objective as ordinary sampling.
 
+### Convolutional recognition encoder
+
+The recognition network can use either the original MLP encoder (the default)
+or a convolutional MNIST encoder:
+
+```powershell
+ws-train --recognition-architecture conv --epochs 10
+```
+
+The convolutional encoder reshapes the flattened 784-dimensional MNIST input
+to a single-channel 28x28 image, applies two stride-two convolutional blocks,
+and maps the resulting features to the same categorical and component-wise
+Gaussian heads used by the MLP. The decoder and statistical codebook remain
+unchanged. Existing checkpoints without an explicit architecture field are
+interpreted as using the MLP encoder.
+
 ### Example: recognition-only initialization
 
 ```powershell

@@ -143,3 +143,31 @@ def test_wake_sleep_model_forwards_independent_network_configurations():
         atol=1e-5,
         rtol=1e-5,
     )
+
+
+def test_wake_sleep_model_supports_convolutional_recognition_with_mlp_decoder():
+    model = WakeSleepModel(
+        num_components=4,
+        latent_dim=2,
+        observation_dim=784,
+        decoder_hidden_dims=(16,),
+        recognition_hidden_dims=(32,),
+        recognition_architecture="conv",
+    )
+
+    observations = torch.rand(3, 784)
+    logits, means, variances = model.recognition(observations)
+
+    assert logits.shape == (3, 4)
+    assert means.shape == (3, 4, 2)
+    assert variances.shape == (3, 4, 2)
+    assert isinstance(model.recognition.encoder[0], nn.Conv2d)
+
+    components, latents = model.sample_posterior(observations)
+    assert components.shape == (3,)
+    assert latents.shape == (3, 2)
+
+    prior_components, prior_latents, generated = model.sample_prior(3)
+    assert prior_components.shape == (3,)
+    assert prior_latents.shape == (3, 2)
+    assert generated.shape == (3, 784)

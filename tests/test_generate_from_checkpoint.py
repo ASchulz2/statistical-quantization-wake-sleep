@@ -135,3 +135,47 @@ def test_interactive_generation_prompts_for_additional_rounds(
     assert calls[1]["output_path"] == (
         tmp_path / "generated" / "round_0002_n0005_std0p5.png"
     )
+
+
+
+def test_load_generation_model_reconstructs_convolutional_recognition(
+    tmp_path: Path,
+) -> None:
+    original = WakeSleepModel(
+        num_components=3,
+        latent_dim=2,
+        observation_dim=784,
+        decoder_hidden_dims=(8,),
+        recognition_hidden_dims=(16,),
+        recognition_architecture="conv",
+    )
+    checkpoint_path = tmp_path / "conv_model.pt"
+    experiment_config = {
+        "num_components": 3,
+        "latent_dim": 2,
+        "observation_dim": 784,
+        "decoder_hidden_dims": [8],
+        "recognition_hidden_dims": [16],
+        "recognition_architecture": "conv",
+        "categorical_prior": "learned",
+        "batch_size": 4,
+        "seed": 42,
+    }
+    torch.save(
+        {
+            "completed_epochs": 2,
+            "model_state_dict": original.state_dict(),
+            "extra_state": {"experiment_config": experiment_config},
+        },
+        checkpoint_path,
+    )
+
+    loaded, epoch, settings = generation.load_generation_model(
+        checkpoint_path,
+        torch.device("cpu"),
+    )
+
+    assert epoch == 2
+    assert settings.recognition_architecture == "conv"
+    assert loaded.recognition.architecture == "conv"
+    assert isinstance(loaded.recognition.encoder[0], torch.nn.Conv2d)

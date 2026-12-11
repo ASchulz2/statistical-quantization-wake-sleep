@@ -75,6 +75,7 @@ def _create_model(
         observation_dim=settings.observation_dim,
         decoder_hidden_dims=settings.decoder_hidden_dims,
         recognition_hidden_dims=settings.recognition_hidden_dims,
+        recognition_architecture=settings.recognition_architecture,
         learnable_prior=categorical_prior == "learned",
         recognition_activation=settings.recognition_activation,
         recognition_weight_init=settings.recognition_weight_init,

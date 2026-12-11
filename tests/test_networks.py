@@ -4,6 +4,7 @@ from torch import nn
 
 from statistical_wake_sleep.models.networks import (
     create_activation,
+    initialize_conv2d_layer,
     initialize_linear_layer,
     initialize_linear_layers,
 )
@@ -154,3 +155,23 @@ def test_initialize_linear_layers_visits_all_linear_layers():
                 layer.bias,
                 torch.zeros_like(layer.bias),
             )
+
+
+def test_conv2d_initialization_supports_configured_weights_and_biases():
+    layer = nn.Conv2d(1, 4, kernel_size=3)
+
+    initialize_conv2d_layer(
+        layer,
+        activation="relu",
+        weight_init="kaiming_normal",
+        bias_init="constant",
+        bias_value=0.25,
+    )
+
+    assert torch.isfinite(layer.weight).all()
+    assert torch.isfinite(layer.bias).all()
+    assert torch.count_nonzero(layer.weight) > 0
+    torch.testing.assert_close(
+        layer.bias,
+        torch.full_like(layer.bias, 0.25),
+    )

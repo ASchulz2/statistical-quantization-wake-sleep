@@ -60,6 +60,7 @@ def _create_model(
         observation_dim=settings.observation_dim,
         decoder_hidden_dims=settings.decoder_hidden_dims,
         recognition_hidden_dims=settings.recognition_hidden_dims,
+        recognition_architecture=settings.recognition_architecture,
         learnable_prior=options.learnable_prior,
 
         recognition_activation=settings.recognition_activation,
@@ -229,6 +230,7 @@ def _build_experiment_config(
         "learning_rate": settings.learning_rate,
         "decoder_hidden_dims": list(settings.decoder_hidden_dims),
         "recognition_hidden_dims": list(settings.recognition_hidden_dims),
+        "recognition_architecture": settings.recognition_architecture,
         "recognition_activation": settings.recognition_activation,
         "recognition_weight_init": settings.recognition_weight_init,
         "recognition_bias_init": settings.recognition_bias_init,
