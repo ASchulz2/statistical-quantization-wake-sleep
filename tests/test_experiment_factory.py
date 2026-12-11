@@ -102,6 +102,7 @@ def test_factory_creates_default_experiment(monkeypatch):
     assert components.model.latent_dim == 2
     assert components.trainer.config.wake_codebook_estimator == "sampled"
     assert components.experiment_config["dataset"] == "MNIST"
+    assert components.experiment_config["decoder_architecture"] == "mlp"
     assert components.experiment_config["initialization"] == "random"
     assert components.initialization_summary["method"] == "random"
 
@@ -369,3 +370,65 @@ def test_factory_wires_convolutional_recognition_architecture(monkeypatch):
 
     assert components.model.recognition.architecture == "conv"
     assert components.experiment_config["recognition_architecture"] == "conv"
+
+
+def test_factory_forwards_and_records_convolutional_decoder(monkeypatch):
+    install_fake_data(monkeypatch)
+    settings = ExperimentSettings(
+        num_components=4,
+        latent_dim=2,
+        observation_dim=784,
+        decoder_hidden_dims=(8,),
+        recognition_hidden_dims=(8,),
+        decoder_architecture="conv",
+    )
+
+    components = factory.create_experiment_components(
+        ExperimentOptions(initialization="random"),
+        settings,
+    )
+
+    decoder = components.model.generative.decoder
+    assert decoder.architecture == "conv"
+    assert components.experiment_config["decoder_architecture"] == "conv"
+    device = next(decoder.parameters()).device
+    assert decoder(torch.randn(3, 2, device=device)).shape == (3, 784)
+
+
+def test_factory_applies_stage1_pixel_bias_for_convolutional_decoder(
+    monkeypatch,
+):
+    monkeypatch.setattr(
+        factory,
+        "create_mnist_dataloaders",
+        lambda config: SimpleNamespace(
+            pixel_means=torch.full((784,), 0.3),
+            train=[],
+            validation=[],
+            test=[],
+        ),
+    )
+    monkeypatch.setattr(factory, "seed_everything", lambda seed: None)
+    settings = ExperimentSettings(
+        num_components=4,
+        latent_dim=2,
+        observation_dim=784,
+        decoder_architecture="conv",
+        recognition_hidden_dims=(8,),
+    )
+
+    components = factory.create_experiment_components(
+        ExperimentOptions(initialization="stage1"),
+        settings,
+    )
+
+    expected_bias = torch.logit(torch.tensor(0.3))
+    assert components.initialization_summary["method"] == "stage1"
+    assert components.initialization_summary[
+        "mean_decoder_output_bias"
+    ] == pytest.approx(expected_bias.item())
+    output_bias = components.model.generative.decoder.output_bias
+    torch.testing.assert_close(
+        output_bias,
+        torch.full_like(output_bias, expected_bias.item()),
+    )

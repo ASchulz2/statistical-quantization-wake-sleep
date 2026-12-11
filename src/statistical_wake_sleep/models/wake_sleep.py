@@ -5,6 +5,7 @@ from __future__ import annotations
 import torch
 from torch import nn
 
+from .decoder import DecoderArchitecture
 from .generative import GenerativeModel
 from .networks import (
     ActivationName,
@@ -62,6 +63,7 @@ class WakeSleepModel(nn.Module):
         decoder_output_bias_init: BiasInitName = "default",
         decoder_output_bias_value: float = 0.0,
         decoder_negative_slope: float = 0.01,
+        decoder_architecture: DecoderArchitecture = "mlp",
     ) -> None:
         super().__init__()
 
@@ -72,6 +74,7 @@ class WakeSleepModel(nn.Module):
             codebook_variance_floor=codebook_variance_floor,
             codebook_initial_variance=codebook_initial_variance,
             decoder_hidden_dims=decoder_hidden_dims,
+            decoder_architecture=decoder_architecture,
             learnable_prior=learnable_prior,
             decoder_activation=decoder_activation,
             decoder_weight_init=decoder_weight_init,

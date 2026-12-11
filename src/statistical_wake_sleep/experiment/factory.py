@@ -59,6 +59,7 @@ def _create_model(
         latent_dim=settings.latent_dim,
         observation_dim=settings.observation_dim,
         decoder_hidden_dims=settings.decoder_hidden_dims,
+        decoder_architecture=settings.decoder_architecture,
         recognition_hidden_dims=settings.recognition_hidden_dims,
         recognition_architecture=settings.recognition_architecture,
         learnable_prior=options.learnable_prior,
@@ -103,7 +104,7 @@ def _initialize_model(
             "pixel_mean_min": float(data.pixel_means.min().item()),
             "pixel_mean_max": float(data.pixel_means.max().item()),
             "mean_decoder_output_bias": float(
-                model.generative.decoder.network[-1].bias.mean().item()
+                model.generative.decoder.output_bias.mean().item()
             ),
         }
 
@@ -115,7 +116,7 @@ def _initialize_model(
             "pixel_mean_min": float(data.pixel_means.min().item()),
             "pixel_mean_max": float(data.pixel_means.max().item()),
             "mean_decoder_output_bias": float(
-                model.generative.decoder.network[-1].bias.mean().item()
+                model.generative.decoder.output_bias.mean().item()
             ),
         }
 
@@ -229,6 +230,7 @@ def _build_experiment_config(
         "observation_dim": settings.observation_dim,
         "learning_rate": settings.learning_rate,
         "decoder_hidden_dims": list(settings.decoder_hidden_dims),
+        "decoder_architecture": settings.decoder_architecture,
         "recognition_hidden_dims": list(settings.recognition_hidden_dims),
         "recognition_architecture": settings.recognition_architecture,
         "recognition_activation": settings.recognition_activation,

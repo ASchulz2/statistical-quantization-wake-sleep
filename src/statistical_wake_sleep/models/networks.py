@@ -139,7 +139,7 @@ def _kaiming_parameters(
 
 
 def initialize_linear_layer(
-    layer: nn.Linear | nn.Conv2d,
+    layer: nn.Linear | nn.Conv2d | nn.ConvTranspose2d,
     *,
     activation: ActivationName = "relu",
     weight_init: WeightInitName = "auto",
@@ -147,9 +147,14 @@ def initialize_linear_layer(
     negative_slope: float = 0.01,
     bias_value: float = 0.0,
 ) -> None:
-    """Initialize a linear or convolutional layer's weights and biases."""
-    if not isinstance(layer, (nn.Linear, nn.Conv2d)):
-        raise TypeError("layer must be an nn.Linear or nn.Conv2d instance.")
+    """Initialize a linear, convolutional, or transposed-convolution layer's weights and biases."""
+    if not isinstance(
+        layer,
+        (nn.Linear, nn.Conv2d, nn.ConvTranspose2d),
+    ):
+        raise TypeError(
+            "layer must be an nn.Linear, nn.Conv2d, or nn.ConvTranspose2d instance."
+        )
 
     if activation not in _ACTIVATIONS:
         raise ValueError(f"Unsupported activation: {activation!r}.")
@@ -214,7 +219,7 @@ def initialize_linear_layer(
         elif weight_init == "orthogonal":
             nn.init.orthogonal_(layer.weight, gain=gain)
 
-        # "default" intentionally preserves nn.Linear's initialization.
+        # "default" intentionally preserves the layer's initialization.
 
         if layer.bias is not None:
             if bias_init == "zeros":
@@ -223,7 +228,7 @@ def initialize_linear_layer(
             elif bias_init == "constant":
                 nn.init.constant_(layer.bias, float(bias_value))
 
-            # "default" intentionally preserves nn.Linear's bias.
+            # "default" intentionally preserves the layer's bias.
 
 
 def initialize_conv2d_layer(
@@ -249,6 +254,27 @@ def initialize_conv2d_layer(
     )
 
 
+def initialize_conv_transpose2d_layer(
+    layer: nn.ConvTranspose2d,
+    *,
+    activation: ActivationName = "relu",
+    weight_init: WeightInitName = "auto",
+    bias_init: BiasInitName = "default",
+    negative_slope: float = 0.01,
+    bias_value: float = 0.0,
+) -> None:
+    """Initialize a transposed-convolution layer's weights and biases."""
+    if not isinstance(layer, nn.ConvTranspose2d):
+        raise TypeError("layer must be an nn.ConvTranspose2d instance.")
+
+    initialize_linear_layer(
+        layer,
+        activation=activation,
+        weight_init=weight_init,
+        bias_init=bias_init,
+        negative_slope=negative_slope,
+        bias_value=bias_value,
+    )
 def initialize_linear_layers(
     module: nn.Module,
     *,
