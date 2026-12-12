@@ -731,7 +731,7 @@ def evaluate_model(
         reconstruction_nll=(
             total_reconstruction_nll / total_posterior_samples
         ),
-        mean_posterior_entropy_nats=mean_posterior_entropy,
+        mean_posterior_entropy_nats=mean_posterior_entropy.item(),
         aggregate_posterior_entropy_nats=aggregate_entropy.item(),
         aggregate_posterior_perplexity=aggregate_entropy.exp().item(),
         hard_components_used=hard_components_used,
