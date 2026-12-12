@@ -225,15 +225,17 @@ def sleep_objective_terms(
 
     _, posterior_means, posterior_variances = posterior_parameters
     if model.codebook_structure == "spatial":
-        batch_rows = torch.arange(
-            observations.shape[0], device=observations.device
-        ).unsqueeze(1)
-        selected_means = posterior_means[
-            batch_rows, component_indices
-        ].reshape(-1, model.latent_dim)
-        selected_variances = posterior_variances[
-            batch_rows, component_indices
-        ].reshape(-1, model.latent_dim)
+        selection = component_indices.unsqueeze(-1).unsqueeze(-1).expand(
+            -1, -1, 1, model.latent_dim
+        )
+        selected_means = posterior_means.gather(
+            dim=2,
+            index=selection,
+        ).squeeze(2).reshape(-1, model.latent_dim)
+        selected_variances = posterior_variances.gather(
+            dim=2,
+            index=selection,
+        ).squeeze(2).reshape(-1, model.latent_dim)
     else:
         rows = torch.arange(
             observations.shape[0], device=observations.device
