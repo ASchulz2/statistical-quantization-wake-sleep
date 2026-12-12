@@ -102,16 +102,23 @@ def _validate_resume_configuration(
         legacy_objective_config,
     )
 
-    if saved_config != current_experiment_config:
+    # Lightweight test factories and older callers may omit fields that were
+    # introduced with the spatial codebook. Interpret them as the legacy
+    # single-position global structure on both sides of the comparison.
+    current_config = dict(current_experiment_config)
+    current_config.setdefault("codebook_structure", "global")
+    current_config.setdefault("num_latent_positions", 1)
+
+    if saved_config != current_config:
         missing = object()
         differing_fields = {
             key: {
                 "saved": saved_config.get(key, missing),
-                "current": current_experiment_config.get(key, missing),
+                "current": current_config.get(key, missing),
             }
-            for key in saved_config.keys() | current_experiment_config.keys()
+            for key in saved_config.keys() | current_config.keys()
             if saved_config.get(key, missing)
-            != current_experiment_config.get(key, missing)
+            != current_config.get(key, missing)
         }
 
         raise ValueError(
