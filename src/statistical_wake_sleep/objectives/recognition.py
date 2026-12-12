@@ -35,15 +35,20 @@ def _resolve_posterior_parameters(
 
     logits, posterior_means, posterior_variances = posterior_parameters
     batch_size = observations.shape[0]
-    expected_logits_shape = (batch_size, model.recognition.num_components)
+    if (
+        logits.ndim < 2
+        or logits.shape[0] != batch_size
+        or logits.shape[-1] != model.recognition.num_components
+    ):
+        raise ValueError(
+            "logits must have shape (batch_size, ..., num_components)."
+        )
     expected_gaussian_shape = (
-        batch_size,
+        *logits.shape[:-1],
         model.recognition.num_components,
         model.recognition.latent_dim,
     )
 
-    if logits.shape != expected_logits_shape:
-        raise ValueError(f"logits must have shape {expected_logits_shape}.")
     if posterior_means.shape != expected_gaussian_shape:
         raise ValueError(
             f"posterior_means must have shape {expected_gaussian_shape}."
@@ -105,9 +110,12 @@ def conditional_codebook_kl(
     variance_kl = variance_kl_per_dimension.clamp_min(0.0).sum(dim=-1)
 
     kl_per_component = mean_kl + variance_kl
-    return (
+    expected_kl = (
         component_probabilities * kl_per_component
-    ).sum(dim=-1).mean()
+    ).sum(dim=-1)
+    if model.codebook_structure == "spatial":
+        expected_kl = expected_kl.sum(dim=-1)
+    return expected_kl.mean()
 
 
 def soft_commitment_mse(
@@ -137,9 +145,12 @@ def soft_commitment_mse(
     mean_difference = posterior_means - codebook_means
     commitment_per_component = mean_difference.square().mean(dim=-1)
 
-    return (
+    expected_commitment = (
         component_probabilities * commitment_per_component
-    ).sum(dim=-1).mean()
+    ).sum(dim=-1)
+    if model.codebook_structure == "spatial":
+        expected_commitment = expected_commitment.sum(dim=-1)
+    return expected_commitment.mean()
 
 
 def categorical_prior_kl(
@@ -168,6 +179,8 @@ def categorical_prior_kl(
     kl_per_observation = (
         posterior_probabilities * (log_posterior - log_prior)
     ).sum(dim=-1)
+    if model.codebook_structure == "spatial":
+        kl_per_observation = kl_per_observation.sum(dim=-1)
     return kl_per_observation.mean()
 
 
@@ -197,6 +210,9 @@ def standard_normal_kl(
         - 1.0
     ).sum(dim=-1)
 
-    return (
+    expected_kl = (
         component_probabilities * kl_per_component
-    ).sum(dim=-1).mean()
+    ).sum(dim=-1)
+    if model.codebook_structure == "spatial":
+        expected_kl = expected_kl.sum(dim=-1)
+    return expected_kl.mean()

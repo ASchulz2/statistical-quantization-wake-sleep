@@ -193,3 +193,45 @@ def test_online_moment_updater_rejects_invalid_responsibilities():
             torch.zeros(3, 2, 2),
             torch.ones(3, 2, 2),
         )
+
+
+def test_online_moments_flatten_spatial_assignment_axes():
+    codebook = make_codebook()
+    updater = OnlineCodebookMomentUpdater(
+        decay=0.0,
+        min_effective_mass=0.1,
+        reference_batch_size=6,
+        variance_epsilon=1e-5,
+    )
+    responsibilities = torch.tensor(
+        [
+            [[1.0, 0.0], [0.5, 0.5], [0.0, 1.0]],
+            [[0.8, 0.2], [0.3, 0.7], [0.0, 1.0]],
+        ]
+    )
+    means = torch.arange(24, dtype=torch.float32).reshape(2, 3, 2, 2) / 5
+    variances = torch.full_like(means, 0.7)
+
+    updated = updater.update(
+        codebook, responsibilities, means, variances
+    )
+
+    flat_weights = responsibilities.reshape(-1, 2)
+    flat_means = means.reshape(-1, 2, 2)
+    flat_variances = variances.reshape(-1, 2, 2)
+    mass = flat_weights.sum(dim=0)
+    expected_means = (
+        flat_weights.unsqueeze(-1) * flat_means
+    ).sum(dim=0) / mass.unsqueeze(-1)
+    expected_second = (
+        flat_weights.unsqueeze(-1)
+        * (flat_variances + flat_means.square())
+    ).sum(dim=0) / mass.unsqueeze(-1)
+    expected_variances = expected_second - expected_means.square()
+
+    assert updated.tolist() == [True, True]
+    torch.testing.assert_close(codebook.means, expected_means)
+    torch.testing.assert_close(
+        codebook.variances,
+        expected_variances.clamp_min(codebook.variance_floor + 1e-5),
+    )

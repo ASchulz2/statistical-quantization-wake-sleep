@@ -27,11 +27,16 @@ class RecognitionModel(nn.Module):
 
         q_phi(k, z | x) = q_phi(k | x) q_phi(z | x, k).
 
-    A shared MLP encoder produces features from which the model predicts:
+    The global mode predicts one categorical variable and one conditional
+    Gaussian per observation. The spatial mode retains a 7 x 7 convolutional
+    feature map and predicts one categorical variable and one conditional
+    Gaussian per grid position. In spatial mode the output shapes are:
 
-        - categorical logits with shape (..., M),
-        - Gaussian means with shape (..., M, d),
-        - diagonal Gaussian variances with shape (..., M, d).
+        - categorical logits: (B, 49, M),
+        - Gaussian means: (B, 49, M, d),
+        - diagonal Gaussian variances: (B, 49, M, d).
+
+    All spatial positions share the same statistical codebook.
 
     Args:
         observation_dim: Dimension of the flattened observation.
@@ -59,11 +64,18 @@ class RecognitionModel(nn.Module):
         head_bias_init: BiasInitName = "default",
         head_bias_value: float = 0.0,
         negative_slope: float = 0.01,
+        codebook_structure: str = "global",
     ) -> None:
         super().__init__()
 
         if architecture not in ARCHITECTURE_NAMES:
             raise ValueError(f"Unsupported recognition architecture: {architecture!r}.")
+        if codebook_structure not in {"global", "spatial"}:
+            raise ValueError("codebook_structure must be 'global' or 'spatial'.")
+        if codebook_structure == "spatial" and architecture != "conv":
+            raise ValueError("A spatial codebook requires the convolutional encoder.")
+        if codebook_structure == "spatial" and num_components != 49:
+            raise ValueError("The 7 x 7 spatial encoder requires 49 codebook components.")
         if architecture == "conv" and observation_dim != 784:
             raise ValueError(
                 "The convolutional recognition architecture currently expects "
@@ -85,6 +97,9 @@ class RecognitionModel(nn.Module):
 
         self.observation_dim = observation_dim
         self.architecture = architecture
+        self.codebook_structure = codebook_structure
+        self.spatial_shape = (7, 7) if codebook_structure == "spatial" else None
+        self.num_latent_positions = 49 if codebook_structure == "spatial" else 1
         self.feature_dim = hidden_dims[-1]
         self.num_components = num_components
         self.latent_dim = latent_dim
@@ -121,7 +136,7 @@ class RecognitionModel(nn.Module):
                 )
 
             self.encoder = nn.Sequential(*layers)
-        else:
+        elif codebook_structure == "global":
             convolutional_layers = (
                 nn.Conv2d(1, 32, kernel_size=4, stride=2, padding=1),
                 nn.Conv2d(32, 64, kernel_size=4, stride=2, padding=1),
@@ -179,21 +194,49 @@ class RecognitionModel(nn.Module):
                 )
 
             self.encoder = nn.Sequential(*layers)
+        else:
+            convolutional_layers = (
+                nn.Conv2d(1, 32, kernel_size=4, stride=2, padding=1),
+                nn.Conv2d(32, 64, kernel_size=4, stride=2, padding=1),
+            )
+            for convolution in convolutional_layers:
+                initialize_conv2d_layer(
+                    convolution,
+                    activation=activation,
+                    weight_init=weight_init,
+                    bias_init=bias_init,
+                    bias_value=bias_value,
+                    negative_slope=negative_slope,
+                )
+            self.encoder = nn.Sequential(
+                convolutional_layers[0],
+                create_activation(activation, negative_slope=negative_slope),
+                convolutional_layers[1],
+                create_activation(activation, negative_slope=negative_slope),
+            )
 
         feature_dim = self.feature_dim
 
-        # Categorical posterior q_phi(k | x).
-        self.component_head = nn.Linear(feature_dim, num_components)
-
-        # Conditional Gaussian posterior q_phi(z | x, k).
-        self.mean_head = nn.Linear(
-            feature_dim,
-            num_components * latent_dim,
-        )
-        self.raw_variance_head = nn.Linear(
-            feature_dim,
-            num_components * latent_dim,
-        )
+        # Global heads preserve the original state-dictionary layout. Spatial
+        # heads emit one categorical/Gaussian parameter set at every 7 x 7 site.
+        if codebook_structure == "spatial":
+            self.component_head = nn.Conv2d(64, num_components, kernel_size=1)
+            self.mean_head = nn.Conv2d(
+                64, num_components * latent_dim, kernel_size=1
+            )
+            self.raw_variance_head = nn.Conv2d(
+                64, num_components * latent_dim, kernel_size=1
+            )
+        else:
+            self.component_head = nn.Linear(feature_dim, num_components)
+            self.mean_head = nn.Linear(
+                feature_dim,
+                num_components * latent_dim,
+            )
+            self.raw_variance_head = nn.Linear(
+                feature_dim,
+                num_components * latent_dim,
+            )
 
         # Categorical and Gaussian-mean heads have independent initialization.
         for head in (self.component_head, self.mean_head):
@@ -263,21 +306,40 @@ class RecognitionModel(nn.Module):
             leading_shape = x.shape[:-1]
             images = x.reshape(-1, 1, 28, 28)
             features = self.encoder(images)
-            features = features.reshape(*leading_shape, self.feature_dim)
+            if self.codebook_structure == "spatial":
+                batch_size, _, height, width = features.shape
+                logits = self.component_head(features).permute(0, 2, 3, 1)
+                logits = logits.reshape(batch_size, height * width, self.num_components)
+                means_map = self.mean_head(features).reshape(
+                    batch_size, self.num_components, self.latent_dim, height, width
+                )
+                means = means_map.permute(0, 3, 4, 1, 2).reshape(
+                    batch_size, height * width, self.num_components, self.latent_dim
+                )
+                raw_variance_map = self.raw_variance_head(features).reshape(
+                    batch_size, self.num_components, self.latent_dim, height, width
+                )
+                raw_variances = raw_variance_map.permute(0, 3, 4, 1, 2).reshape(
+                    batch_size, height * width, self.num_components, self.latent_dim
+                )
+            else:
+                features = features.reshape(*leading_shape, self.feature_dim)
+                logits = self.component_head(features)
+                means = self.mean_head(features).reshape(
+                    *leading_shape, self.num_components, self.latent_dim
+                )
+                raw_variances = self.raw_variance_head(features).reshape(
+                    *leading_shape, self.num_components, self.latent_dim
+                )
         else:
             features = self.encoder(x)
-
-        logits = self.component_head(features)
-        means = self.mean_head(features).reshape(
-            *x.shape[:-1],
-            self.num_components,
-            self.latent_dim,
-        )
-        raw_variances = self.raw_variance_head(features).reshape(
-            *x.shape[:-1],
-            self.num_components,
-            self.latent_dim,
-        )
+            logits = self.component_head(features)
+            means = self.mean_head(features).reshape(
+                *x.shape[:-1], self.num_components, self.latent_dim
+            )
+            raw_variances = self.raw_variance_head(features).reshape(
+                *x.shape[:-1], self.num_components, self.latent_dim
+            )
 
         variances = self.variance_floor + F.softplus(raw_variances)
 
@@ -397,12 +459,12 @@ class RecognitionModel(nn.Module):
         selected_means = self._select_components(
             means,
             component_indices,
-            x.shape[:-1],
+            means.shape[:-2],
         )
         selected_variances = self._select_components(
             variances,
             component_indices,
-            x.shape[:-1],
+            variances.shape[:-2],
         )
 
         noise = torch.randn(
@@ -520,7 +582,7 @@ class RecognitionModel(nn.Module):
             else posterior_parameters
         )
 
-        expected_shape = (*x.shape[:-1], self.latent_dim)
+        expected_shape = (*means.shape[:-2], self.latent_dim)
         if z.shape != expected_shape:
             raise ValueError(
                 f"Expected latent shape {expected_shape}; "

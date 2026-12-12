@@ -259,3 +259,69 @@ def test_wake_terms_reject_invalid_codebook_estimator(model, observations):
             observations,
             codebook_estimator="invalid",
         )
+
+
+def test_spatial_wake_objective_sums_sitewise_prior_and_codebook_terms():
+    torch.manual_seed(21)
+    model = WakeSleepModel(
+        num_components=49,
+        latent_dim=2,
+        observation_dim=784,
+        recognition_architecture="conv",
+        decoder_architecture="conv",
+        codebook_structure="spatial",
+    )
+    observations = torch.randint(0, 2, (2, 784)).float()
+    posterior_parameters = model.recognition(observations)
+
+    expected_generator = torch.Generator().manual_seed(123)
+    actual_generator = torch.Generator().manual_seed(123)
+    with torch.no_grad():
+        indices, latent = model.recognition.sample_from_parameters(
+            *posterior_parameters,
+            generator=expected_generator,
+        )
+
+    log_prior, log_codebook, log_observation = model.log_joint_terms(
+        observations, latent, indices
+    )
+    terms = wake_objective_terms(
+        model,
+        observations,
+        generator=actual_generator,
+        codebook_estimator="sampled",
+        posterior_parameters=posterior_parameters,
+    )
+
+    torch.testing.assert_close(terms.categorical_prior_nll, -log_prior.mean())
+    torch.testing.assert_close(terms.codebook_nll, -log_codebook.mean())
+    torch.testing.assert_close(terms.decoder_nll, -log_observation.mean())
+
+
+def test_spatial_analytic_codebook_expectation_has_one_value_per_site():
+    from statistical_wake_sleep.objectives.wake import expected_codebook_log_prob
+
+    torch.manual_seed(22)
+    model = WakeSleepModel(
+        num_components=49,
+        latent_dim=2,
+        observation_dim=784,
+        recognition_architecture="conv",
+        decoder_architecture="conv",
+        codebook_structure="spatial",
+    )
+    observations = torch.randint(0, 2, (2, 784)).float()
+    logits, means, variances = model.recognition(observations)
+    responsibilities = torch.softmax(logits, dim=-1)
+
+    expected = expected_codebook_log_prob(
+        model.generative.codebook,
+        responsibilities,
+        means,
+        variances,
+    )
+    assert expected.shape == (2, 49)
+    loss = -expected.sum(dim=-1).mean()
+    loss.backward()
+    assert model.generative.codebook.means.grad is not None
+    assert torch.isfinite(model.generative.codebook.means.grad).all()

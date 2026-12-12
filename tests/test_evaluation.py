@@ -923,3 +923,38 @@ def test_recognition_regularizer_diagnostics_match_manual_calculation(
             dtype=torch.float64,
         ),
     )
+
+
+def test_spatial_validation_metrics_count_all_latent_sites():
+    torch.manual_seed(41)
+    model = WakeSleepModel(
+        num_components=49,
+        latent_dim=2,
+        observation_dim=784,
+        recognition_architecture="conv",
+        decoder_architecture="conv",
+        codebook_structure="spatial",
+    )
+    observations = torch.randint(0, 2, (2, 784)).float()
+    labels = torch.zeros(2, dtype=torch.long)
+
+    metrics = evaluate_model(
+        model,
+        [(observations, labels)],
+        device="cpu",
+        seed=19,
+        num_posterior_samples=1,
+        wake_codebook_estimator="analytic",
+    )
+
+    assert metrics.num_samples == 2
+    assert len(metrics.hard_component_counts) == 49
+    assert sum(metrics.hard_component_counts) == 2 * 49
+    assert 0 < metrics.hard_components_used <= 49
+    assert metrics.hard_component_utilization == pytest.approx(
+        metrics.hard_components_used / 49
+    )
+    assert len(metrics.aggregate_posterior_probs) == 49
+    assert sum(metrics.aggregate_posterior_probs) == pytest.approx(1.0)
+    assert 0.0 <= metrics.mutual_information_x_k_nats
+    assert metrics.aggregate_posterior_entropy_nats >= 0.0

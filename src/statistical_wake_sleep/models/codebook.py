@@ -257,9 +257,10 @@ class StatisticalCodebook(nn.Module):
         """Initialize Gaussian components by matching aggregated posterior moments.
 
         Args:
-            responsibilities: q(k | x), shape (N, M).
-            posterior_means: Conditional means, shape (N, M, d).
-            posterior_variances: Conditional variances, shape (N, M, d).
+            responsibilities: q(k | x), shape (N, ..., M). Any spatial
+                assignment axes are flattened before accumulating moments.
+            posterior_means: Conditional means, shape (N, ..., M, d).
+            posterior_variances: Conditional variances, shape (N, ..., M, d).
             shrinkage_strength: Global-moment pseudo-count for low-mass
                 components.
             variance_epsilon: Positive variance increment above the floor.
@@ -267,20 +268,18 @@ class StatisticalCodebook(nn.Module):
         Returns:
             Effective component masses, shape (M,).
         """
-        if responsibilities.ndim != 2:
-            raise ValueError("responsibilities must have shape (N, M).")
+        if responsibilities.ndim < 2:
+            raise ValueError("responsibilities must have shape (N, ..., M).")
 
-        num_samples, num_components = responsibilities.shape
-
-        if num_samples == 0:
+        if responsibilities.shape[0] == 0:
             raise ValueError("At least one observation is required.")
 
+        num_components = responsibilities.shape[-1]
         if num_components != self.num_components:
             raise ValueError("Responsibilities have the wrong component count.")
 
         expected_shape = (
-            num_samples,
-            self.num_components,
+            *responsibilities.shape,
             self.latent_dim,
         )
 
@@ -322,6 +321,11 @@ class StatisticalCodebook(nn.Module):
         variances = posterior_variances.detach().to(
             device=weights.device,
             dtype=torch.float64,
+        )
+        weights = weights.reshape(-1, self.num_components)
+        means = means.reshape(-1, self.num_components, self.latent_dim)
+        variances = variances.reshape(
+            -1, self.num_components, self.latent_dim
         )
 
         if not torch.isfinite(weights).all():

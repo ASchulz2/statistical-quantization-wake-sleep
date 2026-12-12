@@ -1059,3 +1059,41 @@ def test_prior_uniform_kl_rejects_fixed_prior():
                 device="cpu",
             ),
         )
+
+
+def test_spatial_model_completes_alternating_wake_sleep_training_step():
+    torch.manual_seed(51)
+    model = WakeSleepModel(
+        num_components=49,
+        latent_dim=2,
+        observation_dim=784,
+        recognition_architecture="conv",
+        decoder_architecture="conv",
+        codebook_structure="spatial",
+    )
+    batch_size = 2
+    config = TrainingConfig(
+        epochs=1,
+        learning_rate=1e-3,
+        mutual_information_weight=0.5,
+        wake_codebook_estimator="analytic",
+        codebook_update="online-moments",
+        online_moments_decay=0.0,
+        online_moments_min_effective_mass=0.1,
+        online_moments_reference_batch_size=batch_size * 49,
+        sleep_diagnostics_reference_batch_size=batch_size * 49,
+        seed=52,
+        device="cpu",
+    )
+    trainer = WakeSleepTrainer(model, config)
+    observations = torch.randint(0, 2, (batch_size, 784)).float()
+
+    metrics = trainer.train_step(observations)
+
+    assert metrics.batch_size == batch_size
+    assert torch.isfinite(torch.tensor(metrics.wake_loss))
+    assert torch.isfinite(torch.tensor(metrics.sleep_loss))
+    assert torch.isfinite(torch.tensor(metrics.mutual_information))
+    assert trainer.codebook_moment_updater is not None
+    assert trainer.codebook_moment_updater.num_updates == 1
+    assert all(parameter.grad is None for parameter in model.parameters())

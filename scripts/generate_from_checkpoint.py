@@ -77,6 +77,7 @@ def _create_model(
         decoder_architecture=settings.decoder_architecture,
         recognition_hidden_dims=settings.recognition_hidden_dims,
         recognition_architecture=settings.recognition_architecture,
+        codebook_structure=settings.codebook_structure,
         learnable_prior=categorical_prior == "learned",
         recognition_activation=settings.recognition_activation,
         recognition_weight_init=settings.recognition_weight_init,
@@ -374,6 +375,7 @@ def main(argv: list[str] | None = None) -> None:
     print(
         f"Architecture: M={settings.num_components}, "
         f"d_z={settings.latent_dim}, "
+        f"codebook={settings.codebook_structure}, "
         f"decoder={settings.decoder_architecture}, "
         f"decoder_hidden={settings.decoder_hidden_dims}, "
         f"recognition={settings.recognition_hidden_dims}"

@@ -120,11 +120,14 @@ def evaluate_component_digit_associations(
                 probabilities = model.recognition.component_probs(
                     observations
                 )
-
-                expected_shape = (
-                    observations.shape[0],
-                    num_components,
-                )
+                if model.codebook_structure == "spatial":
+                    probabilities = probabilities.reshape(
+                        -1, num_components
+                    )
+                    labels = labels.repeat_interleave(
+                        model.num_latent_positions
+                    )
+                expected_shape = (labels.shape[0], num_components)
                 if probabilities.shape != expected_shape:
                     raise ValueError(
                         "Recognition probabilities have an unexpected shape."

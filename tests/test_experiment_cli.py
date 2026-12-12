@@ -287,3 +287,18 @@ def test_parse_arguments_accepts_decoder_architecture():
     )
 
     assert config.settings.decoder_architecture == "conv"
+
+
+def test_parse_arguments_accepts_spatial_codebook_configuration() -> None:
+    config = cli.parse_arguments(
+        [
+            "--codebook-structure", "spatial",
+            "--num-components", "49",
+            "--recognition-architecture", "conv",
+            "--decoder-architecture", "conv",
+        ]
+    )
+    assert config.settings.codebook_structure == "spatial"
+    assert config.settings.num_components == 49
+    assert config.settings.recognition_architecture == "conv"
+    assert config.settings.decoder_architecture == "conv"

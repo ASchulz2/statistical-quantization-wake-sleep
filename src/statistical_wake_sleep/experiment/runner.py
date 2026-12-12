@@ -80,6 +80,8 @@ def _validate_resume_configuration(
     saved_config = dict(saved_extra_state.get("experiment_config", {}))
 
     # Defaults for fields introduced after older checkpoints were created.
+    saved_config.setdefault("codebook_structure", "global")
+    saved_config.setdefault("num_latent_positions", 1)
     saved_config.setdefault("initialization", "random")
     saved_config.setdefault("wake_codebook_estimator", "sampled")
     saved_config.setdefault("codebook_update", "gradient")
@@ -234,6 +236,8 @@ def _print_experiment_configuration(
     print("  Target epochs:      ", options.epochs)
     print("  Completed epochs:   ", completed_epochs)
     print("  Components:         ", settings.num_components)
+    print("  Codebook structure: ", settings.codebook_structure)
+    print("  Latent positions:   ", 49 if settings.codebook_structure == "spatial" else 1)
     print("  Latent dimension:   ", settings.latent_dim)
     print("  Learning rate:      ", settings.learning_rate)
     print("  Random seed:        ", settings.seed)

@@ -82,6 +82,9 @@ class ExperimentPaths:
             else f"mnist_ws_seed{settings.seed}_uniform_prior"
         )
 
+        if settings.codebook_structure == "spatial":
+            name += "_spatial_codebook"
+
         if options.mutual_information_weight > 0.0:
             weight = (
                 f"{options.mutual_information_weight:g}".replace(".", "p")

@@ -209,3 +209,27 @@ def test_convolutional_decoder_requires_mnist_observation_shape():
 def test_invalid_decoder_architecture_is_rejected():
     with pytest.raises(ValueError, match="decoder_architecture"):
         ExperimentSettings(decoder_architecture="invalid")
+
+
+def test_spatial_codebook_requires_matching_convolutional_architectures():
+    settings = ExperimentSettings(
+        num_components=49,
+        recognition_architecture="conv",
+        decoder_architecture="conv",
+        codebook_structure="spatial",
+    )
+    assert settings.codebook_structure == "spatial"
+
+    with pytest.raises(ValueError, match="both convolutional"):
+        ExperimentSettings(
+            num_components=49,
+            codebook_structure="spatial",
+        )
+
+    with pytest.raises(ValueError, match="49"):
+        ExperimentSettings(
+            num_components=32,
+            recognition_architecture="conv",
+            decoder_architecture="conv",
+            codebook_structure="spatial",
+        )

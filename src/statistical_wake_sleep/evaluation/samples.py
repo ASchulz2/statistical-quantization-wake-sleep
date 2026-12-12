@@ -310,8 +310,13 @@ def plot_reconstructions(
         )
 
         axes[0, index].set_title(f"Input {index + 1}", fontsize=7.5, pad=3)
+        assignment_label = (
+            "spatial map"
+            if model.codebook_structure == "spatial"
+            else f"k={component_indices[index].item()}"
+        )
         axes[1, index].set_title(
-            f"Reconstruction\nk={component_indices[index].item()}",
+            f"Reconstruction\n{assignment_label}",
             fontsize=7.5,
             pad=3,
         )
@@ -395,8 +400,13 @@ def plot_generations(
             normalized_shape,
         )
 
+        assignment_label = (
+            "spatial map"
+            if model.codebook_structure == "spatial"
+            else f"k={component_indices[index].item()}"
+        )
         axes[row, column].set_title(
-            f"Sample {index + 1}\nk={component_indices[index].item()}",
+            f"Sample {index + 1}\n{assignment_label}",
             fontsize=7.5,
             pad=3,
         )
@@ -438,8 +448,9 @@ def _sample_scaled_prior_latents(
     _validate_standard_deviation_scale(standard_deviation_scale)
 
     codebook = model.generative.codebook
+    num_assignments = num_samples * model.num_latent_positions
     component_indices = codebook.sample_components(
-        num_samples,
+        num_assignments,
         generator=generator,
     )
     means = codebook.means[component_indices]
@@ -455,6 +466,13 @@ def _sample_scaled_prior_latents(
     latent_vectors = (
         means + standard_deviation_scale * standard_deviations * noise
     )
+    if model.codebook_structure == "spatial":
+        component_indices = component_indices.reshape(
+            num_samples, model.num_latent_positions
+        )
+        latent_vectors = latent_vectors.reshape(
+            num_samples, model.num_latent_positions, model.latent_dim
+        )
     return component_indices, latent_vectors
 
 
@@ -544,13 +562,18 @@ def plot_generation_comparison(
             probabilities[index],
             normalized_shape,
         )
+        assignment_label = (
+            "spatial map"
+            if model.codebook_structure == "spatial"
+            else f"k={component_indices[index].item()}"
+        )
         axes[row, column].set_title(
-            f"Sample {index + 1} | k={component_indices[index].item()}",
+            f"Sample {index + 1} | {assignment_label}",
             fontsize=7.5,
             pad=3,
         )
         axes[rows + row, column].set_title(
-            f"p(x | z) | k={component_indices[index].item()}",
+            f"p(x | z) | {assignment_label}",
             fontsize=7.5,
             pad=3,
         )
@@ -625,12 +648,21 @@ def plot_component_generations(
         model.eval()
 
         with torch.no_grad():
-            latent_vectors = (
-                model.generative.codebook.sample_given_components(
-                    component_indices,
+            if model.codebook_structure == "spatial":
+                spatial_indices = component_indices.unsqueeze(-1).expand(
+                    -1, model.num_latent_positions
+                )
+                latent_vectors = model.generative.codebook.sample_given_components(
+                    spatial_indices,
                     generator=generator,
                 )
-            )
+            else:
+                latent_vectors = (
+                    model.generative.codebook.sample_given_components(
+                        component_indices,
+                        generator=generator,
+                    )
+                )
 
             observations = model.generative.decoder.sample(
                 latent_vectors,
@@ -746,7 +778,11 @@ def plot_prior_generation_comparison(
 
     for index in range(actual_count):
         row, column = divmod(index, columns)
-        component = component_indices[index].item()
+        component = (
+            component_indices[index].item()
+            if model.codebook_structure == "global"
+            else None
+        )
 
         _draw_image(
             axes[row, column],
@@ -759,13 +795,18 @@ def plot_prior_generation_comparison(
             normalized_shape,
         )
 
+        component_label = (
+            "spatial map"
+            if model.codebook_structure == "spatial"
+            else f"k={component}"
+        )
         axes[row, column].set_title(
-            f"Bernoulli draw\nk={component}",
+            f"Bernoulli draw\n{component_label}",
             fontsize=7.5,
             pad=3
         )
         axes[rows + row, column].set_title(
-            f"Decoder probabilities\nk={component}",
+            f"Decoder probabilities\n{component_label}",
             fontsize=7.5,
             pad=3
         )
@@ -823,7 +864,15 @@ def plot_component_mean_decodings(
             codebook = model.generative.codebook
             means = codebook.means
             prior_probs = codebook.prior_probs
-            probabilities = model.generative.decoder.distribution(means).probs
+            if model.codebook_structure == "spatial":
+                decoder_latents = means.unsqueeze(1).expand(
+                    -1, model.num_latent_positions, -1
+                )
+            else:
+                decoder_latents = means
+            probabilities = (
+                model.generative.decoder.distribution(decoder_latents).probs
+            )
 
     finally:
         model.train(was_training)
@@ -918,10 +967,19 @@ def plot_component_probability_generations(
         model.eval()
 
         with torch.no_grad():
-            latent_vectors = model.generative.codebook.sample_given_components(
-                component_indices,
-                generator=generator,
-            )
+            if model.codebook_structure == "spatial":
+                spatial_indices = component_indices.unsqueeze(-1).expand(
+                    -1, model.num_latent_positions
+                )
+                latent_vectors = model.generative.codebook.sample_given_components(
+                    spatial_indices,
+                    generator=generator,
+                )
+            else:
+                latent_vectors = model.generative.codebook.sample_given_components(
+                    component_indices,
+                    generator=generator,
+                )
             probabilities = (
                 model.generative.decoder.distribution(latent_vectors).probs
             )

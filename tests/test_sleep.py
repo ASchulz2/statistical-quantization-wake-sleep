@@ -132,3 +132,65 @@ def test_sleep_objective_terms_reject_noninteger_batch_size(
 ):
     with pytest.raises(TypeError, match="batch_size must be an integer"):
         sleep_objective_terms(model, batch_size)
+
+
+def test_spatial_sleep_objective_reconstructs_latent_grid_and_diagnostics():
+    torch.manual_seed(31)
+    model = WakeSleepModel(
+        num_components=49,
+        latent_dim=2,
+        observation_dim=784,
+        recognition_architecture="conv",
+        decoder_architecture="conv",
+        codebook_structure="spatial",
+    )
+    expected_generator = torch.Generator().manual_seed(7)
+    actual_generator = torch.Generator().manual_seed(7)
+
+    with torch.no_grad():
+        indices, latent, observations = model.sample_prior(
+            3, generator=expected_generator
+        )
+    posterior_parameters = model.recognition(observations)
+    log_component = model.recognition.log_prob_component(
+        observations, indices, posterior_parameters=posterior_parameters
+    )
+    log_latent = model.recognition.log_prob_given_component(
+        observations, latent, indices, posterior_parameters=posterior_parameters
+    )
+
+    terms = sleep_objective_terms(
+        model, batch_size=3, generator=actual_generator
+    )
+    torch.testing.assert_close(
+        terms.categorical_posterior_nll,
+        -log_component.sum(dim=-1).mean(),
+    )
+    torch.testing.assert_close(
+        terms.conditional_gaussian_posterior_nll,
+        -log_latent.sum(dim=-1).mean(),
+    )
+    assert terms.diagnostics.component_indices.shape == (3 * 49,)
+    assert terms.diagnostics.posterior_means.shape == (3 * 49, 2)
+    assert terms.diagnostics.posterior_variances.shape == (3 * 49, 2)
+
+
+def test_spatial_stratified_sleep_uses_all_codewords_and_finite_weights():
+    torch.manual_seed(32)
+    model = WakeSleepModel(
+        num_components=49,
+        latent_dim=2,
+        observation_dim=784,
+        recognition_architecture="conv",
+        decoder_architecture="conv",
+        codebook_structure="spatial",
+    )
+    terms = sleep_objective_terms(
+        model,
+        batch_size=2,
+        generator=torch.Generator().manual_seed(8),
+        component_sampling="stratified",
+    )
+    assert terms.diagnostics.component_indices.shape == (2 * 49,)
+    assert terms.diagnostics.component_coverage == 1.0
+    assert torch.isfinite(terms.total)

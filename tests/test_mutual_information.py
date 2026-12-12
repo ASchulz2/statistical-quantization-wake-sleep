@@ -82,3 +82,28 @@ def test_mutual_information_is_nonnegative_and_bounded():
 
     assert actual.item() >= -1e-6
     assert actual.item() <= torch.log(torch.tensor(4.0)).item() + 1e-6
+
+
+def test_spatial_mutual_information_is_additive_over_latent_sites():
+    model = WakeSleepModel(
+        num_components=49,
+        latent_dim=2,
+        observation_dim=784,
+        recognition_architecture="conv",
+        decoder_architecture="conv",
+        codebook_structure="spatial",
+    )
+    observations = torch.rand(3, 784)
+    probabilities = model.recognition.component_probs(observations)
+    aggregate = probabilities.mean(dim=0)
+    tiny = torch.finfo(probabilities.dtype).tiny
+    aggregate_entropy = -(
+        aggregate * aggregate.clamp_min(tiny).log()
+    ).sum(dim=-1)
+    conditional_entropy = -(
+        probabilities * probabilities.clamp_min(tiny).log()
+    ).sum(dim=-1).mean(dim=0)
+    expected = (aggregate_entropy - conditional_entropy).sum()
+
+    actual = categorical_mutual_information(model, observations)
+    torch.testing.assert_close(actual, expected)
