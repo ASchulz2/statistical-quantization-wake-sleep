@@ -33,7 +33,9 @@ InitializationMode = Literal[
     "stage2-checkpoint",
 ]
 
-WakeCodebookEstimator = Literal["sampled", "analytic", "disabled"]
+WakeCodebookEstimator = Literal[
+    "sampled", "posterior", "analytic", "disabled"
+]
 CodebookUpdateMode = Literal["gradient", "online-moments"]
 SleepComponentSampling = Literal["standard", "stratified"]
 
@@ -289,12 +291,13 @@ class ExperimentOptions:
             )
         if self.wake_codebook_estimator not in {
             "sampled",
+            "posterior",
             "analytic",
             "disabled",
         }:
             raise ValueError(
                 "wake_codebook_estimator must be "
-                "'sampled', 'analytic', or 'disabled'."
+                "'sampled', 'posterior', 'analytic', or 'disabled'."
             )
         if self.codebook_update not in {"gradient", "online-moments"}:
             raise ValueError("Invalid codebook update mode.")

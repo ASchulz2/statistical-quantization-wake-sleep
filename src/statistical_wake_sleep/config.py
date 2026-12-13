@@ -114,12 +114,13 @@ class TrainingConfig:
 
         if self.wake_codebook_estimator not in {
             "sampled",
+            "posterior",
             "analytic",
             "disabled",
         }:
             raise ValueError(
                 "wake_codebook_estimator must be "
-                "'sampled', 'analytic', or 'disabled'."
+                "'sampled', 'posterior', 'analytic', or 'disabled'."
             )
 
         if self.codebook_update not in {"gradient", "online-moments"}:

@@ -87,6 +87,20 @@ def test_parse_arguments_accepts_analytic_estimator_with_random_initialization()
     assert config.options.wake_codebook_estimator == "analytic"
 
 
+def test_parse_arguments_accepts_posterior_estimator() -> None:
+    config = cli.parse_arguments(
+        [
+            "--wake-codebook-estimator",
+            "posterior",
+            "--codebook-update",
+            "gradient",
+        ]
+    )
+
+    assert config.options.wake_codebook_estimator == "posterior"
+    assert config.options.codebook_update == "gradient"
+
+
 def test_parse_arguments_accepts_online_moments_configuration() -> None:
     config = cli.parse_arguments(
         [

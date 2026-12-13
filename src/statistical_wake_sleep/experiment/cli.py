@@ -321,9 +321,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--wake-codebook-estimator",
-        choices=("sampled", "analytic", "disabled"),
+        choices=("sampled", "posterior", "analytic", "disabled"),
         default=options_defaults.wake_codebook_estimator,
-        help="Wake codebook estimator: sampled, analytic, or disabled.",
+        help=(
+            "Wake codebook estimator: sampled, posterior expectation "
+            "(analytic is a backward-compatible alias), or disabled."
+        ),
     )
     parser.add_argument(
         "--sleep-component-sampling",

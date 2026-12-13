@@ -216,7 +216,7 @@ def evaluate_model(
     seed: int = 42,
     num_posterior_samples: int = 1,
     wake_codebook_estimator: Literal[
-        "sampled", "analytic", "disabled"
+        "sampled", "posterior", "analytic", "disabled"
     ] = "sampled",
 ) -> ValidationMetrics:
     """Evaluate validation diagnostics without modifying model parameters.
@@ -247,10 +247,15 @@ def evaluate_model(
             "num_posterior_samples must be a positive integer."
         )
 
-    if wake_codebook_estimator not in ("sampled", "analytic", "disabled"):
+    if wake_codebook_estimator not in (
+        "sampled",
+        "posterior",
+        "analytic",
+        "disabled",
+    ):
         raise ValueError(
             "wake_codebook_estimator must be "
-            "'sampled', 'analytic', or 'disabled'."
+            "'sampled', 'posterior', 'analytic', or 'disabled'."
         )
 
     model_parameter = next(model.parameters(), None)
@@ -524,11 +529,11 @@ def evaluate_model(
                             component_indices,
                         )
                     else:
-                        # Both analytic and disabled estimators retain
-                        # the categorical prior.
+                        # Posterior, analytic, and disabled estimators
+                        # retain the categorical prior.
                         wake_log_prob = log_prior + log_observation
 
-                        if wake_codebook_estimator == "analytic":
+                        if wake_codebook_estimator in {"posterior", "analytic"}:
                             expected_log_codebook = (
                                 expected_codebook_log_prob(
                                     codebook,

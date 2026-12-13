@@ -202,7 +202,7 @@ def test_training_config_rejects_invalid_online_moment_settings(kwargs):
 
 @pytest.mark.parametrize(
     "estimator",
-    ["sampled", "analytic", "disabled"],
+    ["sampled", "posterior", "analytic", "disabled"],
 )
 def test_training_config_accepts_codebook_estimator(estimator):
     config = TrainingConfig(wake_codebook_estimator=estimator)
@@ -219,7 +219,9 @@ def test_training_config_rejects_invalid_codebook_estimator(estimator):
         TrainingConfig(wake_codebook_estimator=estimator)
 
 
-@pytest.mark.parametrize("estimator", ["sampled", "analytic", "disabled"])
+@pytest.mark.parametrize(
+    "estimator", ["sampled", "posterior", "analytic", "disabled"]
+)
 def test_train_step_with_online_moment_codebook_update(
     model,
     observations,
@@ -273,15 +275,50 @@ def test_train_step_with_online_moment_codebook_update(
     assert all(parameter.grad is None for parameter in model.parameters())
 
 
-def test_train_step_with_analytic_codebook_estimator(
+def test_online_moments_accumulate_soft_posterior_responsibilities(
     model,
     observations,
+):
+    with torch.no_grad():
+        logits, _, _ = model.recognition(observations)
+        responsibilities = torch.softmax(logits, dim=-1)
+        expected_mass = responsibilities.to(torch.float64).sum(dim=0)
+        hard_counts = torch.bincount(
+            responsibilities.argmax(dim=-1),
+            minlength=model.num_components,
+        ).to(torch.float64)
+
+    trainer = WakeSleepTrainer(
+        model,
+        TrainingConfig(
+            codebook_update="online-moments",
+            online_moments_decay=0.0,
+            online_moments_min_effective_mass=0.1,
+            online_moments_reference_batch_size=observations.shape[0],
+            wake_codebook_estimator="posterior",
+            device="cpu",
+        ),
+    )
+
+    trainer.train_step(observations)
+
+    updater = trainer.codebook_moment_updater
+    assert updater is not None
+    torch.testing.assert_close(updater._mass_ema, expected_mass)
+    assert not torch.allclose(updater._mass_ema, hard_counts)
+
+
+@pytest.mark.parametrize("estimator", ["posterior", "analytic"])
+def test_train_step_with_posterior_codebook_estimator(
+    model,
+    observations,
+    estimator,
 ):
     config = TrainingConfig(
         epochs=1,
         learning_rate=1e-3,
         mutual_information_weight=0.5,
-        wake_codebook_estimator="analytic",
+        wake_codebook_estimator=estimator,
         seed=42,
         device="cpu",
     )
@@ -313,7 +350,9 @@ def test_train_step_with_analytic_codebook_estimator(
 
 
 
-@pytest.mark.parametrize("estimator", ["sampled", "analytic", "disabled"])
+@pytest.mark.parametrize(
+    "estimator", ["sampled", "posterior", "analytic", "disabled"]
+)
 def test_online_moments_reuses_posterior_before_wake_and_sleep(
     model,
     observations,
@@ -1061,7 +1100,10 @@ def test_prior_uniform_kl_rejects_fixed_prior():
         )
 
 
-def test_spatial_model_completes_alternating_wake_sleep_training_step():
+@pytest.mark.parametrize("codebook_update", ["gradient", "online-moments"])
+def test_spatial_model_completes_posterior_driven_codebook_update_step(
+    codebook_update,
+):
     torch.manual_seed(51)
     model = WakeSleepModel(
         num_components=49,
@@ -1076,8 +1118,8 @@ def test_spatial_model_completes_alternating_wake_sleep_training_step():
         epochs=1,
         learning_rate=1e-3,
         mutual_information_weight=0.5,
-        wake_codebook_estimator="analytic",
-        codebook_update="online-moments",
+        wake_codebook_estimator="posterior",
+        codebook_update=codebook_update,
         online_moments_decay=0.0,
         online_moments_min_effective_mass=0.1,
         online_moments_reference_batch_size=batch_size * 49,
@@ -1087,6 +1129,10 @@ def test_spatial_model_completes_alternating_wake_sleep_training_step():
     )
     trainer = WakeSleepTrainer(model, config)
     observations = torch.randint(0, 2, (batch_size, 784)).float()
+    means_before = model.generative.codebook.means.detach().clone()
+    variances_before = (
+        model.generative.codebook.raw_variances.detach().clone()
+    )
 
     metrics = trainer.train_step(observations)
 
@@ -1094,6 +1140,20 @@ def test_spatial_model_completes_alternating_wake_sleep_training_step():
     assert torch.isfinite(torch.tensor(metrics.wake_loss))
     assert torch.isfinite(torch.tensor(metrics.sleep_loss))
     assert torch.isfinite(torch.tensor(metrics.mutual_information))
-    assert trainer.codebook_moment_updater is not None
-    assert trainer.codebook_moment_updater.num_updates == 1
+    if codebook_update == "online-moments":
+        updater = trainer.codebook_moment_updater
+        assert updater is not None
+        assert updater.num_updates == 1
+        assert not model.generative.codebook.means.requires_grad
+        assert not model.generative.codebook.raw_variances.requires_grad
+    else:
+        assert trainer.codebook_moment_updater is None
+        assert model.generative.codebook.means.requires_grad
+        assert model.generative.codebook.raw_variances.requires_grad
+        assert not torch.equal(
+            means_before, model.generative.codebook.means
+        )
+        assert not torch.equal(
+            variances_before, model.generative.codebook.raw_variances
+        )
     assert all(parameter.grad is None for parameter in model.parameters())

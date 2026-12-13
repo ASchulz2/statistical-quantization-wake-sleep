@@ -562,8 +562,8 @@ The main options are:
 | --codebook-warmup-checkpoint | Configured path | Recognition warm-up checkpoint for posterior-codebook initialization |
 | --codebook-shrinkage-strength | 10.0 | Shrinkage pseudo-count for posterior moments |
 | --stage2-checkpoint | Configured path | Stage 2 checkpoint used for Stage 3 initialization |
-| --wake-codebook-estimator | sampled | sampled, analytic, or disabled; independent of initialization and codebook update strategy
-| --codebook-update | gradient | gradient or online-moments |
+| --wake-codebook-estimator | sampled | sampled, posterior, analytic (backward-compatible alias), or disabled; independent of initialization and codebook update strategy
+| --codebook-update | gradient | gradient descent or posterior-weighted online moments |
 | --online-moments-decay | 0.99 | EMA decay per reference batch |
 | --online-moments-min-effective-mass | 1.0 | Minimum decayed responsibility mass for updating a component |
 | --online-moments-variance-epsilon | 0.0001 | Positive variance margin above the codebook variance floor |
@@ -571,16 +571,68 @@ The main options are:
 | --sleep-diagnostics-decay | 0.99 | EMA decay per reference batch for Sleep moment diagnostics |
 | --sleep-diagnostics-min-effective-mass | 1.0 | Minimum decayed component mass used in moment comparisons |
 
-### Example: analytic Wake estimator with random initialization
+### Example: posterior-driven gradient descent
 
 ```powershell
-ws-train --initialization random --wake-codebook-estimator analytic --epochs 20
+ws-train --initialization random --codebook-update gradient --wake-codebook-estimator posterior --epochs 20
 ```
 
-### Example: online codebook moments with analytic Wake estimation
+### Posterior-driven codebook updates
+
+Both codebook update strategies can use the full recognition posterior rather
+than a sampled or argmax component assignment. For each observation and
+assignment position, let
+
+\[
+r_{n\ell k}=q_\phi(k_\ell=k\mid x_n),\qquad
+q_\phi(z_{n\ell}\mid x_n,k)=\mathcal N(m_{n\ell k},\operatorname{diag}(v_{n\ell k})).
+\]
+
+**Posterior-weighted online moments** (`--codebook-update online-moments`)
+accumulate the soft sufficient statistics
+
+\[
+\sum r_{n\ell k},\qquad
+\sum r_{n\ell k}m_{n\ell k},\qquad
+\sum r_{n\ell k}(v_{n\ell k}+m_{n\ell k}^2),
+\]
+
+using the configured exponential moving average. Their normalized first and
+second moments directly update each Gaussian component. In the spatial model,
+the batch and position axes are pooled because the Gaussian codebook is shared
+across positions. No categorical sampling or hard assignment is used for this
+update.
+
+**Posterior-driven gradient descent** (`--codebook-update gradient
+--wake-codebook-estimator posterior`) minimizes the exact expected Gaussian
+codebook negative log likelihood
+
+\[
+\mathcal L_\eta
+=
+-\frac{1}{B}\sum_n\sum_\ell\sum_k
+r_{n\ell k}\,
+\mathbb E_{q_\phi(z_{n\ell}\mid x_n,k)}
+\left[\log p_\eta(z_{n\ell}\mid k)\right].
+\]
+
+This expectation is analytic for diagonal Gaussians, so gradients flow through
+the codebook means and variances without sampling the categorical assignment or
+continuous latent for this term. The recognition parameters are treated as
+fixed targets during the Wake update. The preferred estimator name is
+`posterior`; the existing `analytic` name remains supported as an alias.
+
+To compare the two update methods, keep the data, architecture, seed, objective
+weights, and learning rate fixed, and change only `--codebook-update`. Use
+`--wake-codebook-estimator posterior` in both runs so the reported Gaussian
+codebook term uses the same posterior expectation. In online-moments mode the
+codebook is updated by the EMA, not by that Wake gradient; the posterior
+estimator still gives a non-sampled codebook-loss diagnostic.
+
+### Example: posterior-driven online codebook moments
 
 ```powershell
-ws-train --initialization random --codebook-update online-moments --wake-codebook-estimator analytic --online-moments-decay 0.99 --online-moments-min-effective-mass 1.0 --epochs 20
+ws-train --initialization random --codebook-update online-moments --wake-codebook-estimator posterior --online-moments-decay 0.99 --online-moments-min-effective-mass 1.0 --epochs 20
 ```
 
 ### Example: online codebook moments with disabled Wake estimation
