@@ -14,6 +14,10 @@ def categorical_prior_uniform_kl(model: WakeSleepModel) -> Tensor:
     prior is learnable. A fixed uniform prior has an exactly zero KL.
     """
     codebook = model.generative.codebook
+    if model.categorical_prior == "pixelcnn":
+        # There is no single factorized categorical parameter vector to
+        # regularize against a uniform distribution in an autoregressive prior.
+        return codebook.means.new_zeros(())
 
     log_prior = codebook.log_prior_probs
     prior = codebook.prior_probs

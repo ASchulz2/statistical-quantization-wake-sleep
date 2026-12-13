@@ -63,6 +63,9 @@ def _create_model(
         recognition_hidden_dims=settings.recognition_hidden_dims,
         recognition_architecture=settings.recognition_architecture,
         codebook_structure=settings.codebook_structure,
+        categorical_prior=options.categorical_prior,
+        prior_hidden_channels=settings.prior_hidden_channels,
+        prior_layers=settings.prior_layers,
         learnable_prior=options.learnable_prior,
 
         recognition_activation=settings.recognition_activation,
@@ -261,6 +264,8 @@ def _build_experiment_config(
         "num_posterior_samples": settings.num_posterior_samples,
         "device": str(trainer.device),
         "categorical_prior": options.categorical_prior,
+        "prior_hidden_channels": settings.prior_hidden_channels,
+        "prior_layers": settings.prior_layers,
         "mutual_information_weight": options.mutual_information_weight,
         "initialization": options.initialization,
         "wake_codebook_estimator": options.wake_codebook_estimator,
@@ -306,6 +311,13 @@ def create_experiment_components(
 ) -> ExperimentComponents:
     """Create reproducible data, model, initialization, and trainer."""
     settings = settings or ExperimentSettings()
+    if (
+        options.categorical_prior == "pixelcnn"
+        and settings.codebook_structure != "spatial"
+    ):
+        raise ValueError(
+            "The PixelCNN categorical prior requires spatial codebook structure."
+        )
 
     seed_everything(settings.seed)
 

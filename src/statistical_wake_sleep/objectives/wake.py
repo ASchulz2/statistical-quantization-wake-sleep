@@ -181,9 +181,7 @@ def wake_objective_terms(
 
     codebook = model.generative.codebook
 
-    log_prior = codebook.log_prior(component_indices)
-    if model.codebook_structure == "spatial":
-        log_prior = log_prior.sum(dim=-1)
+    log_prior = model.generative.log_categorical_prior(component_indices)
     log_observation = model.generative.decoder.log_prob(
         observations,
         latent_vectors,

@@ -9,6 +9,7 @@ from torch import nn
 from .codebook import StatisticalCodebook
 from .decoder import BernoulliDecoder, DecoderArchitecture
 from .networks import ActivationName, BiasInitName, WeightInitName
+from .pixelcnn_prior import PixelCNNCategoricalPrior
 
 
 class GenerativeModel(nn.Module):
@@ -33,6 +34,9 @@ class GenerativeModel(nn.Module):
         decoder_negative_slope: float = 0.01,
         decoder_architecture: DecoderArchitecture = "mlp",
         codebook_structure: str = "global",
+        categorical_prior: str | None = None,
+        prior_hidden_channels: int = 32,
+        prior_layers: int = 5,
     ) -> None:
         super().__init__()
 
@@ -41,7 +45,16 @@ class GenerativeModel(nn.Module):
         if codebook_structure == "spatial" and num_components != 49:
             raise ValueError("The 7 x 7 spatial latent grid requires 49 codebook components.")
 
+        resolved_prior = categorical_prior or (
+            "learned" if learnable_prior else "uniform"
+        )
+        if resolved_prior not in {"learned", "uniform", "pixelcnn"}:
+            raise ValueError("categorical_prior must be learned, uniform, or pixelcnn.")
+        if resolved_prior == "pixelcnn" and codebook_structure != "spatial":
+            raise ValueError("The PixelCNN categorical prior requires spatial codebook structure.")
+
         self.codebook_structure = codebook_structure
+        self.categorical_prior = resolved_prior
         self.num_latent_positions = 49 if codebook_structure == "spatial" else 1
 
         self.codebook = StatisticalCodebook(
@@ -49,7 +62,16 @@ class GenerativeModel(nn.Module):
             latent_dim=latent_dim,
             variance_floor=codebook_variance_floor,
             initial_variance=codebook_initial_variance,
-            learnable_prior=learnable_prior,
+            learnable_prior=resolved_prior == "learned",
+        )
+        self.spatial_prior = (
+            PixelCNNCategoricalPrior(
+                num_components=num_components,
+                hidden_channels=prior_hidden_channels,
+                num_layers=prior_layers,
+            )
+            if resolved_prior == "pixelcnn"
+            else None
         )
 
         self.decoder = BernoulliDecoder(
@@ -89,13 +111,12 @@ class GenerativeModel(nn.Module):
             and log p_theta(x | z), each with shape matching the
             leading sample dimensions.
         """
-        log_prior = self.codebook.log_prior(component_indices)
+        log_prior = self.log_categorical_prior(component_indices)
         log_codebook = self.codebook.log_prob_given_component(
             z,
             component_indices,
         )
         if self.codebook_structure == "spatial":
-            log_prior = log_prior.sum(dim=-1)
             log_codebook = log_codebook.sum(dim=-1)
         log_observation = self.decoder.log_prob(x, z)
 
@@ -119,19 +140,48 @@ class GenerativeModel(nn.Module):
         generator: torch.Generator | None = None,
     ) -> tuple[torch.Tensor, torch.Tensor]:
         """Sample k and z from the categorical prior and codebook."""
+        component_indices = self.sample_component_indices(
+            num_samples,
+            generator=generator,
+        )
+        latent_vectors = self.codebook.sample_given_components(
+            component_indices,
+            generator=generator,
+        )
+        return component_indices, latent_vectors
+
+    def log_categorical_prior(
+        self,
+        component_indices: torch.Tensor,
+    ) -> torch.Tensor:
+        """Evaluate the categorical joint log probability for each sample."""
+        if self.spatial_prior is not None:
+            return self.spatial_prior.log_prob(component_indices)
+
+        log_prior = self.codebook.log_prior(component_indices)
         if self.codebook_structure == "spatial":
-            component_indices, latent_vectors = self.codebook.sample(
-                num_samples * self.num_latent_positions,
+            return log_prior.sum(dim=-1)
+        return log_prior
+
+    @torch.no_grad()
+    def sample_component_indices(
+        self,
+        num_samples: int,
+        *,
+        generator: torch.Generator | None = None,
+    ) -> torch.Tensor:
+        """Sample global or spatial categorical assignments from the prior."""
+        if self.spatial_prior is not None:
+            return self.spatial_prior.sample(
+                num_samples,
                 generator=generator,
             )
-            return (
-                component_indices.reshape(num_samples, self.num_latent_positions),
-                latent_vectors.reshape(
-                    num_samples, self.num_latent_positions, self.latent_dim
-                ),
-            )
-
-        return self.codebook.sample(
+        if self.codebook_structure == "spatial":
+            return self.codebook.sample_components(
+                num_samples * self.num_latent_positions,
+                generator=generator,
+            ).reshape(num_samples, self.num_latent_positions)
+        return self.codebook.sample_components(
             num_samples,
             generator=generator,
         )

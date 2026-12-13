@@ -64,9 +64,9 @@ def _create_model(
 ) -> WakeSleepModel:
     """Create the exact model architecture recorded in the checkpoint."""
     categorical_prior = experiment_config.get("categorical_prior", "learned")
-    if categorical_prior not in {"learned", "uniform"}:
+    if categorical_prior not in {"learned", "uniform", "pixelcnn"}:
         raise ValueError(
-            "Checkpoint categorical_prior must be 'learned' or 'uniform'."
+            "Checkpoint categorical_prior must be learned, uniform, or pixelcnn."
         )
 
     return WakeSleepModel(
@@ -78,6 +78,9 @@ def _create_model(
         recognition_hidden_dims=settings.recognition_hidden_dims,
         recognition_architecture=settings.recognition_architecture,
         codebook_structure=settings.codebook_structure,
+        categorical_prior=categorical_prior,
+        prior_hidden_channels=settings.prior_hidden_channels,
+        prior_layers=settings.prior_layers,
         learnable_prior=categorical_prior == "learned",
         recognition_activation=settings.recognition_activation,
         recognition_weight_init=settings.recognition_weight_init,
@@ -380,6 +383,13 @@ def main(argv: list[str] | None = None) -> None:
         f"decoder_hidden={settings.decoder_hidden_dims}, "
         f"recognition={settings.recognition_hidden_dims}"
     )
+    print(f"Categorical prior: {model.categorical_prior}")
+    if model.categorical_prior == "pixelcnn":
+        print(
+            "PixelCNN architecture: "
+            f"{settings.prior_hidden_channels} channels, "
+            f"{settings.prior_layers} masked residual layers"
+        )
     print(f"Device: {device}")
     print(f"Output directory: {output_dir}")
     print(
@@ -387,10 +397,25 @@ def main(argv: list[str] | None = None) -> None:
         f"{args.standard_deviation_scale:g}"
     )
 
-    prior = model.generative.codebook.prior_probs.detach().cpu()
+    if model.categorical_prior == "pixelcnn":
+        prior_generator = torch.Generator(device=device)
+        prior_generator.manual_seed(args.seed + 104729)
+        prior_assignments = model.generative.sample_component_indices(
+            1024,
+            generator=prior_generator,
+        )
+        prior_counts = torch.bincount(
+            prior_assignments.reshape(-1),
+            minlength=settings.num_components,
+        ).to(dtype=torch.float64)
+        prior = (prior_counts / prior_counts.sum()).cpu()
+        print("Estimated pooled PixelCNN prior marginals (1024 maps):")
+    else:
+        prior = model.generative.codebook.prior_probs.detach().cpu()
+        print("Most probable prior components:")
+
     top_count = min(8, prior.numel())
     probabilities, indices = torch.topk(prior, k=top_count)
-    print("Most probable prior components:")
     for index, probability in zip(
         indices.tolist(), probabilities.tolist(), strict=True
     ):

@@ -294,3 +294,25 @@ def test_plot_experiment_history_skips_component_mean_plot_for_higher_latent_dim
     paths = plot_experiment_history(history_path)
 
     assert "recognition_component_means" not in paths
+
+
+
+def test_pixelcnn_history_plots_joint_prior_nll_not_uniform_kl(tmp_path):
+    history = make_history()
+    history["experiment_config"].update(
+        {
+            "categorical_prior": "pixelcnn",
+            "codebook_structure": "spatial",
+        }
+    )
+    for epoch, record in enumerate(history["epochs"], start=1):
+        record["validation"]["categorical_prior_nll"] = 40.0 - epoch
+
+    history_path = tmp_path / "pixelcnn_history.json"
+    history_path.write_text(json.dumps(history), encoding="utf-8")
+
+    paths = plot_experiment_history(history_path)
+
+    assert "categorical_prior_nll" in paths
+    assert "generative_categorical_prior_uniform_kl" not in paths
+    assert paths["categorical_prior_nll"].is_file()

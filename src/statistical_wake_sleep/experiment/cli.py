@@ -215,9 +215,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--categorical-prior",
-        choices=("learned", "uniform"),
+        choices=("learned", "uniform", "pixelcnn"),
         default=options_defaults.categorical_prior,
-        help="Categorical prior mode.",
+        help="Categorical prior: learned/uniform factorized or spatial PixelCNN.",
     )
     parser.add_argument(
         "--mutual-information-weight",
@@ -392,6 +392,18 @@ def build_parser() -> argparse.ArgumentParser:
         help="Latent/codebook structure: one global assignment or a spatial 7x7 grid.",
     )
     parser.add_argument(
+        "--prior-hidden-channels",
+        type=positive_int,
+        default=settings_defaults.prior_hidden_channels,
+        help="Hidden channels in the spatial PixelCNN categorical prior.",
+    )
+    parser.add_argument(
+        "--prior-layers",
+        type=positive_int,
+        default=settings_defaults.prior_layers,
+        help="Number of masked residual convolution layers in the PixelCNN prior.",
+    )
+    parser.add_argument(
         "--decoder-hidden-dims",
         type=positive_int,
         nargs="+",
@@ -523,6 +535,8 @@ def parse_arguments(
             decoder_hidden_dims=tuple(args.decoder_hidden_dims),
             decoder_architecture=args.decoder_architecture,
             codebook_structure=args.codebook_structure,
+            prior_hidden_channels=args.prior_hidden_channels,
+            prior_layers=args.prior_layers,
             recognition_hidden_dims=tuple(args.recognition_hidden_dims),
             validation_fraction=args.validation_fraction,
             num_posterior_samples=args.num_posterior_samples,
@@ -608,6 +622,12 @@ def parse_arguments(
 
     except (TypeError, ValueError) as error:
         parser.error(str(error))
+
+    if (
+        options.categorical_prior == "pixelcnn"
+        and settings.codebook_structure != "spatial"
+    ):
+        parser.error("--categorical-prior pixelcnn requires --codebook-structure spatial.")
 
     return ExperimentCLIConfig(
         settings=settings,

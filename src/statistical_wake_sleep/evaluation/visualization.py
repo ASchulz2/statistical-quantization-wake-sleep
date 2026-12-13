@@ -164,7 +164,7 @@ def _load_history(history_path: str | Path) -> dict[str, Any]:
 
 
 def _mutual_information_from_history(validation: dict) -> float:
-    """Read or derive I_q(X; K) from a validation record."""
+    """Read or derive global or position-wise categorical information."""
     if "mutual_information_x_k_nats" in validation:
         return _finite_number(
             validation,
@@ -188,7 +188,7 @@ def _mutual_information_from_history(validation: dict) -> float:
 
 
 def _aggregate_prior_kl_from_history(validation: dict) -> float:
-    """Read or derive KL(q_bar(K) || p_pi(K)) from a validation record."""
+    """Read or derive the aggregate or position-wise prior mismatch metric."""
     if "aggregate_posterior_prior_kl_nats" in validation:
         return _finite_number(
             validation,
@@ -418,6 +418,13 @@ def plot_experiment_history(
     history_file = Path(history_path)
     payload = _load_history(history_file)
     records = payload["epochs"]
+    experiment_config = payload.get("experiment_config", {})
+    if not isinstance(experiment_config, dict):
+        experiment_config = {}
+    categorical_prior = experiment_config.get("categorical_prior", "learned")
+    codebook_structure = experiment_config.get("codebook_structure", "global")
+    is_pixelcnn = categorical_prior == "pixelcnn"
+    is_spatial = codebook_structure == "spatial"
 
     if output_dir is None:
         output_dir = history_file.parent / "plots"
@@ -482,6 +489,10 @@ def plot_experiment_history(
     ]
     reconstruction_nll = [
         float(record["validation"]["reconstruction_nll"])
+        for record in records
+    ]
+    validation_categorical_prior_nll = [
+        float(record["validation"].get("categorical_prior_nll", 0.0))
         for record in records
     ]
 
@@ -653,20 +664,30 @@ def plot_experiment_history(
     )
 
     # ---------------------------------------------------------
-    # Generative categorical prior regularization
+    # Categorical-prior fit or factorized-prior regularization
     # ---------------------------------------------------------
     figure, axis = plt.subplots(figsize=(9, 5))
 
-    axis.plot(
-        epochs,
-        training_categorical_prior_uniform_kl,
-        marker="o",
-        label="KL(p_pi || Uniform)",
-    )
+    if is_pixelcnn:
+        axis.plot(
+            epochs,
+            validation_categorical_prior_nll,
+            marker="o",
+            label="Validation joint prior NLL",
+        )
+        axis.set_ylabel("Negative log probability (nats/map)")
+        axis.set_title("Autoregressive PixelCNN prior fit")
+    else:
+        axis.plot(
+            epochs,
+            training_categorical_prior_uniform_kl,
+            marker="o",
+            label="KL(p_pi || Uniform)",
+        )
+        axis.set_ylabel("KL divergence (nats)")
+        axis.set_title("Generative categorical prior regularization")
 
     axis.set_xlabel("Epoch")
-    axis.set_ylabel("KL divergence (nats)")
-    axis.set_title("Generative categorical prior regularization")
     axis.grid(True, alpha=0.3)
     mark_best_epoch(axis)
     axis.legend()
@@ -699,10 +720,16 @@ def plot_experiment_history(
         "generative_codebook_standard_normal_kl.png",
     )
 
-    output_files["generative_categorical_prior_uniform_kl"] = save_figure(
-        figure,
-        "generative_categorical_prior_uniform_kl.png",
-    )
+    if is_pixelcnn:
+        output_files["categorical_prior_nll"] = save_figure(
+            figure,
+            "categorical_prior_nll.png",
+        )
+    else:
+        output_files["generative_categorical_prior_uniform_kl"] = save_figure(
+            figure,
+            "generative_categorical_prior_uniform_kl.png",
+        )
 
     # ---------------------------------------------------------
     # 4. Validation metrics
@@ -764,11 +791,16 @@ def plot_experiment_history(
         marker="o",
         label="Aggregate posterior perplexity",
     )
+    prior_perplexity_label = (
+        "Geometric mean prior marginal perplexity"
+        if is_pixelcnn
+        else "Prior perplexity"
+    )
     axes[0].plot(
         epochs,
         prior_perplexity,
         marker="s",
-        label="Prior perplexity",
+        label=prior_perplexity_label,
     )
     axes[0].set_ylabel("Perplexity")
     axes[0].set_ylim(bottom=0, top=num_components * 1.05)
@@ -790,21 +822,35 @@ def plot_experiment_history(
     mark_best_epoch(axes[1])
     axes[1].legend()
 
+    mutual_information_label = (
+        "Sum of position-wise marginal MI"
+        if is_spatial
+        else r"$I_q(X;K)$"
+    )
+    prior_divergence_label = (
+        "Sum of position-wise marginal KL"
+        if is_spatial
+        else r"$D_{\mathrm{KL}}(\bar q(K)\Vert p_\pi(K))$"
+    )
     axes[2].plot(
         epochs,
         mutual_information,
         marker="o",
-        label=r"$I_q(X;K)$",
+        label=mutual_information_label,
     )
     axes[2].plot(
         epochs,
         aggregate_prior_kl,
         marker="s",
-        label=r"$D_{\mathrm{KL}}(\bar q(K)\Vert p_\pi(K))$",
+        label=prior_divergence_label,
     )
     axes[2].set_xlabel("Epoch")
     axes[2].set_ylabel("Nats")
-    axes[2].set_title("Categorical information and prior mismatch")
+    axes[2].set_title(
+        "Position-wise information and marginal prior mismatch"
+        if is_spatial
+        else "Categorical information and prior mismatch"
+    )
     axes[2].grid(True, alpha=0.3)
     mark_best_epoch(axes[2])
     axes[2].legend()
@@ -921,7 +967,11 @@ def plot_experiment_history(
     axes[2].bar(components, prior_probs)
     axes[2].set_xlabel("Component")
     axes[2].set_ylabel("Probability")
-    axes[2].set_title("Final categorical prior probabilities")
+    axes[2].set_title(
+        "Pooled PixelCNN prior marginals"
+        if is_pixelcnn
+        else "Final categorical prior probabilities"
+    )
     axes[2].grid(True, axis="y", alpha=0.3)
 
     axes[2].set_xticks(components)
@@ -978,7 +1028,11 @@ def plot_experiment_history(
     )
     axes[1].set_xlabel("Component")
     axes[1].set_ylabel("Epoch")
-    axes[1].set_title("Categorical prior probability by component")
+    axes[1].set_title(
+        "Pooled PixelCNN prior marginals by component"
+        if is_pixelcnn
+        else "Categorical prior probability by component"
+    )
     figure.colorbar(
         prior_image,
         ax=axes[1],

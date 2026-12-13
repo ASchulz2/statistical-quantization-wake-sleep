@@ -448,9 +448,8 @@ def _sample_scaled_prior_latents(
     _validate_standard_deviation_scale(standard_deviation_scale)
 
     codebook = model.generative.codebook
-    num_assignments = num_samples * model.num_latent_positions
-    component_indices = codebook.sample_components(
-        num_assignments,
+    component_indices = model.generative.sample_component_indices(
+        num_samples,
         generator=generator,
     )
     means = codebook.means[component_indices]
@@ -466,13 +465,6 @@ def _sample_scaled_prior_latents(
     latent_vectors = (
         means + standard_deviation_scale * standard_deviations * noise
     )
-    if model.codebook_structure == "spatial":
-        component_indices = component_indices.reshape(
-            num_samples, model.num_latent_positions
-        )
-        latent_vectors = latent_vectors.reshape(
-            num_samples, model.num_latent_positions, model.latent_dim
-        )
     return component_indices, latent_vectors
 
 
@@ -863,7 +855,11 @@ def plot_component_mean_decodings(
         with torch.no_grad():
             codebook = model.generative.codebook
             means = codebook.means
-            prior_probs = codebook.prior_probs
+            prior_probs = (
+                None
+                if model.categorical_prior == "pixelcnn"
+                else codebook.prior_probs
+            )
             if model.codebook_structure == "spatial":
                 decoder_latents = means.unsqueeze(1).expand(
                     -1, model.num_latent_positions, -1
@@ -895,8 +891,13 @@ def plot_component_mean_decodings(
             probabilities[index],
             normalized_shape,
         )
+        component_label = (
+            f"k={index}"
+            if prior_probs is None
+            else f"k={index} | pi={prior_probs[index].item():.3f}"
+        )
         axes[row, column].set_title(
-            f"k={index} | pi={prior_probs[index].item():.3f}",
+            component_label,
             fontsize=7.5,
             pad=3,
         )
@@ -1063,7 +1064,23 @@ def plot_codebook_gaussians(
         codebook = model.generative.codebook
         means = codebook.means.detach().cpu()
         variances = codebook.variances.detach().cpu()
-        prior_probs = codebook.prior_probs.detach().cpu()
+        if model.categorical_prior == "pixelcnn":
+            prior_generator = torch.Generator(device=codebook.means.device)
+            prior_generator.manual_seed(47)
+            prior_indices = model.generative.sample_component_indices(
+                256,
+                generator=prior_generator,
+            )
+            prior_counts = torch.bincount(
+                prior_indices.reshape(-1),
+                minlength=codebook.num_components,
+            ).to(dtype=torch.float64)
+            prior_probs = (
+                (prior_counts + 0.5)
+                / (prior_counts.sum() + 0.5 * codebook.num_components)
+            ).cpu()
+        else:
+            prior_probs = codebook.prior_probs.detach().cpu()
 
     num_components = model.generative.num_components
     colors = plt.get_cmap("turbo", num_components)
@@ -1146,8 +1163,20 @@ def plot_codebook_gaussians(
         fontsize=7,
     )
     prior_axis.invert_yaxis()
-    prior_axis.set_xlabel("Prior probability")
-    prior_axis.set_title("Categorical prior $p_\\pi(k)$", fontsize=7.5, pad=3)
+    if model.categorical_prior == "pixelcnn":
+        prior_axis.set_xlabel("Estimated pooled marginal probability")
+        prior_axis.set_title(
+            "Pooled PixelCNN prior marginals",
+            fontsize=7.5,
+            pad=3,
+        )
+    else:
+        prior_axis.set_xlabel("Prior probability")
+        prior_axis.set_title(
+            "Categorical prior $p_\\pi(k)$",
+            fontsize=7.5,
+            pad=3,
+        )
     prior_axis.grid(axis="x", alpha=0.2)
 
     maximum_probability = max(prior_values)

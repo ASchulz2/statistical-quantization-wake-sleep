@@ -116,6 +116,11 @@ class ValidationMetrics:
         tuple[float, ...]
     ) = ()
 
+    # Autoregressive categorical-prior diagnostics. Appended to preserve
+    # the positional constructor order of all previous validation fields.
+    categorical_prior_nll: float = 0.0
+    prior_marginal_estimation_samples: int = 0
+
     def __post_init__(self) -> None:
         """Derive information metrics when loading older validation histories."""
         if self.mutual_information_x_k_nats is None:
@@ -298,6 +303,7 @@ def evaluate_model(
     # Running scalar metrics.
     total_wake_loss = 0.0
     total_reconstruction_nll = 0.0
+    total_categorical_prior_nll = 0.0
     total_posterior_entropy = 0.0
     total_posterior_entropy_by_position = torch.zeros(
         model.num_latent_positions,
@@ -506,6 +512,11 @@ def evaluate_model(
                         latent_vectors,
                     )
 
+                    log_prior = model.generative.log_categorical_prior(
+                        component_indices
+                    )
+                    total_categorical_prior_nll += -log_prior.sum().item()
+
                     if wake_codebook_estimator == "sampled":
                         wake_log_prob = model.log_joint(
                             observations,
@@ -515,9 +526,6 @@ def evaluate_model(
                     else:
                         # Both analytic and disabled estimators retain
                         # the categorical prior.
-                        log_prior = codebook.log_prior(component_indices)
-                        if model.codebook_structure == "spatial":
-                            log_prior = log_prior.sum(dim=-1)
                         wake_log_prob = log_prior + log_observation
 
                         if wake_codebook_estimator == "analytic":
@@ -674,14 +682,39 @@ def evaluate_model(
     # -------------------------------------------------------------
     # Categorical information diagnostics
     # -------------------------------------------------------------
-    prior_logits = codebook.logits.detach().to(dtype=torch.float64)
-    prior_probabilities = torch.softmax(prior_logits, dim=0)
+    if model.categorical_prior == "pixelcnn":
+        prior_marginal_estimation_samples = 256
+        prior_generator = torch.Generator(device=evaluation_device)
+        prior_generator.manual_seed(seed + 104729)
+        prior_assignments = model.generative.sample_component_indices(
+            prior_marginal_estimation_samples,
+            generator=prior_generator,
+        ).reshape(prior_marginal_estimation_samples, model.num_latent_positions)
+        prior_counts_by_position = torch.nn.functional.one_hot(
+            prior_assignments,
+            num_classes=num_components,
+        ).sum(dim=0).to(dtype=torch.float64)
+        # Jeffreys smoothing prevents accidental zero probabilities in a
+        # finite Monte Carlo estimate of a full-support PixelCNN marginal.
+        prior_probabilities_by_position = (
+            prior_counts_by_position + 0.5
+        ) / (
+            prior_marginal_estimation_samples + 0.5 * num_components
+        )
+        prior_probabilities = prior_probabilities_by_position.mean(dim=0)
+    else:
+        prior_marginal_estimation_samples = 0
+        prior_logits = codebook.logits.detach().to(dtype=torch.float64)
+        prior_probabilities = torch.softmax(prior_logits, dim=0)
+        prior_probabilities_by_position = prior_probabilities.unsqueeze(0).expand(
+            model.num_latent_positions, -1
+        )
 
     aggregate_entropy_by_position = _entropy(
         aggregate_posterior_by_position
     )
     aggregate_entropy = aggregate_entropy_by_position.mean()
-    prior_entropy = _entropy(prior_probabilities)
+    prior_entropy = _entropy(prior_probabilities_by_position).mean()
 
     mean_posterior_entropy_by_position = (
         total_posterior_entropy_by_position / num_samples
@@ -690,21 +723,22 @@ def evaluate_model(
         mean_posterior_entropy_by_position.mean()
     )
 
-    # The spatial prior factorizes over sites, so the information proxy is
-    # additive over the per-site marginal mutual informations.
+    # This is the sum of position-wise marginal information rewards. It is
+    # not the joint map mutual information when the aggregate assignments
+    # have dependencies across positions.
     mutual_information = (
         aggregate_entropy_by_position
         - mean_posterior_entropy_by_position
     ).clamp_min(0.0).sum()
 
-    # D_KL(q_bar(K) || p_pi(K))
+    # Position-wise marginal mismatch. For PixelCNN these are Monte Carlo
+    # estimates of p(k_l), not the joint divergence between map distributions.
     tiny = torch.finfo(torch.float64).tiny
-
     aggregate_posterior_prior_kl = (
         aggregate_posterior_by_position
         * (
             aggregate_posterior_by_position.clamp_min(tiny).log()
-            - prior_probabilities.unsqueeze(0).clamp_min(tiny).log()
+            - prior_probabilities_by_position.clamp_min(tiny).log()
         )
     ).sum(dim=-1).sum().clamp_min(0.0)
 
@@ -752,6 +786,11 @@ def evaluate_model(
             float(value)
             for value in prior_probabilities.cpu().tolist()
         ),
+        categorical_prior_nll=(
+            total_categorical_prior_nll
+            / (num_samples * num_posterior_samples)
+        ),
+        prior_marginal_estimation_samples=prior_marginal_estimation_samples,
         codebook_variance_min=codebook_variances.min().item(),
         codebook_variance_mean=codebook_variances.mean().item(),
         codebook_variance_max=codebook_variances.max().item(),

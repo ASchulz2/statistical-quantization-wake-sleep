@@ -293,7 +293,7 @@ The default MNIST model has the following architecture:
 | Part | Implementation |
 |---|---|
 | Statistical codebook | $M$ categorical components, each with a $d$-dimensional mean and diagonal variance |
-| Categorical prior | Learnable softmax prior or fixed uniform prior |
+| Categorical prior | Learnable/fixed factorized prior, or autoregressive PixelCNN prior for spatial maps |
 | Decoder | MLP with hidden dimensions $(256,512)$ by default; optional convolutional Bernoulli decoder |
 | Observation distribution | Factorized Bernoulli |
 | Recognition encoder | MLP with hidden dimensions $(512,256)$ by default; optional convolutional MNIST encoder |
@@ -551,12 +551,14 @@ The main options are:
 | --validation-fraction | 0.2 | Fraction of the official training split reserved for validation |
 | --num-posterior-samples | 2 | Posterior samples per observation during validation |
 | --download / --no-download | Enabled | Allow or prevent MNIST downloads |
-| --categorical-prior | learned | learned or uniform |
+| --categorical-prior | learned | learned or uniform factorized prior, or pixelcnn for spatial maps |
 | --mutual-information-weight | 0.0 | Weight beta of the mutual-information term |
 | --initialization | random | Initialization strategy |
 | --recognition-architecture | mlp | Recognition encoder architecture: mlp or conv |
 | --decoder-architecture | mlp | Decoder architecture: mlp or conv |
 | --codebook-structure | global | global or spatial 7x7 latent grid; spatial requires both CNNs and 49 components |
+| --prior-hidden-channels | 32 | Hidden channel count of the PixelCNN prior |
+| --prior-layers | 5 | Number of masked residual convolutions in the PixelCNN prior; together with the type-A input layer, this covers the 7x7 map |
 | --codebook-warmup-checkpoint | Configured path | Recognition warm-up checkpoint for posterior-codebook initialization |
 | --codebook-shrinkage-strength | 10.0 | Shrinkage pseudo-count for posterior moments |
 | --stage2-checkpoint | Configured path | Stage 2 checkpoint used for Stage 3 initialization |
@@ -565,7 +567,7 @@ The main options are:
 | --online-moments-decay | 0.99 | EMA decay per reference batch |
 | --online-moments-min-effective-mass | 1.0 | Minimum decayed responsibility mass for updating a component |
 | --online-moments-variance-epsilon | 0.0001 | Positive variance margin above the codebook variance floor |
-| --sleep-component-sampling | standard | standard prior sampling or stratified component sampling |
+| --sleep-component-sampling | standard | standard prior sampling or stratified component sampling; PixelCNN requires standard sampling |
 | --sleep-diagnostics-decay | 0.99 | EMA decay per reference batch for Sleep moment diagnostics |
 | --sleep-diagnostics-min-effective-mass | 1.0 | Minimum decayed component mass used in moment comparisons |
 
@@ -687,16 +689,55 @@ directly to the convolutional decoder.
 ws-train --recognition-architecture conv --decoder-architecture conv --codebook-structure spatial --num-components 49 --latent-dim 2 --epochs 50 --checkpoint-root .\runs\spatial_cnn_cnn_49
 ```
 
-The spatial generative prior factorizes over positions, using the same learned
-categorical prior at each position. Wake and Sleep prior/codebook/posterior
-terms are summed over the 49 sites. The mutual-information reward uses the
-additive factorized approximation formed by summing the marginal
-per-position mutual informations. Online codebook moments and diagnostics
-aggregate over all image-position assignments. The current spatial mode is
+By default, the spatial generative prior factorizes over positions,
+using the same learned or uniform categorical prior at each position.
+Wake and Sleep prior/codebook/posterior terms are summed over the 49 sites.
+The mutual-information reward is calculated as the sum of marginal
+per-position informations. Online codebook moments and diagnostics aggregate
+over all image-position assignments. The current spatial mode is
 specific to the MNIST $7\times7$ latent grid and therefore requires
 `--num-components 49`, convolutional recognition and decoder networks, and
 $D=784$. Existing checkpoints without `codebook_structure` metadata continue
 to load as `global`.
+
+The default `learned` and `uniform` categorical priors retain this
+factorized formulation. The optional `pixelcnn` prior instead models the
+joint component map autoregressively in row-major order:
+[
+p_\psi(\mathbf{k})=
+\prod_{\ell=1}^{49}p_\psi(k_\ell\mid k_{<\ell}).
+]
+A masked type-A convolution and masked type-B residual convolutions ensure
+that each site's logits depend only on preceding component assignments.
+The Gaussian codebook remains shared across positions and is sampled after
+the full categorical map has been generated.
+
+For the first PixelCNN implementation, stratified Sleep sampling and the
+factorized categorical-prior KL-to-uniform regularizers are rejected because
+their current estimators assume independent categorical sites. The validation
+prior component marginals are estimated separately at each position from 256
+ancestral maps with Jeffreys smoothing. Prior entropy and perplexity are the
+mean per-position marginal entropy and perplexity is its exponential,
+which is the geometric mean of per-position marginal perplexities. The
+categorical-prior NLL is the exact teacher-forced joint negative log
+probability averaged per map.
+
+The existing spatial mutual-information reward remains the sum of the
+position-wise marginal informations
+\[
+\sum_{\ell=1}^{49}
+\left[H(\bar q_\ell(K))-\mathbb E_x H(q_\ell(K\mid x))\right].
+\]
+It is a local information reward and must not be interpreted as the joint map
+mutual information when aggregate assignments are dependent across positions.
+Likewise, the reported posterior-prior divergence is the sum of position-wise
+marginal KL diagnostics, not the joint divergence between the recognition-map
+distribution and the PixelCNN prior.
+
+Example:
+```powershell
+ws-train --recognition-architecture conv --decoder-architecture conv --codebook-structure spatial --num-components 49 --categorical-prior pixelcnn --prior-hidden-channels 32 --prior-layers 5 --mutual-information-weight 0.5 --epochs 50 --checkpoint-root .\runs\spatial_pixelcnn_mi0p5
+```
 
 ## Checkpoints and outputs
 Each experiment writes to a configuration-specific directory under the checkpoint root. A default run uses a directory similar to:
@@ -744,9 +785,10 @@ Categorical and codebook diagnostics include:
 - Mean conditional categorical entropy.
 - Aggregate posterior entropy and perplexity.
 - Hard component assignments and component utilization.
-- Prior entropy and prior perplexity.
-- Mutual information \(I_q(X;K)\).
-- Divergence \(D_{\mathrm{KL}}(\bar q(K)\Vert p_\pi(K))\).
+- Prior entropy and prior perplexity; PixelCNN reports mean position-wise marginal values.
+- Joint categorical-prior negative log likelihood (nats per component map).
+- Mutual information; for spatial codes, the reported reward is the sum of position-wise marginal informations.
+- Sum of position-wise marginal posterior-prior KL diagnostics for spatial codes; this is not a joint map divergence for PixelCNN.
 - Minimum, mean, and maximum codebook variances.
 
 Recognition-posterior variance diagnostics provide additional information about the continuous latent representation:
@@ -776,7 +818,7 @@ The validation Wake loss is not a marginal log likelihood. The reconstruction NL
 The artifact pipeline generates:
 
 - Training and validation loss histories.
-- Categorical and codebook diagnostics.
+- Categorical-prior fit/regularization and codebook diagnostics.
 - Component assignment and component-usage plots.
 - Validation reconstructions.
 - Generations sampled from the complete learned prior.

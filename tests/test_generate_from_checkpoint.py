@@ -319,3 +319,58 @@ def test_load_generation_model_reconstructs_spatial_codebook_checkpoint(
     assert components.shape == (2, 49)
     assert latents.shape == (2, 49, 2)
     assert observations.shape == (2, 784)
+
+
+
+def test_load_generation_model_reconstructs_pixelcnn_spatial_checkpoint(
+    tmp_path: Path,
+) -> None:
+    original = WakeSleepModel(
+        num_components=49,
+        latent_dim=2,
+        observation_dim=784,
+        recognition_architecture="conv",
+        decoder_architecture="conv",
+        codebook_structure="spatial",
+        categorical_prior="pixelcnn",
+        prior_hidden_channels=8,
+        prior_layers=2,
+    )
+    checkpoint_path = tmp_path / "pixelcnn_model.pt"
+    experiment_config = {
+        "num_components": 49,
+        "latent_dim": 2,
+        "observation_dim": 784,
+        "decoder_architecture": "conv",
+        "recognition_architecture": "conv",
+        "codebook_structure": "spatial",
+        "categorical_prior": "pixelcnn",
+        "prior_hidden_channels": 8,
+        "prior_layers": 2,
+        "decoder_hidden_dims": [256, 512],
+        "recognition_hidden_dims": [512, 256],
+        "batch_size": 2,
+        "seed": 42,
+    }
+    torch.save(
+        {
+            "completed_epochs": 3,
+            "model_state_dict": original.state_dict(),
+            "extra_state": {"experiment_config": experiment_config},
+        },
+        checkpoint_path,
+    )
+
+    loaded, epoch, settings = generation.load_generation_model(
+        checkpoint_path,
+        torch.device("cpu"),
+    )
+
+    assert epoch == 3
+    assert settings.codebook_structure == "spatial"
+    assert settings.prior_hidden_channels == 8
+    assert settings.prior_layers == 2
+    assert loaded.categorical_prior == "pixelcnn"
+    assert loaded.generative.spatial_prior is not None
+    for name, value in original.state_dict().items():
+        assert torch.equal(loaded.state_dict()[name], value)

@@ -65,6 +65,9 @@ class WakeSleepModel(nn.Module):
         decoder_negative_slope: float = 0.01,
         decoder_architecture: DecoderArchitecture = "mlp",
         codebook_structure: str = "global",
+        categorical_prior: str | None = None,
+        prior_hidden_channels: int = 32,
+        prior_layers: int = 5,
     ) -> None:
         super().__init__()
 
@@ -77,6 +80,9 @@ class WakeSleepModel(nn.Module):
             decoder_hidden_dims=decoder_hidden_dims,
             decoder_architecture=decoder_architecture,
             codebook_structure=codebook_structure,
+            categorical_prior=categorical_prior,
+            prior_hidden_channels=prior_hidden_channels,
+            prior_layers=prior_layers,
             learnable_prior=learnable_prior,
             decoder_activation=decoder_activation,
             decoder_weight_init=decoder_weight_init,
@@ -111,6 +117,7 @@ class WakeSleepModel(nn.Module):
         self.latent_dim = latent_dim
         self.observation_dim = observation_dim
         self.codebook_structure = codebook_structure
+        self.categorical_prior = self.generative.categorical_prior
         self.num_latent_positions = (
             self.generative.num_latent_positions
         )

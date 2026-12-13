@@ -31,6 +31,7 @@ def check_finite_values(
         "Training Sleep loss": training_metrics.sleep_loss,
         "Validation Wake loss": validation_metrics.validation_wake_loss,
         "Reconstruction NLL": validation_metrics.reconstruction_nll,
+        "Categorical prior NLL": validation_metrics.categorical_prior_nll,
         "Training mutual information": training_metrics.mutual_information,
         "Training conditional codebook KL": (
             training_metrics.recognition_conditional_codebook_kl
@@ -60,6 +61,9 @@ def check_finite_values(
 def print_epoch_metrics(
     training_metrics: EpochMetrics,
     validation_metrics: ValidationMetrics,
+    *,
+    categorical_prior: str = "learned",
+    codebook_structure: str = "global",
 ) -> None:
     """Print training and validation metrics for one epoch."""
     print(f"\n{'=' * 65}")
@@ -68,8 +72,13 @@ def print_epoch_metrics(
     print("\nTraining")
     print(f"  Wake loss:                 {training_metrics.wake_loss:.6f}")
     print(f"  Sleep loss:                {training_metrics.sleep_loss:.6f}")
+    information_label = (
+        "Sum position-wise MI:      "
+        if codebook_structure == "spatial"
+        else "Mutual information:       "
+    )
     print(
-        "  Mutual information:       "
+        f"  {information_label}"
         f"{training_metrics.mutual_information:.4f} nats"
     )
     print(f"  Samples:                   {training_metrics.num_samples}")
@@ -109,18 +118,39 @@ def print_epoch_metrics(
     )
 
     print("\nCategorical prior")
+    prior_entropy_label = (
+        "Mean prior marginal entropy:"
+        if categorical_prior == "pixelcnn"
+        else "Prior entropy:             "
+    )
+    prior_perplexity_label = (
+        "Geometric mean site perplexity:"
+        if categorical_prior == "pixelcnn"
+        else "Prior perplexity:          "
+    )
     print(
-        "  Prior entropy:             "
+        f"  {prior_entropy_label} "
         f"{validation_metrics.prior_entropy_nats:.4f} nats"
     )
     print(
-        "  Prior perplexity:          "
+        f"  {prior_perplexity_label} "
         f"{validation_metrics.prior_perplexity:.2f}"
     )
     print(
-        "  KL(p_pi || Uniform):      "
-        f"{training_metrics.generative_categorical_prior_uniform_kl:.6f} nats"
+        "  Joint prior NLL:           "
+        f"{validation_metrics.categorical_prior_nll:.6f} nats/map"
     )
+    if validation_metrics.prior_marginal_estimation_samples:
+        print(
+            "  Prior marginal estimate:   "
+            f"{validation_metrics.prior_marginal_estimation_samples} sampled maps"
+        )
+        print("  Prior-uniform KL:          not applicable (autoregressive prior)")
+    else:
+        print(
+            "  KL(p_pi || Uniform):      "
+            f"{training_metrics.generative_categorical_prior_uniform_kl:.6f} nats"
+        )
 
     print("\nStatistical codebook")
     print(
@@ -134,9 +164,14 @@ def print_epoch_metrics(
         f"{training_metrics.generative_codebook_standard_normal_kl:.6f} nats"
     )
 
+    validation_information_label = (
+        "  Sum position-wise MI:      "
+        if codebook_structure == "spatial"
+        else "  Mutual information I_q(X;K): "
+    )
     print(
-        "  Mutual information I_q(X;K): "
-        f"{validation_metrics.mutual_information_x_k_nats:.4f} nats"
+        validation_information_label
+        + f"{validation_metrics.mutual_information_x_k_nats:.4f} nats"
     )
     print(
         "  Conditional codebook KL: "
@@ -146,9 +181,14 @@ def print_epoch_metrics(
         "  Soft commitment MSE/dim:  "
         f"{training_metrics.recognition_soft_commitment_mse_per_dimension:.6f}"
     )
+    divergence_label = (
+        "  Sum position-wise KL:      "
+        if codebook_structure == "spatial"
+        else "  Aggregate posterior-prior KL:"
+    )
     print(
-        "  KL(q_bar(K) || p_pi(K)):    "
-        f"{validation_metrics.aggregate_posterior_prior_kl_nats:.4f} nats"
+        divergence_label
+        + f" {validation_metrics.aggregate_posterior_prior_kl_nats:.4f} nats"
     )
     if validation_metrics.recognition_posterior_mean_rms is not None:
         print("\nRecognition posterior variance")
@@ -204,6 +244,8 @@ def print_epoch_metrics(
 
 def print_component_diagnostics(
     validation_metrics: ValidationMetrics,
+    *,
+    categorical_prior: str = "learned",
 ) -> None:
     """Print hard assignments and aggregate posterior probabilities."""
     print(f"\n{'=' * 65}")
@@ -221,7 +263,12 @@ def print_component_diagnostics(
     ):
         print(f"  Component {component:2d}: {probability:.6f}")
 
-    print("\nPrior probabilities:")
+    prior_label = (
+        "\nPooled PixelCNN prior marginals:"
+        if categorical_prior == "pixelcnn"
+        else "\nPrior probabilities:"
+    )
+    print(prior_label)
     for component, probability in enumerate(validation_metrics.prior_probs):
         print(f"  Component {component:2d}: {probability:.6f}")
 

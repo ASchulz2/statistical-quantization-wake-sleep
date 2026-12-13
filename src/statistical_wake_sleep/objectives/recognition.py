@@ -164,6 +164,12 @@ def categorical_prior_kl(
     The generative categorical prior is treated as a fixed reference.
     Gradients flow only through the recognition model.
     """
+    if model.categorical_prior == "pixelcnn":
+        # The exact expected KL under the factorized recognition posterior
+        # requires summing over all autoregressive contexts. This optional
+        # regularizer is intentionally unsupported for PixelCNN.
+        return observations.new_zeros(())
+
     logits, _, _ = _resolve_posterior_parameters(
         model,
         observations,
