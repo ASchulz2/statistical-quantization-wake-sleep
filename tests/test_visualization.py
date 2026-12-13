@@ -106,7 +106,11 @@ def make_spatial_history():
             hard_counts[position] = num_samples
             hard_counts_by_position.append(hard_counts)
 
-            aggregate_entropy = 2.0 + 0.002 * position + 0.01 * epoch
+            aggregate_entropy = -sum(
+                probability * math.log(probability)
+                for probability in posterior_by_position[-1]
+                if probability > 0.0
+            )
             mean_entropy = 0.7 + 0.001 * position
             aggregate_entropy_by_position.append(aggregate_entropy)
             mean_entropy_by_position.append(mean_entropy)
@@ -114,12 +118,23 @@ def make_spatial_history():
                 -sum(
                     probability * math.log(probability)
                     for probability in prior_by_position[-1]
+                    if probability > 0.0
                 )
             )
             mutual_information_by_position.append(
-                aggregate_entropy - mean_entropy
+                max(0.0, aggregate_entropy - mean_entropy)
             )
-            prior_kl_by_position.append(0.05 + 0.001 * position)
+            prior_kl_by_position.append(
+                sum(
+                    q_value * math.log(q_value / p_value)
+                    for q_value, p_value in zip(
+                        posterior_by_position[-1],
+                        prior_by_position[-1],
+                        strict=True,
+                    )
+                    if q_value > 0.0
+                )
+            )
             hard_used_by_position.append(1)
             recognition_means_by_position.append(
                 [position / 49.0, -position / 49.0]
