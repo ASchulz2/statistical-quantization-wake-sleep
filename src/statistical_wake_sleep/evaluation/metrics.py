@@ -387,6 +387,8 @@ def evaluate_model(
     )
     # Accumulate q(k | x, position) times the recognition mean for each
     # position/component pair before dividing by its total posterior mass.
+    # Sufficient statistics for the law of total variance at each
+    # position/component pair: E[var(z | x, k)] and E[mean(z | x, k)^2].
     posterior_mean_sum_by_position_component = torch.zeros(
         model.num_latent_positions,
         num_components,
