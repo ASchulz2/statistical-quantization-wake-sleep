@@ -131,11 +131,16 @@ class ExperimentState:
             (float(value), index)
             for index, record in enumerate(self.validation_history)
             if (
-                value := record.get(
-                    "recognition_soft_commitment_mse_per_dimension"
+                record.get("recognition_soft_commitment_mse_per_dimension")
+                is not None
+                and math.isfinite(
+                    float(
+                        record[
+                            "recognition_soft_commitment_mse_per_dimension"
+                        ]
+                    )
                 )
-            ) is not None
-            and math.isfinite(float(value))
+            )
         ]
         if not candidates:
             return
