@@ -23,6 +23,8 @@ from statistical_wake_sleep.evaluation import (
     plot_prior_generation_comparison,
     plot_recognition_component_means,
     plot_reconstructions,
+    plot_spatial_component_mean_decodings,
+    plot_spatial_prior_map_generations,
 )
 from statistical_wake_sleep.experiment.reporting import (
     save_component_digit_table,
@@ -101,6 +103,54 @@ def _save_component_digit_diagnostics(
     )
 
     return csv_path
+
+
+def _plot_spatial_prior_diagnostics(
+    model: torch.nn.Module,
+    plots_dir: Path,
+    *,
+    seed: int,
+    device: torch.device,
+    image_shape: tuple[int, ...],
+    checkpoint_label: str,
+    filename_suffix: str,
+    key_suffix: str = "",
+) -> dict[str, Path]:
+    """Add spatial map-level diagnostics for PixelCNN-based models."""
+    if (
+        getattr(model, "codebook_structure", None) != "spatial"
+        or getattr(model, "categorical_prior", None) != "pixelcnn"
+    ):
+        return {}
+
+    return {
+        f"spatial_component_mean_decodings{key_suffix}": (
+            plot_spatial_component_mean_decodings(
+                model,
+                plots_dir
+                / f"spatial_component_mean_decodings_{filename_suffix}.png",
+                num_maps=16,
+                columns=4,
+                seed=seed + 7,
+                device=device,
+                image_shape=image_shape,
+                checkpoint_label=checkpoint_label,
+            )
+        ),
+        f"spatial_prior_map_generations{key_suffix}": (
+            plot_spatial_prior_map_generations(
+                model,
+                plots_dir
+                / f"spatial_prior_map_generations_{filename_suffix}.png",
+                num_images=16,
+                columns=4,
+                seed=seed + 8,
+                device=device,
+                image_shape=image_shape,
+                checkpoint_label=checkpoint_label,
+            )
+        ),
+    }
 
 
 def _plot_best_wake_checkpoint(
@@ -199,6 +249,17 @@ def _plot_best_wake_checkpoint(
             "but the plot requires d=2."
         )
 
+    plot_paths.update(
+        _plot_spatial_prior_diagnostics(
+            model,
+            plots_dir,
+            seed=seed,
+            device=device,
+            image_shape=image_shape,
+            checkpoint_label=label,
+            filename_suffix=f"best_epoch_{epoch:02d}",
+        )
+    )
     return plot_paths
 
 
@@ -216,7 +277,7 @@ def _plot_best_mi_checkpoint(
     label = f"Best validation-MI checkpoint, epoch {epoch:02d}"
     image_shape = (1, 28, 28)
 
-    return {
+    plot_paths = {
         "prior_generations_best_mi": plot_generations(
             model,
             plots_dir
@@ -253,6 +314,20 @@ def _plot_best_mi_checkpoint(
             )
         ),
     }
+
+    plot_paths.update(
+        _plot_spatial_prior_diagnostics(
+            model,
+            plots_dir,
+            seed=seed,
+            device=device,
+            image_shape=image_shape,
+            checkpoint_label=label,
+            filename_suffix=f"best_mi_epoch_{epoch:02d}",
+            key_suffix="_best_mi",
+        )
+    )
+    return plot_paths
 
 
 def generate_experiment_artifacts(

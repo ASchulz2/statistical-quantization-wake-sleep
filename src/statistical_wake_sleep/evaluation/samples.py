@@ -187,6 +187,55 @@ def _draw_image(axis, observation: Tensor, image_shape: tuple[int, int, int]):
     axis.set_yticks([])
 
 
+def _validate_spatial_pixelcnn_model(model: WakeSleepModel) -> None:
+    """Require the 7 x 7 spatial codebook with its autoregressive prior."""
+    if (
+        model.codebook_structure != "spatial"
+        or model.categorical_prior != "pixelcnn"
+        or model.num_components != 49
+        or model.num_latent_positions != 49
+    ):
+        raise ValueError(
+            "Spatial prior-map plots require a 7 x 7 spatial codebook "
+            "with the PixelCNN categorical prior."
+        )
+
+
+def _draw_component_map(axis, component_indices: Tensor) -> None:
+    """Draw a 7 x 7 component map and annotate every spatial assignment."""
+    if component_indices.numel() != 49:
+        raise ValueError("A spatial component map must contain 49 assignments.")
+
+    component_map = (
+        component_indices.detach()
+        .to(device="cpu")
+        .reshape(7, 7)
+        .numpy()
+    )
+    axis.imshow(
+        component_map,
+        cmap="turbo",
+        vmin=-0.5,
+        vmax=48.5,
+        interpolation="nearest",
+    )
+
+    for row in range(7):
+        for column in range(7):
+            axis.text(
+                column,
+                row,
+                str(int(component_map[row, column])),
+                ha="center",
+                va="center",
+                fontsize=4.5,
+                color="white",
+            )
+
+    axis.set_xticks([])
+    axis.set_yticks([])
+
+
 def _save_figure(figure, output_path: str | Path) -> Path:
     import matplotlib
 
@@ -683,8 +732,13 @@ def plot_component_generations(
             normalized_shape,
         )
 
+        component_label = (
+            f"Constant map k={component_indices[index].item()}"
+            if model.codebook_structure == "spatial"
+            else f"Component {component_indices[index].item()}"
+        )
         axes[row, column].set_title(
-            f"Component {component_indices[index].item()}",
+            component_label,
             fontsize=7.5,
             pad=3,
         )
@@ -693,10 +747,15 @@ def plot_component_generations(
         row, column = divmod(index, columns)
         axes[row, column].axis("off")
 
+    generation_description = (
+        "Constant 7 x 7 assignment map k_l=k; categorical prior bypassed"
+        if model.codebook_structure == "spatial"
+        else "Equal sample count per component; categorical prior bypassed"
+    )
     _finalize_sample_figure(
         figure,
         f"Component-conditioned generations – {checkpoint_label}\n"
-        "Equal sample count per component; categorical prior bypassed"
+        f"{generation_description}"
     )
 
     return _save_figure(figure, output_path)
@@ -906,12 +965,227 @@ def plot_component_mean_decodings(
         row, column = divmod(index, columns)
         axes[row, column].axis("off")
 
+    mean_description = (
+        "Constant spatial map k_l=k; z_l = mu_k at all 49 sites"
+        if model.codebook_structure == "spatial"
+        else "Each image is decoded at z = mu_k"
+    )
     _finalize_sample_figure(
         figure,
         f"Decoder probabilities at component means – {checkpoint_label}\n"
-        "Each image is decoded at z = mu_k"
+        f"{mean_description}"
     )
 
+    return _save_figure(figure, output_path)
+
+
+def plot_spatial_component_mean_decodings(
+    model: WakeSleepModel,
+    output_path: str | Path,
+    *,
+    num_maps: int = 16,
+    columns: int = 4,
+    seed: int = 48,
+    device: torch.device | str | None = None,
+    image_shape: tuple[int, ...] = (1, 28, 28),
+    checkpoint_label: str = "Model",
+) -> Path:
+    """Decode PixelCNN-sampled spatial maps at their codebook component means.
+
+    A complete assignment map k_1,...,k_49 is sampled from the PixelCNN
+    prior. Each spatial latent is then fixed to its selected Gaussian mean,
+    z_l = mu_{k_l}; no Gaussian noise or Bernoulli observation noise is used.
+    The plot pairs each 7 x 7 component map with p_theta(x | z).
+    """
+    import matplotlib
+
+    matplotlib.use("Agg", force=True)
+
+    import matplotlib.pyplot as plt
+
+    _validate_spatial_pixelcnn_model(model)
+    _validate_positive_integer(num_maps, "num_maps")
+    _validate_positive_integer(columns, "columns")
+
+    if isinstance(seed, bool) or not isinstance(seed, int) or seed < 0:
+        raise ValueError("seed must be a nonnegative integer.")
+
+    normalized_shape = _normalize_image_shape(
+        image_shape,
+        model.observation_dim,
+    )
+    target_device = _resolve_device(model, device)
+    generator = torch.Generator(device=target_device)
+    generator.manual_seed(seed)
+
+    was_training = model.training
+    try:
+        model.eval()
+        with torch.no_grad():
+            component_maps = model.generative.sample_component_indices(
+                num_maps,
+                generator=generator,
+            )
+            latent_means = model.generative.codebook.means[component_maps]
+            probabilities = (
+                model.generative.decoder.distribution(latent_means).probs
+            )
+    finally:
+        model.train(was_training)
+
+    actual_count = component_maps.shape[0]
+    rows = math.ceil(actual_count / columns)
+    figure, axes = plt.subplots(
+        2 * rows,
+        columns,
+        figsize=(2.0 * columns, 4.0 * rows),
+        squeeze=False,
+    )
+
+    for index in range(actual_count):
+        row, column = divmod(index, columns)
+        _draw_component_map(axes[row, column], component_maps[index])
+        axes[row, column].set_title(
+            f"Prior map {index + 1}",
+            fontsize=7.5,
+            pad=3,
+        )
+        _draw_image(
+            axes[rows + row, column],
+            probabilities[index],
+            normalized_shape,
+        )
+        axes[rows + row, column].set_title(
+            "Decoder probabilities at component means",
+            fontsize=7.0,
+            pad=3,
+        )
+
+    for index in range(actual_count, rows * columns):
+        row, column = divmod(index, columns)
+        axes[row, column].axis("off")
+        axes[rows + row, column].axis("off")
+
+    axes[0, 0].set_ylabel("PixelCNN assignment maps")
+    axes[rows, 0].set_ylabel("p(x | z = mu_k)")
+
+    _finalize_sample_figure(
+        figure,
+        f"Spatial component-mean decodings – {checkpoint_label}\n"
+        f"Complete maps sampled from PixelCNN; z_l = mu_{{k_l}}; seed: {seed}",
+    )
+    return _save_figure(figure, output_path)
+
+
+def plot_spatial_prior_map_generations(
+    model: WakeSleepModel,
+    output_path: str | Path,
+    *,
+    num_images: int = 16,
+    columns: int = 4,
+    seed: int = 49,
+    device: torch.device | str | None = None,
+    image_shape: tuple[int, ...] = (1, 28, 28),
+    checkpoint_label: str = "Model",
+) -> Path:
+    """Visualize complete PixelCNN-map generations and their decoder means.
+
+    Each example samples a complete spatial assignment map from PixelCNN,
+    samples each latent vector from its assigned Gaussian component, and
+    draws x from the Bernoulli decoder. The figure shows the assignment map,
+    the generated observation, and p_theta(x | z) for the same latent map.
+    """
+    import matplotlib
+
+    matplotlib.use("Agg", force=True)
+
+    import matplotlib.pyplot as plt
+
+    _validate_spatial_pixelcnn_model(model)
+    _validate_positive_integer(num_images, "num_images")
+    _validate_positive_integer(columns, "columns")
+
+    if isinstance(seed, bool) or not isinstance(seed, int) or seed < 0:
+        raise ValueError("seed must be a nonnegative integer.")
+
+    normalized_shape = _normalize_image_shape(
+        image_shape,
+        model.observation_dim,
+    )
+    target_device = _resolve_device(model, device)
+    generator = torch.Generator(device=target_device)
+    generator.manual_seed(seed)
+
+    was_training = model.training
+    try:
+        model.eval()
+        with torch.no_grad():
+            component_maps, latent_vectors, observations = model.sample_prior(
+                num_images,
+                generator=generator,
+            )
+            probabilities = (
+                model.generative.decoder.distribution(latent_vectors).probs
+            )
+    finally:
+        model.train(was_training)
+
+    actual_count = observations.shape[0]
+    rows = math.ceil(actual_count / columns)
+    figure, axes = plt.subplots(
+        3 * rows,
+        columns,
+        figsize=(2.0 * columns, 5.7 * rows),
+        squeeze=False,
+    )
+
+    for index in range(actual_count):
+        row, column = divmod(index, columns)
+        _draw_component_map(axes[row, column], component_maps[index])
+        axes[row, column].set_title(
+            f"Prior map {index + 1}",
+            fontsize=7.5,
+            pad=3,
+        )
+
+        _draw_image(
+            axes[rows + row, column],
+            observations[index],
+            normalized_shape,
+        )
+        axes[rows + row, column].set_title(
+            "Bernoulli observation",
+            fontsize=7.5,
+            pad=3,
+        )
+
+        _draw_image(
+            axes[2 * rows + row, column],
+            probabilities[index],
+            normalized_shape,
+        )
+        axes[2 * rows + row, column].set_title(
+            "Decoder probabilities",
+            fontsize=7.5,
+            pad=3,
+        )
+
+    for index in range(actual_count, rows * columns):
+        row, column = divmod(index, columns)
+        axes[row, column].axis("off")
+        axes[rows + row, column].axis("off")
+        axes[2 * rows + row, column].axis("off")
+
+    axes[0, 0].set_ylabel("PixelCNN maps")
+    axes[rows, 0].set_ylabel("Generated observations")
+    axes[2 * rows, 0].set_ylabel("Conditional means")
+
+    _finalize_sample_figure(
+        figure,
+        f"Spatial prior-map generations – {checkpoint_label}\n"
+        f"k ~ p_psi(k), z_l ~ N(mu_{{k_l}}, Sigma_{{k_l}}), "
+        f"x ~ p_theta(x | z); seed: {seed}",
+    )
     return _save_figure(figure, output_path)
 
 
