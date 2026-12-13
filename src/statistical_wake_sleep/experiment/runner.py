@@ -509,13 +509,18 @@ def run_experiment(
         "  Best validation Wake loss:",
         f"{state.best_validation_wake_loss:.6f}",
     )
+    best_soft_commitment_label = (
+        "  Best sum position-wise soft commitment MSE/dim:"
+        if settings.codebook_structure == "spatial"
+        else "  Best validation soft commitment MSE/dim:"
+    )
     print(
-        "  Best validation soft commitment:",
+        best_soft_commitment_label,
         f"{state.best_validation_soft_commitment_mse_per_dimension:.6f}",
     )
     print("  Best soft-commitment epoch:", state.best_soft_commitment_epoch)
     print(
-        "  Best validation reconstruction NLL:",
+        "  Best validation reconstruction NLL (nats/image):",
         f"{state.best_validation_reconstruction_nll:.6f}",
     )
     print(
@@ -527,8 +532,17 @@ def run_experiment(
         f"{final_validation.validation_wake_loss:.6f}",
     )
     print(
-        "  Final reconstruction NLL:",
+        "  Final reconstruction NLL (nats/image):",
         f"{final_validation.reconstruction_nll:.6f}",
+    )
+    final_soft_commitment_label = (
+        "  Final sum position-wise soft commitment MSE/dim:"
+        if settings.codebook_structure == "spatial"
+        else "  Final validation soft commitment MSE/dim:"
+    )
+    print(
+        final_soft_commitment_label,
+        f"{final_validation.recognition_soft_commitment_mse_per_dimension:.6f}",
     )
     print(
         "  Final categorical prior NLL:",
