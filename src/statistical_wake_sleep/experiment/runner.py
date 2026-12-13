@@ -185,31 +185,24 @@ def _recover_best_checkpoints(
             state,
         )
 
-    # Recover the best-MI checkpoint if its update was interrupted.
-    if (
-        state.best_mutual_information_epoch == state.start_epoch
-        and not paths.best_mutual_information.is_file()
-    ):
+    # Rewrite a criterion-specific checkpoint whenever the latest epoch
+    # won that criterion. The existing file may be an older best checkpoint
+    # whose replacement was interrupted.
+    if state.best_mutual_information_epoch == state.start_epoch:
         _save_resumable_checkpoint(
             paths.best_mutual_information,
             components,
             state,
         )
 
-    if (
-        state.best_soft_commitment_epoch == state.start_epoch
-        and not paths.best_soft_commitment.is_file()
-    ):
+    if state.best_soft_commitment_epoch == state.start_epoch:
         _save_resumable_checkpoint(
             paths.best_soft_commitment,
             components,
             state,
         )
 
-    if (
-        state.best_reconstruction_nll_epoch == state.start_epoch
-        and not paths.best_reconstruction_nll.is_file()
-    ):
+    if state.best_reconstruction_nll_epoch == state.start_epoch:
         _save_resumable_checkpoint(
             paths.best_reconstruction_nll,
             components,
