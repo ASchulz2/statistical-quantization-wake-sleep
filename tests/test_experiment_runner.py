@@ -89,6 +89,7 @@ def make_validation_metrics(
         codebook_variance_max=1.0,
         mutual_information_x_k_nats=0.2,
         aggregate_posterior_prior_kl_nats=0.01,
+        recognition_soft_commitment_mse_per_dimension=0.15,
     )
 
 
@@ -189,10 +190,14 @@ def test_fresh_run_trains_and_saves_all_best_checkpoints(
     assert result.paths.latest in saved_checkpoints
     assert result.paths.best_wake in saved_checkpoints
     assert result.paths.best_mutual_information in saved_checkpoints
+    assert result.paths.best_soft_commitment in saved_checkpoints
+    assert result.paths.best_reconstruction_nll in saved_checkpoints
 
     assert result.paths.latest.is_file()
     assert result.paths.best_wake.is_file()
     assert result.paths.best_mutual_information.is_file()
+    assert result.paths.best_soft_commitment.is_file()
+    assert result.paths.best_reconstruction_nll.is_file()
     assert result.paths.history.is_file()
 
 
@@ -255,12 +260,16 @@ def test_resume_recovers_interrupted_best_checkpoint_updates(
     assert len(components.trainer.history) == 1
     assert result.state.completed_epochs == 1
 
-    # Simulate interruption after latest.pt was saved but before the
-    # best-Wake and best-MI checkpoint files were written.
+    # Simulate interruption after latest.pt was saved but before the best
+    # criterion-specific checkpoint files were written.
     assert result.paths.best_wake in saved_checkpoints
     assert result.paths.best_mutual_information in saved_checkpoints
+    assert result.paths.best_soft_commitment in saved_checkpoints
+    assert result.paths.best_reconstruction_nll in saved_checkpoints
     assert result.paths.best_wake.is_file()
     assert result.paths.best_mutual_information.is_file()
+    assert result.paths.best_soft_commitment.is_file()
+    assert result.paths.best_reconstruction_nll.is_file()
 
 
 def test_resume_requires_latest_checkpoint(
