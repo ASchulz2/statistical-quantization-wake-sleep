@@ -1084,16 +1084,19 @@ def plot_spatial_prior_map_generations(
     num_images: int = 16,
     columns: int = 4,
     seed: int = 49,
+    standard_deviation_scale: float = 1.0,
     device: torch.device | str | None = None,
     image_shape: tuple[int, ...] = (1, 28, 28),
     checkpoint_label: str = "Model",
 ) -> Path:
-    """Visualize complete PixelCNN-map generations and their decoder means.
+    """Visualize PixelCNN maps, observations, and decoder means.
 
     Each example samples a complete spatial assignment map from PixelCNN,
-    samples each latent vector from its assigned Gaussian component, and
-    draws x from the Bernoulli decoder. The figure shows the assignment map,
-    the generated observation, and p_theta(x | z) for the same latent map.
+    samples its latent vectors with the requested codebook standard-deviation
+    scale, and draws x from the Bernoulli decoder. All three rows therefore
+    describe the same sampled assignment map and latent representation.
+    A scale of 1 reproduces the trained Gaussian codebook distribution; a
+    scale of 0 decodes the component means.
     """
     import matplotlib
 
@@ -1104,6 +1107,7 @@ def plot_spatial_prior_map_generations(
     _validate_spatial_pixelcnn_model(model)
     _validate_positive_integer(num_images, "num_images")
     _validate_positive_integer(columns, "columns")
+    _validate_standard_deviation_scale(standard_deviation_scale)
 
     if isinstance(seed, bool) or not isinstance(seed, int) or seed < 0:
         raise ValueError("seed must be a nonnegative integer.")
@@ -1120,12 +1124,18 @@ def plot_spatial_prior_map_generations(
     try:
         model.eval()
         with torch.no_grad():
-            component_maps, latent_vectors, observations = model.sample_prior(
+            component_maps, latent_vectors = _sample_scaled_prior_latents(
+                model,
                 num_images,
+                standard_deviation_scale,
                 generator=generator,
             )
             probabilities = (
                 model.generative.decoder.distribution(latent_vectors).probs
+            )
+            observations = torch.bernoulli(
+                probabilities,
+                generator=generator,
             )
     finally:
         model.train(was_training)
@@ -1184,7 +1194,8 @@ def plot_spatial_prior_map_generations(
         figure,
         f"Spatial prior-map generations – {checkpoint_label}\n"
         f"k ~ p_psi(k), z_l ~ N(mu_{{k_l}}, Sigma_{{k_l}}), "
-        f"x ~ p_theta(x | z); seed: {seed}",
+        f"x ~ p_theta(x | z); std scale: {standard_deviation_scale:g}; "
+        f"seed: {seed}",
     )
     return _save_figure(figure, output_path)
 
