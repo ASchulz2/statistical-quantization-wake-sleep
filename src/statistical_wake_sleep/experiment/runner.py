@@ -175,9 +175,9 @@ def _recover_best_checkpoints(
     if state.start_epoch <= 0:
         return
 
-    # latest.pt is written before the corresponding best checkpoint.
-    # A process interruption between those writes must not lose the
-    # latest epoch when it is also the best epoch.
+    # latest.pt is written before the criterion-specific best checkpoints.
+    # A process interruption between those writes must not lose a best
+    # checkpoint when the latest epoch also wins that criterion.
     if state.best_epoch == state.start_epoch:
         _save_resumable_checkpoint(
             paths.best_wake,
@@ -419,8 +419,8 @@ def run_experiment(
         )
         state.start_epoch = training_metrics.epoch
 
-        # Save latest first. If the process is interrupted afterward,
-        # resume can reconstruct either best checkpoint when necessary.
+        # Save latest first. If interrupted afterward, resume can recover
+        # any criterion-specific best checkpoint updated in this epoch.
         _save_resumable_checkpoint(
             paths.latest,
             components,
