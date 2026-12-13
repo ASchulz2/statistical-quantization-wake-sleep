@@ -82,6 +82,8 @@ def _validate_resume_configuration(
     # Defaults for fields introduced after older checkpoints were created.
     saved_config.setdefault("codebook_structure", "global")
     saved_config.setdefault("num_latent_positions", 1)
+    saved_config.setdefault("prior_hidden_channels", 32)
+    saved_config.setdefault("prior_layers", 5)
     saved_config.setdefault("initialization", "random")
     saved_config.setdefault("wake_codebook_estimator", "sampled")
     saved_config.setdefault("codebook_update", "gradient")
@@ -108,6 +110,8 @@ def _validate_resume_configuration(
     current_config = dict(current_experiment_config)
     current_config.setdefault("codebook_structure", "global")
     current_config.setdefault("num_latent_positions", 1)
+    current_config.setdefault("prior_hidden_channels", 32)
+    current_config.setdefault("prior_layers", 5)
 
     if saved_config != current_config:
         missing = object()
@@ -249,6 +253,10 @@ def _print_experiment_configuration(
     print("  Learning rate:      ", settings.learning_rate)
     print("  Random seed:        ", settings.seed)
     print("  Categorical prior:  ", options.categorical_prior)
+    if options.categorical_prior == "pixelcnn":
+        print("  PixelCNN channels:  ", settings.prior_hidden_channels)
+        print("  PixelCNN B layers:  ", settings.prior_layers)
+        print("  Raster order:        row-major")
     print("  Initialization:     ", options.initialization)
     print("  Wake codebook estimator:", options.wake_codebook_estimator)
     print("  Codebook update:    ", options.codebook_update)
@@ -366,6 +374,8 @@ def run_experiment(
         print_epoch_metrics(
             training_metrics,
             validation_metrics,
+            categorical_prior=options.categorical_prior,
+            codebook_structure=settings.codebook_structure,
         )
 
         is_best_wake, is_best_mutual_information = (
@@ -432,7 +442,10 @@ def run_experiment(
         **state.validation_history[-1]
     )
 
-    print_component_diagnostics(final_validation)
+    print_component_diagnostics(
+        final_validation,
+        categorical_prior=options.categorical_prior,
+    )
 
     codebook_variances = components.model.generative.codebook.variances
 
@@ -453,6 +466,10 @@ def run_experiment(
         f"{final_validation.reconstruction_nll:.6f}",
     )
     print(
+        "  Final categorical prior NLL:",
+        f"{final_validation.categorical_prior_nll:.6f} nats/map",
+    )
+    print(
         "  Final aggregate posterior perplexity:",
         f"{final_validation.aggregate_posterior_perplexity:.2f}",
     )
@@ -471,8 +488,13 @@ def run_experiment(
         "  Best validation MI epoch:",
         state.best_mutual_information_epoch,
     )
+    best_information_label = (
+        "  Best sum of position-wise MI:"
+        if settings.codebook_structure == "spatial"
+        else "  Best validation MI:"
+    )
     print(
-        "  Best validation MI:",
+        best_information_label,
         f"{state.best_validation_mutual_information:.6f} nats",
     )
 

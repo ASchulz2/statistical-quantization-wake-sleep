@@ -16,9 +16,13 @@ def categorical_mutual_information(
     *,
     posterior_parameters: PosteriorParameters | None = None,
 ) -> Tensor:
-    """Estimate I_q(X; K) for a minibatch of real observations.
+    """Estimate categorical information from recognition probabilities.
 
-    The estimate is based on recognition probabilities q_phi(k | x).
+    For a global code, this is I_q(X; K). For a spatial code, it is the sum
+    of the 49 position-wise marginal informations I_q(X; K_l). The latter
+    is a local information reward, not the joint map information when
+    aggregate component assignments are dependent across positions.
+
     Gradients flow only through the recognition model. Precomputed posterior
     parameters may be supplied to share one recognition forward pass across
     multiple objectives.
@@ -29,9 +33,7 @@ def categorical_mutual_information(
         posterior_parameters,
     )
     probabilities = torch.softmax(logits, dim=-1)
-    # For spatial latents, estimate the information independently at each
-    # grid site and average over sites. This keeps the coefficient comparable
-    # to the existing one-global-assignment objective.
+    # Estimate the marginal information independently at each spatial site.
     aggregate_probabilities = probabilities.mean(dim=0)
 
     tiny = torch.finfo(probabilities.dtype).tiny
@@ -44,9 +46,8 @@ def categorical_mutual_information(
     ).sum(dim=-1)
 
     if model.codebook_structure == "spatial":
-        # The spatial prior factorizes over sites. Use the corresponding
-        # additive factorized approximation to I(X; K_1, ..., K_L):
-        # sum_l [H(q_bar_l) - E_x H(q_l | x)].
+        # Preserve the additive position-wise information reward. It is not
+        # the joint map mutual information when the aggregate map is dependent.
         return (
             aggregate_entropy_per_position
             - conditional_entropy_per_position

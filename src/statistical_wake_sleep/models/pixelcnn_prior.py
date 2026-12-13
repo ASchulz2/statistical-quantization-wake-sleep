@@ -1,0 +1,191 @@
+"""Autoregressive convolutional prior over spatial component maps."""
+
+from __future__ import annotations
+
+import torch
+import torch.nn.functional as F
+from torch import Tensor, nn
+
+
+class _MaskedConv2d(nn.Conv2d):
+    """Causal convolution for raster-ordered categorical grids."""
+
+    def __init__(
+        self,
+        in_channels: int,
+        out_channels: int,
+        *,
+        mask_type: str,
+        kernel_size: int = 3,
+    ) -> None:
+        if mask_type not in {"A", "B"}:
+            raise ValueError("mask_type must be 'A' or 'B'.")
+        if kernel_size <= 0 or kernel_size % 2 == 0:
+            raise ValueError("kernel_size must be a positive odd integer.")
+
+        super().__init__(
+            in_channels,
+            out_channels,
+            kernel_size=kernel_size,
+            padding=kernel_size // 2,
+        )
+        mask = torch.ones_like(self.weight)
+        center = kernel_size // 2
+
+        # Raster order: all rows above, then columns to the left.
+        mask[:, :, center + 1 :, :] = 0
+        first_forbidden_column = center if mask_type == "A" else center + 1
+        mask[:, :, center, first_forbidden_column:] = 0
+        self.register_buffer("mask", mask)
+
+    def forward(self, inputs: Tensor) -> Tensor:
+        return F.conv2d(
+            inputs,
+            self.weight * self.mask,
+            self.bias,
+            self.stride,
+            self.padding,
+            self.dilation,
+            self.groups,
+        )
+
+
+class PixelCNNCategoricalPrior(nn.Module):
+    """PixelCNN prior p(k) over a row-major 7 x 7 component map.
+
+    The output at each site depends only on component assignments at
+    preceding raster positions. The joint log probability is therefore
+    evaluated in parallel with teacher forcing, while ancestral sampling
+    proceeds one site at a time.
+    """
+
+    grid_size = 7
+    num_positions = grid_size * grid_size
+
+    def __init__(
+        self,
+        num_components: int,
+        hidden_channels: int = 32,
+        num_layers: int = 5,
+    ) -> None:
+        super().__init__()
+
+        if num_components <= 1:
+            raise ValueError("num_components must be greater than one.")
+        if hidden_channels <= 0:
+            raise ValueError("hidden_channels must be positive.")
+        if num_layers <= 0:
+            raise ValueError("num_layers must be positive.")
+
+        self.num_components = num_components
+        self.hidden_channels = hidden_channels
+        self.num_layers = num_layers
+
+        self.input_conv = _MaskedConv2d(
+            num_components,
+            hidden_channels,
+            mask_type="A",
+        )
+        self.hidden_convs = nn.ModuleList(
+            _MaskedConv2d(
+                hidden_channels,
+                hidden_channels,
+                mask_type="B",
+            )
+            for _ in range(num_layers)
+        )
+        self.output_conv = nn.Conv2d(
+            hidden_channels,
+            num_components,
+            kernel_size=1,
+        )
+
+    def _normalize_indices(self, component_indices: Tensor) -> Tensor:
+        if component_indices.ndim == 2:
+            if component_indices.shape[1] != self.num_positions:
+                raise ValueError(
+                    "Component maps must have shape (batch, 49) or (batch, 7, 7)."
+                )
+            component_indices = component_indices.reshape(
+                -1, self.grid_size, self.grid_size
+            )
+        elif component_indices.ndim != 3 or component_indices.shape[1:] != (
+            self.grid_size,
+            self.grid_size,
+        ):
+            raise ValueError(
+                "Component maps must have shape (batch, 49) or (batch, 7, 7)."
+            )
+
+        if component_indices.shape[0] == 0:
+            raise ValueError("At least one component map is required.")
+        if component_indices.dtype != torch.long:
+            raise TypeError("component_indices must use torch.long.")
+        if torch.any(component_indices < 0) or torch.any(
+            component_indices >= self.num_components
+        ):
+            raise ValueError("Component indices are outside the valid range.")
+
+        return component_indices
+
+    def forward(self, component_indices: Tensor) -> Tensor:
+        """Return logits with shape (batch, 49, num_components)."""
+        indices = self._normalize_indices(component_indices)
+        one_hot = F.one_hot(
+            indices,
+            num_classes=self.num_components,
+        ).permute(0, 3, 1, 2).to(dtype=self.input_conv.weight.dtype)
+
+        hidden = F.silu(self.input_conv(one_hot))
+        for layer in self.hidden_convs:
+            hidden = hidden + F.silu(layer(hidden))
+
+        logits = self.output_conv(hidden)
+        return logits.flatten(start_dim=2).transpose(1, 2)
+
+    def log_prob(self, component_indices: Tensor) -> Tensor:
+        """Evaluate log p(k_1, ..., k_49), returning one value per map."""
+        indices = self._normalize_indices(component_indices).flatten(start_dim=1)
+        log_probabilities = F.log_softmax(self.forward(indices), dim=-1)
+        selected = log_probabilities.gather(
+            dim=-1,
+            index=indices.unsqueeze(-1),
+        ).squeeze(-1)
+        return selected.sum(dim=-1)
+
+    @torch.no_grad()
+    def sample(
+        self,
+        num_samples: int,
+        *,
+        generator: torch.Generator | None = None,
+    ) -> Tensor:
+        """Draw component maps by ancestral raster-order sampling."""
+        if isinstance(num_samples, bool) or not isinstance(num_samples, int):
+            raise TypeError("num_samples must be an integer.")
+        if num_samples < 0:
+            raise ValueError("num_samples must be nonnegative.")
+
+        device = self.input_conv.weight.device
+        if num_samples == 0:
+            return torch.empty(
+                (0, self.num_positions),
+                dtype=torch.long,
+                device=device,
+            )
+
+        indices = torch.zeros(
+            (num_samples, self.num_positions),
+            dtype=torch.long,
+            device=device,
+        )
+        for position in range(self.num_positions):
+            logits = self.forward(indices)
+            probabilities = torch.softmax(logits[:, position, :], dim=-1)
+            indices[:, position] = torch.multinomial(
+                probabilities,
+                num_samples=1,
+                generator=generator,
+            ).squeeze(-1)
+
+        return indices

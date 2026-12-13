@@ -958,3 +958,55 @@ def test_spatial_validation_metrics_count_all_latent_sites():
     assert sum(metrics.aggregate_posterior_probs) == pytest.approx(1.0)
     assert 0.0 <= metrics.mutual_information_x_k_nats
     assert metrics.aggregate_posterior_entropy_nats >= 0.0
+
+
+
+def test_pixelcnn_validation_uses_sampled_prior_marginals(monkeypatch):
+    model = WakeSleepModel(
+        num_components=49,
+        latent_dim=2,
+        observation_dim=784,
+        recognition_architecture="conv",
+        decoder_architecture="conv",
+        codebook_structure="spatial",
+        categorical_prior="pixelcnn",
+        prior_hidden_channels=8,
+        prior_layers=2,
+    )
+
+    def balanced_prior_sample(num_samples, *, generator=None):
+        sample_indices = torch.arange(
+            num_samples,
+            device=model.generative.codebook.means.device,
+        )
+        position_indices = torch.arange(
+            49,
+            device=model.generative.codebook.means.device,
+        )
+        return (sample_indices.unsqueeze(1) + position_indices).remainder(49)
+
+    monkeypatch.setattr(
+        model.generative.spatial_prior,
+        "sample",
+        balanced_prior_sample,
+    )
+    observations = torch.randint(0, 2, (2, 784)).float()
+
+    metrics = evaluate_model(
+        model,
+        [observations],
+        device="cpu",
+        seed=19,
+        num_posterior_samples=1,
+    )
+
+    assert metrics.prior_marginal_estimation_samples == 256
+    assert metrics.categorical_prior_nll > 0.0
+    assert len(metrics.prior_probs) == 49
+    torch.testing.assert_close(
+        torch.tensor(metrics.prior_probs),
+        torch.full((49,), 1.0 / 49),
+        atol=1e-7,
+        rtol=1e-6,
+    )
+    assert metrics.prior_perplexity == pytest.approx(49.0, rel=0.005)

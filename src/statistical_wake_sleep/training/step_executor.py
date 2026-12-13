@@ -39,6 +39,29 @@ class TrainingStepExecutor:
         self.config = config
         self.device = device
 
+        if model.categorical_prior == "pixelcnn":
+            if config.sleep_component_sampling != "standard":
+                raise ValueError(
+                    "The PixelCNN prior requires standard Sleep sampling."
+                )
+            if (
+                config.objective_config.recognition.categorical_prior_kl
+                != 0.0
+            ):
+                raise ValueError(
+                    "The factorized categorical-prior KL is not supported "
+                    "for the PixelCNN prior."
+                )
+            if (
+                config.objective_config.generative_regularizers
+                .categorical_prior_uniform_kl
+                != 0.0
+            ):
+                raise ValueError(
+                    "The factorized prior-uniform KL is not supported "
+                    "for the PixelCNN prior."
+                )
+
         codebook = self.model.generative.codebook
         self.codebook_moment_updater: OnlineCodebookMomentUpdater | None = None
 

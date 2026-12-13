@@ -55,6 +55,11 @@ def _stratified_component_batch(
     probability is B/M and the corresponding Horvitz--Thompson weight is
     M p_pi(k).
     """
+    if model.categorical_prior == "pixelcnn":
+        raise ValueError(
+            "Stratified component sampling is not defined for the PixelCNN prior."
+        )
+
     codebook = model.generative.codebook
     num_components = codebook.num_components
     device = codebook.means.device

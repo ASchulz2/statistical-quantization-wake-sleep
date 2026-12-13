@@ -22,7 +22,7 @@ from statistical_wake_sleep.models.networks import (
 )
 from statistical_wake_sleep.objectives import ObjectiveConfig
 
-CategoricalPrior = Literal["learned", "uniform"]
+CategoricalPrior = Literal["learned", "uniform", "pixelcnn"]
 
 InitializationMode = Literal[
     "random",
@@ -86,10 +86,16 @@ class ExperimentSettings:
     # Kept at the end to preserve the positional order of existing settings.
     decoder_architecture: DecoderArchitecture = "mlp"
     codebook_structure: str = "global"
+    prior_hidden_channels: int = 32
+    prior_layers: int = 5
 
     def __post_init__(self) -> None:
         if self.codebook_structure not in {"global", "spatial"}:
             raise ValueError("codebook_structure must be 'global' or 'spatial'.")
+        for name in ("prior_hidden_channels", "prior_layers"):
+            value = getattr(self, name)
+            if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+                raise ValueError(f"{name} must be a positive integer.")
         if self.codebook_structure == "spatial":
             if self.recognition_architecture != "conv" or self.decoder_architecture != "conv":
                 raise ValueError(
@@ -263,7 +269,7 @@ class ExperimentOptions:
             raise ValueError("epochs must be a positive integer.")
         if self.resume and self.restart:
             raise ValueError("resume and restart are mutually exclusive.")
-        if self.categorical_prior not in {"learned", "uniform"}:
+        if self.categorical_prior not in {"learned", "uniform", "pixelcnn"}:
             raise ValueError("Invalid categorical_prior.")
         if self.initialization not in {
             "random",
@@ -352,6 +358,24 @@ class ExperimentOptions:
             raise TypeError(
                 "objective_config must be an ObjectiveConfig instance."
             )
+        if self.categorical_prior == "pixelcnn":
+            if self.sleep_component_sampling != "standard":
+                raise ValueError(
+                    "The PixelCNN prior currently requires standard Sleep sampling."
+                )
+            if self.objective_config.recognition.categorical_prior_kl != 0.0:
+                raise ValueError(
+                    "The categorical-prior KL regularizer is not supported "
+                    "for the PixelCNN prior."
+                )
+            if (
+                self.objective_config.generative_regularizers
+                .categorical_prior_uniform_kl != 0.0
+            ):
+                raise ValueError(
+                    "The factorized prior-uniform KL regularizer is not "
+                    "supported for the PixelCNN prior."
+                )
         configured_mi_weight = (
             self.objective_config.recognition.mutual_information_reward
         )

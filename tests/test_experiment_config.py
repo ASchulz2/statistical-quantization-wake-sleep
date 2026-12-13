@@ -6,6 +6,7 @@ from statistical_wake_sleep.experiment.config import (
     ExperimentSettings,
 )
 from statistical_wake_sleep.objectives import (
+    GenerativeRegularizerWeights,
     ObjectiveConfig,
     RecognitionObjectiveWeights,
 )
@@ -232,4 +233,35 @@ def test_spatial_codebook_requires_matching_convolutional_architectures():
             recognition_architecture="conv",
             decoder_architecture="conv",
             codebook_structure="spatial",
+        )
+
+
+
+def test_pixelcnn_prior_requires_standard_sleep_sampling():
+    with pytest.raises(ValueError, match="standard Sleep sampling"):
+        ExperimentOptions(
+            categorical_prior="pixelcnn",
+            sleep_component_sampling="stratified",
+        )
+
+
+def test_pixelcnn_prior_rejects_factorized_categorical_regularizers():
+    objective = ObjectiveConfig(
+        recognition=RecognitionObjectiveWeights(categorical_prior_kl=0.1),
+    )
+    with pytest.raises(ValueError, match="categorical-prior KL"):
+        ExperimentOptions(
+            categorical_prior="pixelcnn",
+            objective_config=objective,
+        )
+
+    objective = ObjectiveConfig(
+        generative_regularizers=GenerativeRegularizerWeights(
+            categorical_prior_uniform_kl=0.1,
+        ),
+    )
+    with pytest.raises(ValueError, match="prior-uniform KL"):
+        ExperimentOptions(
+            categorical_prior="pixelcnn",
+            objective_config=objective,
         )

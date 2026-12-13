@@ -302,3 +302,30 @@ def test_parse_arguments_accepts_spatial_codebook_configuration() -> None:
     assert config.settings.num_components == 49
     assert config.settings.recognition_architecture == "conv"
     assert config.settings.decoder_architecture == "conv"
+
+
+
+def test_parse_arguments_accepts_spatial_pixelcnn_prior():
+    config = cli.parse_arguments(
+        [
+            "--categorical-prior", "pixelcnn",
+            "--codebook-structure", "spatial",
+            "--num-components", "49",
+            "--recognition-architecture", "conv",
+            "--decoder-architecture", "conv",
+            "--prior-hidden-channels", "24",
+            "--prior-layers", "3",
+            "--mutual-information-weight", "0.5",
+        ]
+    )
+
+    assert config.options.categorical_prior == "pixelcnn"
+    assert config.settings.prior_hidden_channels == 24
+    assert config.settings.prior_layers == 3
+
+
+def test_parse_arguments_rejects_pixelcnn_for_global_codebook():
+    import pytest
+
+    with pytest.raises(SystemExit):
+        cli.parse_arguments(["--categorical-prior", "pixelcnn"])
