@@ -83,6 +83,9 @@ def make_spatial_history():
         hard_used_by_position = []
         recognition_means_by_position = []
         recognition_component_means_by_position = []
+        within_variance_by_position = []
+        between_variance_by_position = []
+        total_variance_by_position = []
 
         for position in range(num_positions):
             posterior_weights = [
@@ -150,6 +153,35 @@ def make_spatial_history():
                 ]
             )
 
+            within_variance_by_position.append(
+                [
+                    [
+                        0.2 + position / 100.0 + component / 1000.0,
+                        0.3 + position / 100.0 + component / 1000.0,
+                    ]
+                    for component in range(num_components)
+                ]
+            )
+            between_variance_by_position.append(
+                [
+                    [
+                        0.1 + position / 200.0 + component / 2000.0,
+                        0.15 + position / 200.0 + component / 2000.0,
+                    ]
+                    for component in range(num_components)
+                ]
+            )
+            total_variance_by_position.append(
+                [
+                    [
+                        within_variance_by_position[-1][component][dimension]
+                        + between_variance_by_position[-1][component][dimension]
+                        for dimension in range(2)
+                    ]
+                    for component in range(num_components)
+                ]
+            )
+
         aggregate_probs = [
             sum(row[component] for row in posterior_by_position)
             / num_positions
@@ -206,6 +238,15 @@ def make_spatial_history():
             ),
             recognition_component_mean_vectors_by_position=(
                 recognition_component_means_by_position
+            ),
+            recognition_within_component_variance_by_position_component=(
+                within_variance_by_position
+            ),
+            recognition_between_observation_variance_by_position_component=(
+                between_variance_by_position
+            ),
+            recognition_total_posterior_variance_by_position_component=(
+                total_variance_by_position
             ),
         )
 
@@ -296,6 +337,7 @@ def test_spatial_history_creates_position_resolved_diagnostic_figures(
         "spatial_position_information_history",
         "spatial_recognition_posterior_mean_maps",
         "spatial_component_conditioned_recognition_means",
+        "spatial_component_conditioned_recognition_variances",
     }
     assert expected_names.issubset(paths)
 
@@ -364,6 +406,76 @@ def test_spatial_history_without_component_conditioned_means_remains_compatible(
     assert "spatial_position_information_history" in paths
     assert "spatial_recognition_posterior_mean_maps" in paths
     assert "spatial_component_conditioned_recognition_means" not in paths
+
+
+def test_spatial_history_rejects_non_rectangular_component_conditioned_variances(
+    tmp_path,
+):
+    history = make_spatial_history()
+    history["epochs"][1]["validation"][
+        "recognition_within_component_variance_by_position_component"
+    ][3][7].pop()
+
+    history_path = tmp_path / "invalid_component_conditioned_variances.json"
+    history_path.write_text(json.dumps(history), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="must be rectangular"):
+        plot_experiment_history(history_path)
+
+
+def test_spatial_history_rejects_inconsistent_total_conditioned_variance(
+    tmp_path,
+):
+    history = make_spatial_history()
+    history["epochs"][1]["validation"][
+        "recognition_total_posterior_variance_by_position_component"
+    ][3][7][0] += 0.2
+
+    history_path = tmp_path / "inconsistent_component_variance.json"
+    history_path.write_text(json.dumps(history), encoding="utf-8")
+
+    with pytest.raises(
+        ValueError,
+        match="total posterior variance must equal",
+    ):
+        plot_experiment_history(history_path)
+
+
+def test_spatial_history_rejects_partial_conditioned_variance_fields(
+    tmp_path,
+):
+    history = make_spatial_history()
+    history["epochs"][1]["validation"].pop(
+        "recognition_total_posterior_variance_by_position_component"
+    )
+
+    history_path = tmp_path / "partial_component_variance.json"
+    history_path.write_text(json.dumps(history), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="variance diagnostics are incomplete"):
+        plot_experiment_history(history_path)
+
+
+def test_spatial_history_without_component_conditioned_variances_remains_compatible(
+    tmp_path,
+):
+    history = make_spatial_history()
+    variance_fields = (
+        "recognition_within_component_variance_by_position_component",
+        "recognition_between_observation_variance_by_position_component",
+        "recognition_total_posterior_variance_by_position_component",
+    )
+    for record in history["epochs"]:
+        for field in variance_fields:
+            record["validation"].pop(field)
+
+    history_path = tmp_path / "legacy_component_variance_history.json"
+    history_path.write_text(json.dumps(history), encoding="utf-8")
+
+    paths = plot_experiment_history(history_path)
+
+    assert "spatial_component_conditioned_recognition_means" in paths
+    assert "spatial_component_conditioned_recognition_variances" not in paths
 
 
 def test_spatial_history_rejects_non_integer_hard_counts(tmp_path):
