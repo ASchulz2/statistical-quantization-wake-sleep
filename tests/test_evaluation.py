@@ -147,7 +147,9 @@ def test_spatial_validation_metrics_preserve_position_resolved_statistics(
     training_mode = model.training
     model.eval()
     with torch.no_grad():
-        logits, posterior_means, _ = model.recognition(observations)
+        logits, posterior_means, posterior_variances = (
+            model.recognition(observations)
+        )
         probabilities_by_position = torch.softmax(
             logits,
             dim=-1,
@@ -158,9 +160,30 @@ def test_spatial_validation_metrics_preserve_position_resolved_statistics(
             49,
             2,
         ).to(dtype=torch.float64)
+        variances_by_position = posterior_variances.reshape(
+            2,
+            49,
+            49,
+            2,
+        ).to(dtype=torch.float64)
+        component_mass = probabilities_by_position.sum(dim=0).unsqueeze(-1)
         expected_component_means = (
             probabilities_by_position.unsqueeze(-1) * means_by_position
-        ).sum(dim=0) / probabilities_by_position.sum(dim=0).unsqueeze(-1)
+        ).sum(dim=0) / component_mass
+        expected_within_variance = (
+            probabilities_by_position.unsqueeze(-1) * variances_by_position
+        ).sum(dim=0) / component_mass
+        expected_between_variance = (
+            (
+                probabilities_by_position.unsqueeze(-1)
+                * means_by_position.square()
+            ).sum(dim=0)
+            / component_mass
+            - expected_component_means.square()
+        ).clamp_min(0.0)
+        expected_total_variance = (
+            expected_within_variance + expected_between_variance
+        )
     model.train(training_mode)
 
     metrics = evaluate_model(
@@ -238,6 +261,33 @@ def test_spatial_validation_metrics_preserve_position_resolved_statistics(
         atol=1e-10,
         rtol=1e-8,
     )
+
+    variance_fields = (
+        "recognition_within_component_variance_by_position_component",
+        "recognition_between_observation_variance_by_position_component",
+        "recognition_total_posterior_variance_by_position_component",
+    )
+    expected_variances = (
+        expected_within_variance,
+        expected_between_variance,
+        expected_total_variance,
+    )
+    for field, expected in zip(
+        variance_fields,
+        expected_variances,
+        strict=True,
+    ):
+        actual = torch.tensor(
+            getattr(metrics, field),
+            dtype=torch.float64,
+        )
+        assert actual.shape == (49, 49, 2)
+        torch.testing.assert_close(
+            actual,
+            expected,
+            atol=1e-10,
+            rtol=1e-8,
+        )
 
     assert sum(
         metrics.mutual_information_by_position_nats
