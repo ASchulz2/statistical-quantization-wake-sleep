@@ -7,6 +7,7 @@ from statistical_wake_sleep.models import WakeSleepModel
 from statistical_wake_sleep.objectives import (
     expected_codebook_log_prob,
     rao_blackwellized_wake_objective,
+    wake_objective_terms,
 )
 
 
@@ -34,6 +35,62 @@ def make_posterior_statistics(batch_size: int = 5):
     )
 
     return responsibilities, means, variances
+
+
+def test_posterior_wake_estimator_matches_analytic_alias():
+    model = make_model()
+    observations = torch.randint(0, 2, (5, 12)).float()
+
+    analytic = wake_objective_terms(
+        model,
+        observations,
+        generator=torch.Generator().manual_seed(789),
+        codebook_estimator="analytic",
+    )
+    posterior = wake_objective_terms(
+        model,
+        observations,
+        generator=torch.Generator().manual_seed(789),
+        codebook_estimator="posterior",
+    )
+
+    torch.testing.assert_close(posterior.decoder_nll, analytic.decoder_nll)
+    torch.testing.assert_close(
+        posterior.categorical_prior_nll,
+        analytic.categorical_prior_nll,
+    )
+    torch.testing.assert_close(posterior.codebook_nll, analytic.codebook_nll)
+
+
+def test_expected_codebook_log_prob_supports_spatial_assignments():
+    model = make_model()
+    batch_size, num_positions = 3, 7
+    generator = torch.Generator().manual_seed(321)
+    responsibilities = torch.softmax(
+        torch.randn(batch_size, num_positions, 4, generator=generator),
+        dim=-1,
+    )
+    means = torch.randn(
+        batch_size, num_positions, 4, 2, generator=generator
+    )
+    variances = (
+        torch.rand(batch_size, num_positions, 4, 2, generator=generator)
+        + 0.2
+    )
+
+    expected_log_prob = expected_codebook_log_prob(
+        model.generative.codebook,
+        responsibilities,
+        means,
+        variances,
+    )
+
+    assert expected_log_prob.shape == (batch_size, num_positions)
+    assert torch.isfinite(expected_log_prob).all()
+
+    (-expected_log_prob.sum()).backward()
+    assert model.generative.codebook.means.grad is not None
+    assert model.generative.codebook.raw_variances.grad is not None
 
 
 def test_expected_codebook_log_prob_matches_manual_calculation():

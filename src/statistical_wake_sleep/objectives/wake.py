@@ -11,7 +11,9 @@ from torch import Tensor
 from statistical_wake_sleep.models import WakeSleepModel
 from statistical_wake_sleep.models.codebook import StatisticalCodebook
 
-WakeCodebookEstimator = Literal["sampled", "analytic", "disabled"]
+WakeCodebookEstimator = Literal[
+    "sampled", "posterior", "analytic", "disabled"
+]
 
 
 @dataclass(frozen=True, slots=True)
@@ -41,8 +43,8 @@ def expected_codebook_log_prob(
     """Compute E_q(k,z|x)[log p_eta(z|k)] for each observation.
 
     Recognition statistics are treated as fixed targets. The returned
-    tensor has shape (batch_size,), and gradients flow only through the
-    generative codebook parameters.
+    tensor has one value per leading assignment position. Gradients flow
+    only through the generative codebook parameters.
     """
     if responsibilities.ndim < 2:
         raise ValueError("responsibilities must have shape (B, ..., M).")
@@ -147,15 +149,22 @@ def wake_objective_terms(
 
     The codebook contribution can be:
         sampled:  Evaluate log p_eta(z | k) at the sampled latent.
-        analytic: Take its exact expectation under q_phi(k, z | x).
+        posterior: Take its exact expectation under q_phi(k, z | x).
+        analytic: Backward-compatible alias for posterior.
         disabled: Exclude the Gaussian codebook contribution.
 
     Recognition statistics and samples are detached from the recognition
     model. Gradients therefore flow only through generative parameters.
     """
-    if codebook_estimator not in {"sampled", "analytic", "disabled"}:
+    if codebook_estimator not in {
+        "sampled",
+        "posterior",
+        "analytic",
+        "disabled",
+    }:
         raise ValueError(
-            "codebook_estimator must be 'sampled', 'analytic', or 'disabled'."
+            "codebook_estimator must be 'sampled', 'posterior', "
+            "'analytic', or 'disabled'."
         )
 
     with torch.no_grad():
@@ -175,7 +184,7 @@ def wake_objective_terms(
 
         responsibilities = (
             torch.softmax(logits, dim=-1)
-            if codebook_estimator == "analytic"
+            if codebook_estimator in {"posterior", "analytic"}
             else None
         )
 
@@ -196,7 +205,7 @@ def wake_objective_terms(
             log_codebook = log_codebook.sum(dim=-1)
         codebook_nll = -log_codebook.mean()
 
-    elif codebook_estimator == "analytic":
+    elif codebook_estimator in {"posterior", "analytic"}:
         assert responsibilities is not None
 
         expected_log_codebook = expected_codebook_log_prob(

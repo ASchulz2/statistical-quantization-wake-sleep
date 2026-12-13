@@ -67,6 +67,12 @@ def test_invalid_experiment_options(kwargs):
         ExperimentOptions(**kwargs)
 
 
+def test_posterior_estimator_is_valid():
+    options = ExperimentOptions(wake_codebook_estimator="posterior")
+
+    assert options.wake_codebook_estimator == "posterior"
+
+
 def test_online_moments_configuration_is_valid():
     options = ExperimentOptions(
         codebook_update="online-moments",

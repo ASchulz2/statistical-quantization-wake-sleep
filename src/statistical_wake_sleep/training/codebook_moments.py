@@ -76,8 +76,10 @@ class OnlineCodebookMomentUpdater:
         """Update the codebook from one recognition-posterior mini-batch.
 
         responsibilities has shape (B, ..., M); posterior means and variances
-        have shape (B, ..., M, d). Any additional assignment axes, such as a
-        spatial grid, are flattened before computing component sufficient
+        have shape (B, ..., M, d). For recognition-posterior updates,
+        responsibilities are the full soft probabilities q_phi(k | x), not
+        sampled or argmax assignments. Any additional assignment axes, such
+        as a spatial grid, are flattened before computing component sufficient
         statistics. Returns a Boolean mask of updated components.
         """
         if responsibilities.ndim < 2:
