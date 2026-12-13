@@ -11,13 +11,15 @@ from statistical_wake_sleep.experiment.state import ExperimentState
 def make_validation_metrics(
     wake_loss: float = 10.0,
     mutual_information: float = 1.0,
+    reconstruction_nll: float = 8.0,
+    soft_commitment: float = 0.1,
 ) -> ValidationMetrics:
     return ValidationMetrics(
         num_samples=100,
         num_batches=1,
         posterior_samples_per_observation=2,
         validation_wake_loss=wake_loss,
-        reconstruction_nll=8.0,
+        reconstruction_nll=reconstruction_nll,
         mean_posterior_entropy_nats=0.5,
         aggregate_posterior_entropy_nats=1.5,
         aggregate_posterior_perplexity=1.5,
@@ -33,6 +35,7 @@ def make_validation_metrics(
         codebook_variance_max=2.0,
         mutual_information_x_k_nats=mutual_information,
         aggregate_posterior_prior_kl_nats=0.1,
+        recognition_soft_commitment_mse_per_dimension=soft_commitment,
     )
 
 
@@ -42,33 +45,54 @@ def test_new_experiment_state_has_empty_history():
     assert state.completed_epochs == 0
     assert state.best_epoch == 0
     assert state.best_mutual_information_epoch == 0
+    assert state.best_soft_commitment_epoch == 0
+    assert state.best_reconstruction_nll_epoch == 0
     assert state.best_validation_wake_loss == math.inf
+    assert (
+        state.best_validation_soft_commitment_mse_per_dimension
+        == math.inf
+    )
+    assert state.best_validation_reconstruction_nll == math.inf
     assert state.best_validation_mutual_information == -math.inf
 
 
-def test_record_validation_updates_both_best_criteria():
+def test_record_validation_updates_all_independent_best_criteria():
     state = ExperimentState()
 
     assert state.record_validation(
-        make_validation_metrics(10.0, 1.0),
+        make_validation_metrics(
+            10.0, 1.0, reconstruction_nll=8.0, soft_commitment=0.4
+        ),
         epoch=1,
-    ) == (True, True)
+    ) == (True, True, True, True)
 
     assert state.record_validation(
-        make_validation_metrics(9.0, 0.8),
+        make_validation_metrics(
+            9.0, 0.8, reconstruction_nll=8.5, soft_commitment=0.3
+        ),
         epoch=2,
-    ) == (True, False)
+    ) == (True, False, True, False)
 
     assert state.record_validation(
-        make_validation_metrics(11.0, 1.2),
+        make_validation_metrics(
+            11.0, 1.2, reconstruction_nll=7.0, soft_commitment=0.35
+        ),
         epoch=3,
-    ) == (False, True)
+    ) == (False, True, False, True)
 
     assert state.best_epoch == 2
     assert state.best_validation_wake_loss == 9.0
 
     assert state.best_mutual_information_epoch == 3
     assert state.best_validation_mutual_information == 1.2
+
+    assert state.best_soft_commitment_epoch == 2
+    assert (
+        state.best_validation_soft_commitment_mse_per_dimension == 0.3
+    )
+
+    assert state.best_reconstruction_nll_epoch == 3
+    assert state.best_validation_reconstruction_nll == 7.0
     assert state.completed_epochs == 3
 
 
@@ -107,8 +131,21 @@ def test_checkpoint_metadata_round_trip():
     assert restored.best_mutual_information_epoch == (
         original.best_mutual_information_epoch
     )
+    assert restored.best_soft_commitment_epoch == (
+        original.best_soft_commitment_epoch
+    )
+    assert restored.best_reconstruction_nll_epoch == (
+        original.best_reconstruction_nll_epoch
+    )
     assert restored.best_validation_wake_loss == (
         original.best_validation_wake_loss
+    )
+    assert (
+        restored.best_validation_soft_commitment_mse_per_dimension
+        == original.best_validation_soft_commitment_mse_per_dimension
+    )
+    assert restored.best_validation_reconstruction_nll == (
+        original.best_validation_reconstruction_nll
     )
     assert restored.best_validation_mutual_information == (
         original.best_validation_mutual_information
@@ -121,10 +158,24 @@ def test_checkpoint_state_recovers_best_mi_for_older_metadata():
         {
             "validation_history": [
                 {
-                    **asdict(make_validation_metrics(10.0, 0.8))
+                    **asdict(
+                        make_validation_metrics(
+                            10.0,
+                            0.8,
+                            reconstruction_nll=8.5,
+                            soft_commitment=0.4,
+                        )
+                    )
                 },
                 {
-                    **asdict(make_validation_metrics(9.0, 1.3))
+                    **asdict(
+                        make_validation_metrics(
+                            9.0,
+                            1.3,
+                            reconstruction_nll=8.1,
+                            soft_commitment=0.2,
+                        )
+                    )
                 },
             ],
             "best_validation_wake_loss": 9.0,
@@ -135,6 +186,49 @@ def test_checkpoint_state_recovers_best_mi_for_older_metadata():
 
     assert state.best_mutual_information_epoch == 2
     assert state.best_validation_mutual_information == 1.3
+    assert state.best_soft_commitment_epoch == 2
+    assert (
+        state.best_validation_soft_commitment_mse_per_dimension == 0.2
+    )
+    assert state.best_reconstruction_nll_epoch == 2
+    assert state.best_validation_reconstruction_nll == 8.1
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "error", "match"),
+    [
+        (
+            "recognition_soft_commitment_mse_per_dimension",
+            None,
+            ValueError,
+            "soft commitment is unavailable",
+        ),
+        (
+            "recognition_soft_commitment_mse_per_dimension",
+            float("nan"),
+            FloatingPointError,
+            "soft commitment is not finite",
+        ),
+        (
+            "reconstruction_nll",
+            float("inf"),
+            FloatingPointError,
+            "reconstruction NLL is not finite",
+        ),
+    ],
+)
+def test_record_validation_rejects_invalid_selection_metrics(
+    field,
+    value,
+    error,
+    match,
+):
+    from dataclasses import replace
+
+    metrics = replace(make_validation_metrics(), **{field: value})
+
+    with pytest.raises(error, match=match):
+        ExperimentState().record_validation(metrics, epoch=1)
 
 
 def test_checkpoint_state_rejects_mismatched_history_length():
