@@ -144,6 +144,25 @@ def test_spatial_validation_metrics_preserve_position_resolved_statistics(
         lambda num_samples, generator=None: prior_maps[:num_samples],
     )
 
+    training_mode = model.training
+    model.eval()
+    with torch.no_grad():
+        logits, posterior_means, _ = model.recognition(observations)
+        probabilities_by_position = torch.softmax(
+            logits,
+            dim=-1,
+        ).reshape(2, 49, 49).to(dtype=torch.float64)
+        means_by_position = posterior_means.reshape(
+            2,
+            49,
+            49,
+            2,
+        ).to(dtype=torch.float64)
+        expected_component_means = (
+            probabilities_by_position.unsqueeze(-1) * means_by_position
+        ).sum(dim=0) / probabilities_by_position.sum(dim=0).unsqueeze(-1)
+    model.train(training_mode)
+
     metrics = evaluate_model(
         model,
         [observations],
@@ -206,6 +225,18 @@ def test_spatial_validation_metrics_preserve_position_resolved_statistics(
     assert all(
         len(vector) == 2
         for vector in metrics.recognition_posterior_mean_vectors_by_position
+    )
+
+    component_means_by_position = torch.tensor(
+        metrics.recognition_component_mean_vectors_by_position,
+        dtype=torch.float64,
+    )
+    assert component_means_by_position.shape == (49, 49, 2)
+    torch.testing.assert_close(
+        component_means_by_position,
+        expected_component_means,
+        atol=1e-10,
+        rtol=1e-8,
     )
 
     assert sum(

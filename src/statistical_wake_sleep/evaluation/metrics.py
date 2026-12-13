@@ -140,6 +140,11 @@ class ValidationMetrics:
         tuple[float, ...], ...
     ] = ()
 
+    # Component-conditioned recognition means [position, component, latent_dim].
+    recognition_component_mean_vectors_by_position: tuple[
+        tuple[tuple[float, ...], ...], ...
+    ] = ()
+
     def __post_init__(self) -> None:
         """Derive information metrics when loading older validation histories."""
         if self.mutual_information_x_k_nats is None:
@@ -369,6 +374,15 @@ def evaluate_model(
         device=evaluation_device,
         dtype=torch.float64,
     )
+    # Accumulate q(k | x, position) times the recognition mean for each
+    # position/component pair before dividing by its total posterior mass.
+    posterior_mean_sum_by_position_component = torch.zeros(
+        model.num_latent_positions,
+        num_components,
+        latent_dim,
+        device=evaluation_device,
+        dtype=torch.float64,
+    )
 
     hard_component_counts = torch.zeros(
         num_components,
@@ -444,6 +458,10 @@ def evaluate_model(
                     probabilities_by_position.unsqueeze(-1)
                     * means_by_position
                 ).sum(dim=2).sum(dim=0)
+                posterior_mean_sum_by_position_component += (
+                    probabilities_by_position.unsqueeze(-1)
+                    * means_by_position
+                ).sum(dim=0)
 
                 means = means_by_position.reshape(
                     -1, num_components, latent_dim
@@ -820,6 +838,18 @@ def evaluate_model(
         hard_component_counts_by_position > 0
     ).sum(dim=-1)
 
+    position_component_mass = (
+        posterior_probability_sum_by_position.unsqueeze(-1)
+    )
+    recognition_component_means_by_position = torch.where(
+        position_component_mass > 0.0,
+        posterior_mean_sum_by_position_component
+        / position_component_mass.clamp_min(
+            torch.finfo(torch.float64).tiny
+        ),
+        torch.zeros_like(posterior_mean_sum_by_position_component),
+    )
+
     codebook_variances = codebook.variances.detach()
 
     total_posterior_samples = (
@@ -902,6 +932,15 @@ def evaluate_model(
             tuple(float(value) for value in row)
             for row in (
                 posterior_mean_sum_by_position / num_samples
+            ).cpu().tolist()
+        ),
+        recognition_component_mean_vectors_by_position=tuple(
+            tuple(
+                tuple(float(value) for value in component_vector)
+                for component_vector in position_vectors
+            )
+            for position_vectors in (
+                recognition_component_means_by_position
             ).cpu().tolist()
         ),
         codebook_variance_min=codebook_variances.min().item(),

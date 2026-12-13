@@ -104,6 +104,73 @@ def _numeric_matrix(
     return result
 
 
+def _numeric_tensor3(
+    record: dict,
+    key: str,
+    context: str,
+) -> list[list[list[float]]]:
+    """Read and validate a nonempty rectangular numeric 3D array."""
+    values = record.get(key)
+
+    if not isinstance(values, (list, tuple)) or not values:
+        raise ValueError(
+            f"'{key}' in {context} must be a nonempty 3D array."
+        )
+
+    result: list[list[list[float]]] = []
+    component_count = None
+    latent_dim = None
+
+    for position_values in values:
+        if not isinstance(position_values, (list, tuple)) or not position_values:
+            raise ValueError(
+                f"'{key}' in {context} must contain nonempty position slices."
+            )
+
+        numeric_components = []
+        for component_values in position_values:
+            if not isinstance(component_values, (list, tuple)) or not component_values:
+                raise ValueError(
+                    f"'{key}' in {context} must contain nonempty latent vectors."
+                )
+
+            numeric_vector = []
+            for value in component_values:
+                try:
+                    number = float(value)
+                except (TypeError, ValueError) as error:
+                    raise ValueError(
+                        f"'{key}' in {context} contains a nonnumeric value."
+                    ) from error
+
+                if not math.isfinite(number):
+                    raise ValueError(
+                        f"'{key}' in {context} contains a non-finite value."
+                    )
+
+                numeric_vector.append(number)
+
+            if latent_dim is None:
+                latent_dim = len(numeric_vector)
+            elif len(numeric_vector) != latent_dim:
+                raise ValueError(
+                    f"'{key}' in {context} must be rectangular."
+                )
+
+            numeric_components.append(numeric_vector)
+
+        if component_count is None:
+            component_count = len(numeric_components)
+        elif len(numeric_components) != component_count:
+            raise ValueError(
+                f"'{key}' in {context} must be rectangular."
+            )
+
+        result.append(numeric_components)
+
+    return result
+
+
 def _load_history(history_path: str | Path) -> dict[str, Any]:
     """Load and validate the persistent experiment history."""
     path = Path(history_path)
@@ -261,6 +328,33 @@ def _load_history(history_path: str | Path) -> dict[str, Any]:
                 "recognition_posterior_mean_vectors_by_position",
                 context,
             )
+            if (
+                "recognition_component_mean_vectors_by_position"
+                in validation
+            ):
+                position_component_means = _numeric_tensor3(
+                    validation,
+                    "recognition_component_mean_vectors_by_position",
+                    context,
+                )
+                if (
+                    len(position_component_means) != len(position_posterior)
+                    or any(
+                        len(position_values) != len(position_posterior[0])
+                        for position_values in position_component_means
+                    )
+                    or any(
+                        len(component_vector) != len(position_means[0])
+                        for position_values in position_component_means
+                        for component_vector in position_values
+                    )
+                ):
+                    raise ValueError(
+                        "Position-resolved component-conditioned recognition "
+                        f"means must have shape [position, component, "
+                        f"latent_dim] consistent with the other diagnostics "
+                        f"in {context}."
+                    )
 
             matrix_shape = (
                 len(position_posterior),
@@ -1777,6 +1871,92 @@ def plot_experiment_history(
                         "best validation-Wake checkpoint, "
                         f"epoch {selected_epoch}"
                     ),
+                )
+            )
+
+    # Position-specific component-conditioned means retain a separate
+    # recognition mean for every site/component pair. Their weighted
+    # aggregation over components is the posterior-expected mean map below.
+    raw_position_component_means = mean_validation.get(
+        "recognition_component_mean_vectors_by_position"
+    )
+    if is_spatial and raw_position_component_means is not None:
+        position_component_means = np.asarray(
+            raw_position_component_means,
+            dtype=np.float64,
+        )
+        if (
+            position_component_means.ndim != 3
+            or position_component_means.shape[0] != 49
+            or position_component_means.shape[1] != num_components
+            or position_component_means.shape[2] == 0
+        ):
+            raise ValueError(
+                "Spatial component-conditioned recognition means must "
+                "have shape (49, num_components, latent_dim)."
+            )
+        if not np.isfinite(position_component_means).all():
+            raise ValueError(
+                "Spatial component-conditioned recognition means must be finite."
+            )
+
+        if position_component_means.shape[2] == 2:
+            position_labels = [
+                f"({position // 7},{position % 7})"
+                for position in range(49)
+            ]
+            figure, axes = plt.subplots(
+                2,
+                1,
+                figsize=(14, 9),
+                sharex=True,
+            )
+            for dimension, axis in enumerate(axes):
+                matrix = position_component_means[:, :, dimension]
+                color_limit = max(
+                    float(np.abs(matrix).max()),
+                    np.finfo(np.float64).eps,
+                )
+                image = axis.imshow(
+                    matrix,
+                    aspect="auto",
+                    interpolation="nearest",
+                    origin="upper",
+                    cmap="coolwarm",
+                    vmin=-color_limit,
+                    vmax=color_limit,
+                )
+                axis.set_ylabel("Position (row, column)")
+                axis.set_title(
+                    "Component-conditioned recognition mean, "
+                    f"latent dimension {dimension + 1}"
+                )
+                axis.set_yticks(
+                    range(49),
+                    labels=position_labels,
+                    fontsize=5,
+                )
+                figure.colorbar(
+                    image,
+                    ax=axis,
+                    label=f"Latent mean (dimension {dimension + 1})",
+                )
+
+            axes[-1].set_xlabel("Component")
+            axes[-1].set_xticks(
+                range(num_components),
+                labels=range(num_components),
+                fontsize=6,
+            )
+            figure.suptitle(
+                "Position-specific component-conditioned recognition means — "
+                f"best validation-Wake epoch {selected_epoch}"
+            )
+            figure.tight_layout()
+            output_files["spatial_component_conditioned_recognition_means"] = (
+                save_figure(
+                    figure,
+                    "spatial_component_conditioned_recognition_means.png",
                 )
             )
 
