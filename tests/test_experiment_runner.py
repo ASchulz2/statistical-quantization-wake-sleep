@@ -221,6 +221,13 @@ def test_resume_recovers_interrupted_best_checkpoint_updates(
     )
     paths.checkpoint_dir.mkdir(parents=True)
     paths.latest.write_text("latest", encoding="utf-8")
+    for best_path in (
+        paths.best_wake,
+        paths.best_mutual_information,
+        paths.best_soft_commitment,
+        paths.best_reconstruction_nll,
+    ):
+        best_path.write_text("stale checkpoint", encoding="utf-8")
 
     previous_state = ExperimentState()
     previous_state.record_validation(validation_metrics, epoch=1)
@@ -270,6 +277,13 @@ def test_resume_recovers_interrupted_best_checkpoint_updates(
     assert result.paths.best_mutual_information.is_file()
     assert result.paths.best_soft_commitment.is_file()
     assert result.paths.best_reconstruction_nll.is_file()
+    for best_path in (
+        result.paths.best_wake,
+        result.paths.best_mutual_information,
+        result.paths.best_soft_commitment,
+        result.paths.best_reconstruction_nll,
+    ):
+        assert best_path.read_text(encoding="utf-8") == "checkpoint"
 
 
 def test_resume_requires_latest_checkpoint(
