@@ -202,6 +202,7 @@ def test_validation_metrics_match_manual_calculation(
 @pytest.mark.parametrize(
     ("estimator", "include_expected_codebook"),
     [
+        ("posterior", True),
         ("analytic", True),
         ("disabled", False),
     ],
