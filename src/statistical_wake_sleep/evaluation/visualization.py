@@ -54,6 +54,56 @@ def _numeric_vector(
     return result
 
 
+def _numeric_matrix(
+    record: dict,
+    key: str,
+    context: str,
+) -> list[list[float]]:
+    """Read and validate a nonempty rectangular numeric matrix."""
+    values = record.get(key)
+
+    if not isinstance(values, (list, tuple)) or not values:
+        raise ValueError(
+            f"'{key}' in {context} must be a nonempty matrix."
+        )
+
+    result: list[list[float]] = []
+    column_count = None
+
+    for row in values:
+        if not isinstance(row, (list, tuple)) or not row:
+            raise ValueError(
+                f"'{key}' in {context} must contain nonempty rows."
+            )
+
+        numeric_row = []
+        for value in row:
+            try:
+                number = float(value)
+            except (TypeError, ValueError) as error:
+                raise ValueError(
+                    f"'{key}' in {context} contains a nonnumeric value."
+                ) from error
+
+            if not math.isfinite(number):
+                raise ValueError(
+                    f"'{key}' in {context} contains a non-finite value."
+                )
+
+            numeric_row.append(number)
+
+        if column_count is None:
+            column_count = len(numeric_row)
+        elif len(numeric_row) != column_count:
+            raise ValueError(
+                f"'{key}' in {context} must be rectangular."
+            )
+
+        result.append(numeric_row)
+
+    return result
+
+
 def _load_history(history_path: str | Path) -> dict[str, Any]:
     """Load and validate the persistent experiment history."""
     path = Path(history_path)
@@ -76,7 +126,37 @@ def _load_history(history_path: str | Path) -> dict[str, Any]:
         raise ValueError("Experiment history contains no epoch records.")
 
     component_count = None
+    position_count = None
+    position_latent_dim = None
     previous_epoch = 0
+    position_fields = (
+        "hard_component_counts_by_position",
+        "aggregate_posterior_probs_by_position",
+        "prior_probs_by_position",
+        "aggregate_posterior_entropy_by_position_nats",
+        "mean_posterior_entropy_by_position_nats",
+        "prior_entropy_by_position_nats",
+        "mutual_information_by_position_nats",
+        "aggregate_posterior_prior_kl_by_position_nats",
+        "hard_components_used_by_position",
+        "recognition_posterior_mean_vectors_by_position",
+    )
+    positionwise_presence = []
+    for record in records:
+        validation = (
+            record.get("validation", {})
+            if isinstance(record, dict)
+            else {}
+        )
+        if not isinstance(validation, dict):
+            validation = {}
+        positionwise_presence.append(
+            all(field in validation for field in position_fields)
+        )
+    # A resumed run may contain legacy epochs without the newer arrays.
+    # Retain backward compatibility and plot position-wise histories only
+    # when every epoch has the complete diagnostic set.
+    has_complete_positionwise_fields = all(positionwise_presence)
 
     for index, record in enumerate(records):
         context = f"epoch record {index}"
@@ -159,6 +239,318 @@ def _load_history(history_path: str | Path) -> dict[str, Any]:
             raise ValueError(
                 f"Prior probabilities do not sum to one in {context}."
             )
+
+        if has_complete_positionwise_fields:
+            position_posterior = _numeric_matrix(
+                validation,
+                "aggregate_posterior_probs_by_position",
+                context,
+            )
+            position_prior = _numeric_matrix(
+                validation,
+                "prior_probs_by_position",
+                context,
+            )
+            position_counts = _numeric_matrix(
+                validation,
+                "hard_component_counts_by_position",
+                context,
+            )
+            position_means = _numeric_matrix(
+                validation,
+                "recognition_posterior_mean_vectors_by_position",
+                context,
+            )
+
+            matrix_shape = (
+                len(position_posterior),
+                len(position_posterior[0]),
+            )
+            if position_count is None:
+                position_count = matrix_shape[0]
+            elif matrix_shape[0] != position_count:
+                raise ValueError(
+                    f"Latent position count changes in {context}."
+                )
+
+            if (
+                len(position_prior) != matrix_shape[0]
+                or len(position_counts) != matrix_shape[0]
+                or len(position_means) != matrix_shape[0]
+                or any(
+                    len(row) != matrix_shape[1]
+                    for matrix in (
+                        position_prior,
+                        position_counts,
+                    )
+                    for row in matrix
+                )
+                or matrix_shape[1] != len(aggregate)
+            ):
+                raise ValueError(
+                    f"Position-resolved component matrix shapes differ "
+                    f"or do not match the component count in {context}."
+                )
+
+            if any(
+                value < 0.0
+                for matrix in (
+                    position_posterior,
+                    position_prior,
+                    position_counts,
+                )
+                for row in matrix
+                for value in row
+            ):
+                raise ValueError(
+                    f"Position-resolved probabilities and counts must be "
+                    f"nonnegative in {context}."
+                )
+
+            num_samples = _finite_number(
+                validation,
+                "num_samples",
+                context,
+            )
+            if num_samples <= 0.0 or not num_samples.is_integer():
+                raise ValueError(
+                    f"num_samples in {context} must be a positive integer."
+                )
+            if any(
+                not value.is_integer()
+                for row in position_counts
+                for value in row
+            ):
+                raise ValueError(
+                    f"Position-wise hard counts must be integers in {context}."
+                )
+
+            for position in range(matrix_shape[0]):
+                if not math.isclose(
+                    sum(position_posterior[position]),
+                    1.0,
+                    rel_tol=1e-4,
+                    abs_tol=1e-4,
+                ):
+                    raise ValueError(
+                        f"Position-wise posterior probabilities do not "
+                        f"sum to one in {context}."
+                    )
+                if not math.isclose(
+                    sum(position_prior[position]),
+                    1.0,
+                    rel_tol=1e-4,
+                    abs_tol=1e-4,
+                ):
+                    raise ValueError(
+                        f"Position-wise prior probabilities do not "
+                        f"sum to one in {context}."
+                    )
+                if not math.isclose(
+                    sum(position_counts[position]),
+                    num_samples,
+                    rel_tol=1e-4,
+                    abs_tol=1e-4,
+                ):
+                    raise ValueError(
+                        f"Position-wise hard counts must sum to num_samples "
+                        f"in {context}."
+                    )
+
+            position_vector_fields = (
+                "aggregate_posterior_entropy_by_position_nats",
+                "mean_posterior_entropy_by_position_nats",
+                "prior_entropy_by_position_nats",
+                "mutual_information_by_position_nats",
+                "aggregate_posterior_prior_kl_by_position_nats",
+                "hard_components_used_by_position",
+            )
+            for field in position_vector_fields:
+                values = _numeric_vector(validation, field, context)
+                if len(values) != matrix_shape[0]:
+                    raise ValueError(
+                        f"'{field}' in {context} must have one value "
+                        "per latent position."
+                    )
+                if any(value < 0.0 for value in values):
+                    raise ValueError(
+                        f"'{field}' in {context} must be nonnegative."
+                    )
+
+            if any(
+                len(row) != len(position_means[0])
+                for row in position_means
+            ):
+                raise ValueError(
+                    f"Position-wise recognition mean vectors must have "
+                    f"a consistent latent dimension in {context}."
+                )
+            if position_latent_dim is None:
+                position_latent_dim = len(position_means[0])
+            elif len(position_means[0]) != position_latent_dim:
+                raise ValueError(
+                    f"Recognition latent dimension changes across "
+                    f"positions in {context}."
+                )
+
+            hard_used = _numeric_vector(
+                validation,
+                "hard_components_used_by_position",
+                context,
+            )
+            expected_hard_used = [
+                float(sum(value > 0.0 for value in row))
+                for row in position_counts
+            ]
+            if any(
+                not value.is_integer()
+                or value < 0.0
+                or value > matrix_shape[1]
+                for value in hard_used
+            ) or any(
+                not math.isclose(actual, expected, abs_tol=0.0)
+                for actual, expected in zip(
+                    hard_used,
+                    expected_hard_used,
+                    strict=True,
+                )
+            ):
+                raise ValueError(
+                    f"Hard component utilization by position is invalid "
+                    f"in {context}."
+                )
+
+            # Position-resolved matrices must reduce to the legacy pooled
+            # component statistics when averaged/summed across sites.
+            pooled_posterior = [
+                sum(row[component] for row in position_posterior)
+                / matrix_shape[0]
+                for component in range(matrix_shape[1])
+            ]
+            pooled_prior = [
+                sum(row[component] for row in position_prior)
+                / matrix_shape[0]
+                for component in range(matrix_shape[1])
+            ]
+            pooled_counts = [
+                sum(row[component] for row in position_counts)
+                for component in range(matrix_shape[1])
+            ]
+            for name, actual_values, expected_values in (
+                ("posterior", aggregate, pooled_posterior),
+                ("prior", prior, pooled_prior),
+                ("hard counts", counts, pooled_counts),
+            ):
+                if any(
+                    not math.isclose(
+                        actual,
+                        expected,
+                        rel_tol=1e-4,
+                        abs_tol=1e-4,
+                    )
+                    for actual, expected in zip(
+                        actual_values,
+                        expected_values,
+                        strict=True,
+                    )
+                ):
+                    raise ValueError(
+                        f"Position-resolved {name} do not reproduce the "
+                        f"pooled values in {context}."
+                    )
+
+            aggregate_entropy_values = _numeric_vector(
+                validation,
+                "aggregate_posterior_entropy_by_position_nats",
+                context,
+            )
+            conditional_entropy_values = _numeric_vector(
+                validation,
+                "mean_posterior_entropy_by_position_nats",
+                context,
+            )
+            prior_entropy_values = _numeric_vector(
+                validation,
+                "prior_entropy_by_position_nats",
+                context,
+            )
+            mutual_information_values = _numeric_vector(
+                validation,
+                "mutual_information_by_position_nats",
+                context,
+            )
+            prior_kl_values = _numeric_vector(
+                validation,
+                "aggregate_posterior_prior_kl_by_position_nats",
+                context,
+            )
+
+            def entropy(probabilities: list[float]) -> float:
+                return -sum(
+                    probability * math.log(probability)
+                    for probability in probabilities
+                    if probability > 0.0
+                )
+
+            for position in range(matrix_shape[0]):
+                expected_aggregate_entropy = entropy(
+                    position_posterior[position]
+                )
+                expected_prior_entropy = entropy(position_prior[position])
+                expected_mutual_information = max(
+                    0.0,
+                    expected_aggregate_entropy
+                    - conditional_entropy_values[position],
+                )
+                expected_prior_kl = 0.0
+                for q_value, p_value in zip(
+                    position_posterior[position],
+                    position_prior[position],
+                    strict=True,
+                ):
+                    if q_value <= 0.0:
+                        continue
+                    if p_value <= 0.0:
+                        raise ValueError(
+                            f"Position-wise prior probability must be "
+                            f"positive wherever posterior mass is positive "
+                            f"in {context}."
+                        )
+                    expected_prior_kl += (
+                        q_value * math.log(q_value / p_value)
+                    )
+                for name, actual, expected in (
+                    (
+                        "aggregate posterior entropy",
+                        aggregate_entropy_values[position],
+                        expected_aggregate_entropy,
+                    ),
+                    (
+                        "prior entropy",
+                        prior_entropy_values[position],
+                        expected_prior_entropy,
+                    ),
+                    (
+                        "marginal mutual information",
+                        mutual_information_values[position],
+                        expected_mutual_information,
+                    ),
+                    (
+                        "posterior-to-prior marginal KL",
+                        prior_kl_values[position],
+                        max(0.0, expected_prior_kl),
+                    ),
+                ):
+                    if not math.isclose(
+                        actual,
+                        expected,
+                        rel_tol=1e-4,
+                        abs_tol=1e-4,
+                    ):
+                        raise ValueError(
+                            f"Position-wise {name} is inconsistent "
+                            f"with its distribution in {context}."
+                        )
 
     return payload
 
@@ -1051,6 +1443,284 @@ def plot_experiment_history(
         "component_usage_heatmaps.png",
     )
 
+    # ---------------------------------------------------------
+    # 10. Position-resolved categorical diagnostics
+    # ---------------------------------------------------------
+    positionwise_fields = (
+        "hard_component_counts_by_position",
+        "aggregate_posterior_probs_by_position",
+        "prior_probs_by_position",
+        "aggregate_posterior_entropy_by_position_nats",
+        "mean_posterior_entropy_by_position_nats",
+        "prior_entropy_by_position_nats",
+        "mutual_information_by_position_nats",
+        "aggregate_posterior_prior_kl_by_position_nats",
+        "hard_components_used_by_position",
+        "recognition_posterior_mean_vectors_by_position",
+    )
+    has_positionwise_diagnostics = is_spatial and all(
+        all(
+            field in record["validation"]
+            for field in positionwise_fields
+        )
+        for record in records
+    )
+
+    if has_positionwise_diagnostics:
+        final_positionwise = records[-1]["validation"]
+        posterior_by_position = np.asarray(
+            final_positionwise["aggregate_posterior_probs_by_position"],
+            dtype=np.float64,
+        )
+        prior_by_position = np.asarray(
+            final_positionwise["prior_probs_by_position"],
+            dtype=np.float64,
+        )
+        hard_counts_by_position = np.asarray(
+            final_positionwise["hard_component_counts_by_position"],
+            dtype=np.float64,
+        )
+
+        expected_shape = (49, num_components)
+        if (
+            posterior_by_position.shape != expected_shape
+            or prior_by_position.shape != expected_shape
+            or hard_counts_by_position.shape != expected_shape
+        ):
+            raise ValueError(
+                "Spatial position-resolved component diagnostics must "
+                f"have shape {expected_shape}."
+            )
+
+        hard_frequencies_by_position = (
+            hard_counts_by_position
+            / hard_counts_by_position.sum(axis=1, keepdims=True)
+        )
+        position_labels = [
+            f"({position // 7},{position % 7})"
+            for position in range(49)
+        ]
+
+        figure, axes = plt.subplots(
+            3,
+            1,
+            figsize=(13, 14),
+            sharex=True,
+        )
+        usage_matrices = (
+            (
+                posterior_by_position,
+                "Aggregate posterior marginal q-bar(k at position)",
+            ),
+            (
+                prior_by_position,
+                (
+                    "Estimated PixelCNN prior marginal p(k at position)"
+                    if is_pixelcnn
+                    else "Categorical prior marginal p(k at position)"
+                ),
+            ),
+            (
+                hard_frequencies_by_position,
+                "Hard assignment frequency by position",
+            ),
+        )
+
+        for axis, (matrix, title) in zip(
+            axes,
+            usage_matrices,
+            strict=True,
+        ):
+            image = axis.imshow(
+                matrix,
+                aspect="auto",
+                interpolation="nearest",
+                origin="upper",
+            )
+            axis.set_ylabel("Position (row, column)")
+            axis.set_title(title)
+            axis.set_yticks(
+                range(49),
+                labels=position_labels,
+                fontsize=6,
+            )
+            figure.colorbar(
+                image,
+                ax=axis,
+                label="Probability / frequency",
+            )
+
+        axes[-1].set_xlabel("Component")
+        axes[-1].set_xticks(range(num_components))
+        figure.suptitle(
+            f"Position-resolved component usage after epoch {epochs[-1]}"
+        )
+        figure.tight_layout()
+
+        output_files["spatial_position_component_usage"] = save_figure(
+            figure,
+            "spatial_position_component_usage.png",
+        )
+
+        position_maps = (
+            (
+                np.asarray(
+                    final_positionwise[
+                        "aggregate_posterior_entropy_by_position_nats"
+                    ],
+                    dtype=np.float64,
+                ),
+                "Aggregate posterior entropy",
+            ),
+            (
+                np.asarray(
+                    final_positionwise[
+                        "mean_posterior_entropy_by_position_nats"
+                    ],
+                    dtype=np.float64,
+                ),
+                "Mean conditional posterior entropy",
+            ),
+            (
+                np.asarray(
+                    final_positionwise[
+                        "mutual_information_by_position_nats"
+                    ],
+                    dtype=np.float64,
+                ),
+                "Marginal mutual information",
+            ),
+            (
+                np.asarray(
+                    final_positionwise[
+                        "aggregate_posterior_prior_kl_by_position_nats"
+                    ],
+                    dtype=np.float64,
+                ),
+                "Posterior-to-prior marginal KL",
+            ),
+            (
+                np.asarray(
+                    final_positionwise["prior_entropy_by_position_nats"],
+                    dtype=np.float64,
+                ),
+                (
+                    "Estimated prior marginal entropy"
+                    if is_pixelcnn
+                    else "Prior marginal entropy"
+                ),
+            ),
+            (
+                np.asarray(
+                    final_positionwise["hard_components_used_by_position"],
+                    dtype=np.float64,
+                ),
+                "Hard components used",
+            ),
+        )
+
+        figure, axes = plt.subplots(2, 3, figsize=(13, 8))
+        for axis, (values, title) in zip(
+            axes.flat,
+            position_maps,
+            strict=True,
+        ):
+            if values.shape != (49,):
+                raise ValueError(
+                    f"{title} must contain one value per spatial position."
+                )
+            image = axis.imshow(
+                values.reshape(7, 7),
+                interpolation="nearest",
+                origin="upper",
+            )
+            axis.set_title(title)
+            axis.set_xlabel("Grid column")
+            axis.set_ylabel("Grid row")
+            axis.set_xticks(range(7))
+            axis.set_yticks(range(7))
+            figure.colorbar(image, ax=axis, shrink=0.82)
+
+        figure.suptitle(
+            f"Position-wise categorical information after epoch {epochs[-1]}"
+        )
+        figure.tight_layout()
+        output_files["spatial_position_information_maps"] = save_figure(
+            figure,
+            "spatial_position_information_maps.png",
+        )
+
+        position_mi_history = np.asarray(
+            [
+                record["validation"]["mutual_information_by_position_nats"]
+                for record in records
+            ],
+            dtype=np.float64,
+        )
+        position_kl_history = np.asarray(
+            [
+                record["validation"][
+                    "aggregate_posterior_prior_kl_by_position_nats"
+                ]
+                for record in records
+            ],
+            dtype=np.float64,
+        )
+
+        figure, axes = plt.subplots(
+            2,
+            1,
+            figsize=(13, 8),
+            sharex=True,
+        )
+        epoch_tick_indices = np.unique(
+            np.linspace(
+                0,
+                len(epochs) - 1,
+                num=min(len(epochs), 10),
+                dtype=int,
+            )
+        )
+        for axis, matrix, title in (
+            (
+                axes[0],
+                position_mi_history,
+                "Marginal mutual information by position",
+            ),
+            (
+                axes[1],
+                position_kl_history,
+                "Posterior-to-prior marginal KL by position",
+            ),
+        ):
+            image = axis.imshow(
+                matrix,
+                aspect="auto",
+                interpolation="nearest",
+                origin="lower",
+            )
+            axis.set_ylabel("Epoch")
+            axis.set_title(title)
+            axis.set_yticks(
+                epoch_tick_indices,
+                labels=[epochs[index] for index in epoch_tick_indices],
+            )
+            figure.colorbar(image, ax=axis, label="Nats")
+
+        axes[-1].set_xlabel("Position (row-major raster order)")
+        axes[-1].set_xticks(
+            range(49),
+            labels=position_labels,
+            rotation=90,
+            fontsize=6,
+        )
+        figure.suptitle("Evolution of position-wise information diagnostics")
+        figure.tight_layout()
+        output_files["spatial_position_information_history"] = save_figure(
+            figure,
+            "spatial_position_information_history.png",
+        )
+
 
     # ---------------------------------------------------------
     # Recognition component-mean geometry at the best-Wake epoch
@@ -1066,6 +1736,7 @@ def plot_experiment_history(
         records[-1],
     )
     mean_validation = best_wake_record["validation"]
+    selected_epoch = int(best_wake_record["training"]["epoch"])
     raw_component_means = mean_validation.get(
         "recognition_component_mean_vectors"
     )
@@ -1096,7 +1767,6 @@ def plot_experiment_history(
             )
 
         if component_means.shape[1] == 2:
-            selected_epoch = int(best_wake_record["training"]["epoch"])
             output_files["recognition_component_means"] = (
                 plot_recognition_component_means(
                     raw_component_means,
@@ -1107,6 +1777,60 @@ def plot_experiment_history(
                         "best validation-Wake checkpoint, "
                         f"epoch {selected_epoch}"
                     ),
+                )
+            )
+
+    # Position-specific posterior means show the average recognition latent
+    # location at each grid site. This is a shared-codebook diagnostic: the
+    # recognition network may produce different means at different positions.
+    raw_position_means = mean_validation.get(
+        "recognition_posterior_mean_vectors_by_position"
+    )
+    if is_spatial and raw_position_means:
+        position_means = np.asarray(
+            raw_position_means,
+            dtype=np.float64,
+        )
+        if (
+            position_means.ndim != 2
+            or position_means.shape[0] != 49
+        ):
+            raise ValueError(
+                "Spatial recognition posterior means must have 49 "
+                "position rows."
+            )
+        if not np.isfinite(position_means).all():
+            raise ValueError(
+                "Spatial recognition posterior means must be finite."
+            )
+
+        if position_means.shape[1] == 2:
+            figure, axes = plt.subplots(1, 2, figsize=(10, 4))
+            for dimension, axis in enumerate(axes):
+                image = axis.imshow(
+                    position_means[:, dimension].reshape(7, 7),
+                    interpolation="nearest",
+                    origin="upper",
+                )
+                axis.set_title(
+                    "Posterior-expected recognition latent mean, "
+                    f"dimension {dimension + 1}"
+                )
+                axis.set_xlabel("Grid column")
+                axis.set_ylabel("Grid row")
+                axis.set_xticks(range(7))
+                axis.set_yticks(range(7))
+                figure.colorbar(image, ax=axis, shrink=0.82)
+
+            figure.suptitle(
+                "Position-specific posterior-expected recognition means — "
+                f"best validation-Wake epoch {selected_epoch}"
+            )
+            figure.tight_layout()
+            output_files["spatial_recognition_posterior_mean_maps"] = (
+                save_figure(
+                    figure,
+                    "spatial_recognition_posterior_mean_maps.png",
                 )
             )
 

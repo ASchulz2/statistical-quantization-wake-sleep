@@ -1,5 +1,6 @@
 
 import json
+import math
 
 import pytest
 
@@ -53,6 +54,149 @@ def make_history():
         "best_validation_wake_loss": 192.0,
         "epochs": epochs,
     }
+
+
+def make_spatial_history():
+    history = make_history()
+    history["experiment_config"].update(
+        {
+            "codebook_structure": "spatial",
+            "categorical_prior": "pixelcnn",
+        }
+    )
+
+    num_components = 49
+    num_positions = 49
+    num_samples = 20
+
+    for epoch, record in enumerate(history["epochs"], start=1):
+        validation = record["validation"]
+
+        posterior_by_position = []
+        prior_by_position = []
+        hard_counts_by_position = []
+        aggregate_entropy_by_position = []
+        mean_entropy_by_position = []
+        prior_entropy_by_position = []
+        mutual_information_by_position = []
+        prior_kl_by_position = []
+        hard_used_by_position = []
+        recognition_means_by_position = []
+
+        for position in range(num_positions):
+            posterior_weights = [
+                1.0 + ((component + position + epoch) % 7)
+                for component in range(num_components)
+            ]
+            posterior_total = sum(posterior_weights)
+            posterior_by_position.append(
+                [value / posterior_total for value in posterior_weights]
+            )
+
+            prior_weights = [
+                2.0 if component == position else 1.0
+                for component in range(num_components)
+            ]
+            prior_total = sum(prior_weights)
+            prior_by_position.append(
+                [value / prior_total for value in prior_weights]
+            )
+
+            hard_counts = [0] * num_components
+            hard_counts[position] = num_samples
+            hard_counts_by_position.append(hard_counts)
+
+            aggregate_entropy = -sum(
+                probability * math.log(probability)
+                for probability in posterior_by_position[-1]
+                if probability > 0.0
+            )
+            mean_entropy = 0.7 + 0.001 * position
+            aggregate_entropy_by_position.append(aggregate_entropy)
+            mean_entropy_by_position.append(mean_entropy)
+            prior_entropy_by_position.append(
+                -sum(
+                    probability * math.log(probability)
+                    for probability in prior_by_position[-1]
+                    if probability > 0.0
+                )
+            )
+            mutual_information_by_position.append(
+                max(0.0, aggregate_entropy - mean_entropy)
+            )
+            prior_kl_by_position.append(
+                sum(
+                    q_value * math.log(q_value / p_value)
+                    for q_value, p_value in zip(
+                        posterior_by_position[-1],
+                        prior_by_position[-1],
+                        strict=True,
+                    )
+                    if q_value > 0.0
+                )
+            )
+            hard_used_by_position.append(1)
+            recognition_means_by_position.append(
+                [position / 49.0, -position / 49.0]
+            )
+
+        aggregate_probs = [
+            sum(row[component] for row in posterior_by_position)
+            / num_positions
+            for component in range(num_components)
+        ]
+        prior_probs = [
+            sum(row[component] for row in prior_by_position)
+            / num_positions
+            for component in range(num_components)
+        ]
+        mean_aggregate_entropy = (
+            sum(aggregate_entropy_by_position) / num_positions
+        )
+        mean_conditional_entropy = (
+            sum(mean_entropy_by_position) / num_positions
+        )
+        mean_prior_entropy = (
+            sum(prior_entropy_by_position) / num_positions
+        )
+        total_mutual_information = sum(mutual_information_by_position)
+        total_prior_kl = sum(prior_kl_by_position)
+
+        validation.update(
+            num_samples=num_samples,
+            hard_components_used=num_components,
+            hard_component_utilization=1.0,
+            hard_component_counts=[num_samples] * num_components,
+            aggregate_posterior_probs=aggregate_probs,
+            prior_probs=prior_probs,
+            aggregate_posterior_entropy_nats=mean_aggregate_entropy,
+            aggregate_posterior_perplexity=math.exp(mean_aggregate_entropy),
+            mean_posterior_entropy_nats=mean_conditional_entropy,
+            mutual_information_x_k_nats=total_mutual_information,
+            aggregate_posterior_prior_kl_nats=total_prior_kl,
+            prior_entropy_nats=mean_prior_entropy,
+            prior_perplexity=math.exp(mean_prior_entropy),
+            hard_component_counts_by_position=hard_counts_by_position,
+            aggregate_posterior_probs_by_position=posterior_by_position,
+            prior_probs_by_position=prior_by_position,
+            aggregate_posterior_entropy_by_position_nats=(
+                aggregate_entropy_by_position
+            ),
+            mean_posterior_entropy_by_position_nats=mean_entropy_by_position,
+            prior_entropy_by_position_nats=prior_entropy_by_position,
+            mutual_information_by_position_nats=(
+                mutual_information_by_position
+            ),
+            aggregate_posterior_prior_kl_by_position_nats=(
+                prior_kl_by_position
+            ),
+            hard_components_used_by_position=hard_used_by_position,
+            recognition_posterior_mean_vectors_by_position=(
+                recognition_means_by_position
+            ),
+        )
+
+    return history
 
 
 def make_history_with_variance_decomposition():
@@ -120,6 +264,90 @@ def test_plot_experiment_history_creates_all_figures(tmp_path):
         assert path.is_file()
         assert path.stat().st_size > 0
         assert path.suffix == ".png"
+
+
+def test_spatial_history_creates_position_resolved_diagnostic_figures(
+    tmp_path,
+):
+    history_path = tmp_path / "spatial_history.json"
+    history_path.write_text(
+        json.dumps(make_spatial_history()),
+        encoding="utf-8",
+    )
+
+    paths = plot_experiment_history(history_path)
+
+    expected_names = {
+        "spatial_position_component_usage",
+        "spatial_position_information_maps",
+        "spatial_position_information_history",
+        "spatial_recognition_posterior_mean_maps",
+    }
+    assert expected_names.issubset(paths)
+
+    for name in expected_names:
+        assert paths[name].is_file()
+        assert paths[name].stat().st_size > 0
+
+
+def test_spatial_history_rejects_non_rectangular_position_matrices(tmp_path):
+    history = make_spatial_history()
+    history["epochs"][1]["validation"]["prior_probs_by_position"][3].pop()
+
+    history_path = tmp_path / "invalid_spatial_history.json"
+    history_path.write_text(json.dumps(history), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="must be rectangular"):
+        plot_experiment_history(history_path)
+
+
+def test_spatial_history_rejects_pooled_marginal_inconsistency(tmp_path):
+    history = make_spatial_history()
+    history["epochs"][1]["validation"]["aggregate_posterior_probs"][0] += 0.01
+    history["epochs"][1]["validation"]["aggregate_posterior_probs"][1] -= 0.01
+
+    history_path = tmp_path / "inconsistent_spatial_history.json"
+    history_path.write_text(json.dumps(history), encoding="utf-8")
+
+    with pytest.raises(
+        ValueError,
+        match="do not reproduce the pooled values",
+    ):
+        plot_experiment_history(history_path)
+
+
+def test_spatial_history_rejects_non_integer_hard_counts(tmp_path):
+    history = make_spatial_history()
+    history["epochs"][0]["validation"][
+        "hard_component_counts_by_position"
+    ][0][0] = 19.5
+    history["epochs"][0]["validation"][
+        "hard_component_counts_by_position"
+    ][0][1] = 0.5
+
+    history_path = tmp_path / "fractional_spatial_counts.json"
+    history_path.write_text(json.dumps(history), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="must be integers"):
+        plot_experiment_history(history_path)
+
+
+def test_mixed_legacy_spatial_history_skips_position_history_plots(
+    tmp_path,
+):
+    history = make_spatial_history()
+    history["epochs"][0]["validation"].pop(
+        "mutual_information_by_position_nats"
+    )
+
+    history_path = tmp_path / "partial_spatial_history.json"
+    history_path.write_text(json.dumps(history), encoding="utf-8")
+
+    paths = plot_experiment_history(history_path)
+
+    assert "spatial_position_component_usage" not in paths
+    assert "spatial_position_information_maps" not in paths
+    assert "spatial_position_information_history" not in paths
 
 
 def test_plot_experiment_history_defaults_to_plots_directory(tmp_path):

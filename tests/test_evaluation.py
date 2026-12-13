@@ -109,6 +109,118 @@ def test_validation_metrics_have_expected_shapes_and_ranges(
         rel=1e-6,
     )
 
+    assert len(metrics.aggregate_posterior_probs_by_position) == 1
+    assert len(metrics.prior_probs_by_position) == 1
+    assert len(metrics.hard_component_counts_by_position) == 1
+    assert sum(metrics.hard_component_counts_by_position[0]) == 5
+    assert sum(metrics.aggregate_posterior_probs_by_position[0]) == pytest.approx(
+        1.0
+    )
+
+
+def test_spatial_validation_metrics_preserve_position_resolved_statistics(
+    monkeypatch,
+):
+    torch.manual_seed(321)
+    model = WakeSleepModel(
+        num_components=49,
+        latent_dim=2,
+        observation_dim=784,
+        recognition_architecture="conv",
+        decoder_architecture="conv",
+        codebook_structure="spatial",
+        categorical_prior="pixelcnn",
+        prior_hidden_channels=8,
+        prior_layers=2,
+    )
+    observations = torch.randint(0, 2, (2, 784)).float()
+
+    # Supply deterministic site-specific prior maps so this test exercises
+    # position-wise marginal accounting without 256 autoregressive samples.
+    prior_maps = torch.arange(49).unsqueeze(0).expand(256, -1).clone()
+    monkeypatch.setattr(
+        model.generative,
+        "sample_component_indices",
+        lambda num_samples, generator=None: prior_maps[:num_samples],
+    )
+
+    metrics = evaluate_model(
+        model,
+        [observations],
+        device="cpu",
+        seed=29,
+    )
+
+    posterior_by_position = torch.tensor(
+        metrics.aggregate_posterior_probs_by_position,
+        dtype=torch.float64,
+    )
+    prior_by_position = torch.tensor(
+        metrics.prior_probs_by_position,
+        dtype=torch.float64,
+    )
+    hard_counts_by_position = torch.tensor(
+        metrics.hard_component_counts_by_position,
+        dtype=torch.long,
+    )
+
+    assert posterior_by_position.shape == (49, 49)
+    assert prior_by_position.shape == (49, 49)
+    assert hard_counts_by_position.shape == (49, 49)
+
+    torch.testing.assert_close(
+        posterior_by_position.sum(dim=-1),
+        torch.ones(49, dtype=torch.float64),
+    )
+    torch.testing.assert_close(
+        prior_by_position.sum(dim=-1),
+        torch.ones(49, dtype=torch.float64),
+    )
+    assert torch.all(hard_counts_by_position.sum(dim=-1) == 2)
+
+    # Marginalizing the position-resolved matrices reproduces the legacy
+    # pooled component diagnostics.
+    torch.testing.assert_close(
+        posterior_by_position.mean(dim=0),
+        torch.tensor(metrics.aggregate_posterior_probs, dtype=torch.float64),
+    )
+    torch.testing.assert_close(
+        prior_by_position.mean(dim=0),
+        torch.tensor(metrics.prior_probs, dtype=torch.float64),
+    )
+    assert tuple(hard_counts_by_position.sum(dim=0).tolist()) == (
+        metrics.hard_component_counts
+    )
+
+    # The deterministic prior map assigns a distinct component to each site.
+    assert prior_by_position[0, 0] > prior_by_position[0, 1]
+    assert prior_by_position[1, 1] > prior_by_position[1, 0]
+
+    assert len(metrics.aggregate_posterior_entropy_by_position_nats) == 49
+    assert len(metrics.mean_posterior_entropy_by_position_nats) == 49
+    assert len(metrics.prior_entropy_by_position_nats) == 49
+    assert len(metrics.mutual_information_by_position_nats) == 49
+    assert len(metrics.aggregate_posterior_prior_kl_by_position_nats) == 49
+    assert len(metrics.hard_components_used_by_position) == 49
+    assert len(metrics.recognition_posterior_mean_vectors_by_position) == 49
+    assert all(
+        len(vector) == 2
+        for vector in metrics.recognition_posterior_mean_vectors_by_position
+    )
+
+    assert sum(
+        metrics.mutual_information_by_position_nats
+    ) == pytest.approx(metrics.mutual_information_x_k_nats)
+    assert sum(
+        metrics.aggregate_posterior_prior_kl_by_position_nats
+    ) == pytest.approx(metrics.aggregate_posterior_prior_kl_nats)
+    assert sum(
+        metrics.aggregate_posterior_entropy_by_position_nats
+    ) / 49 == pytest.approx(metrics.aggregate_posterior_entropy_nats)
+    assert sum(
+        metrics.mean_posterior_entropy_by_position_nats
+    ) / 49 == pytest.approx(metrics.mean_posterior_entropy_nats)
+
 
 def test_validation_metrics_match_manual_calculation(
     model,
