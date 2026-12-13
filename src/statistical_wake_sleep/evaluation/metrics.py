@@ -794,15 +794,20 @@ def evaluate_model(
     # Position-wise marginal mismatch. For PixelCNN these are Monte Carlo
     # estimates of p(k_l), not the joint divergence between map distributions.
     tiny = torch.finfo(torch.float64).tiny
-    aggregate_posterior_prior_kl_by_position = (
+    aggregate_posterior_prior_kl_by_position_raw = (
         aggregate_posterior_by_position
         * (
             aggregate_posterior_by_position.clamp_min(tiny).log()
             - prior_probabilities_by_position.clamp_min(tiny).log()
         )
-    ).sum(dim=-1).clamp_min(0.0)
+    ).sum(dim=-1)
+    aggregate_posterior_prior_kl_by_position = (
+        aggregate_posterior_prior_kl_by_position_raw.clamp_min(0.0)
+    )
+    # Preserve the pre-existing scalar definition: sum marginal KL terms,
+    # then clamp only the final aggregate against round-off.
     aggregate_posterior_prior_kl = (
-        aggregate_posterior_prior_kl_by_position.sum()
+        aggregate_posterior_prior_kl_by_position_raw.sum().clamp_min(0.0)
     )
 
     # -------------------------------------------------------------
