@@ -502,15 +502,23 @@ def _load_history(history_path: str | Path) -> dict[str, Any]:
                     expected_aggregate_entropy
                     - conditional_entropy_values[position],
                 )
-                expected_prior_kl = sum(
-                    q_value * math.log(q_value / p_value)
-                    for q_value, p_value in zip(
-                        position_posterior[position],
-                        position_prior[position],
-                        strict=True,
+                expected_prior_kl = 0.0
+                for q_value, p_value in zip(
+                    position_posterior[position],
+                    position_prior[position],
+                    strict=True,
+                ):
+                    if q_value <= 0.0:
+                        continue
+                    if p_value <= 0.0:
+                        raise ValueError(
+                            f"Position-wise prior probability must be "
+                            f"positive wherever posterior mass is positive "
+                            f"in {context}."
+                        )
+                    expected_prior_kl += (
+                        q_value * math.log(q_value / p_value)
                     )
-                    if q_value > 0.0
-                )
                 for name, actual, expected in (
                     (
                         "aggregate posterior entropy",
@@ -1507,7 +1515,7 @@ def plot_experiment_history(
             (
                 prior_by_position,
                 (
-                    "PixelCNN prior marginal p(k at position)"
+                    "Estimated PixelCNN prior marginal p(k at position)"
                     if is_pixelcnn
                     else "Categorical prior marginal p(k at position)"
                 ),
@@ -1596,7 +1604,11 @@ def plot_experiment_history(
                     final_positionwise["prior_entropy_by_position_nats"],
                     dtype=np.float64,
                 ),
-                "Prior marginal entropy",
+                (
+                    "Estimated prior marginal entropy"
+                    if is_pixelcnn
+                    else "Prior marginal entropy"
+                ),
             ),
             (
                 np.asarray(
@@ -1801,7 +1813,8 @@ def plot_experiment_history(
                     origin="upper",
                 )
                 axis.set_title(
-                    f"Mean recognition latent coordinate {dimension + 1}"
+                    "Posterior-expected recognition latent mean, "
+                    f"dimension {dimension + 1}"
                 )
                 axis.set_xlabel("Grid column")
                 axis.set_ylabel("Grid row")
@@ -1810,7 +1823,7 @@ def plot_experiment_history(
                 figure.colorbar(image, ax=axis, shrink=0.82)
 
             figure.suptitle(
-                "Position-specific recognition posterior means — "
+                "Position-specific posterior-expected recognition means — "
                 f"best validation-Wake epoch {selected_epoch}"
             )
             figure.tight_layout()
