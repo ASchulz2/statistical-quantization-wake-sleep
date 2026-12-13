@@ -17,7 +17,11 @@ def test_default_experiment_paths_preserve_existing_names():
     assert paths.checkpoint_dir == Path("checkpoints/mnist_ws_seed42")
     assert paths.latest.name == "latest.pt"
     assert paths.best_wake.name == "best.pt"
+    assert paths.best_soft_commitment.name == "best_soft_commitment.pt"
+    assert paths.best_reconstruction_nll.name == "best_reconstruction_nll.pt"
     assert paths.history.name == "history.json"
+    assert paths.best_soft_commitment in paths.checkpoint_files
+    assert paths.best_reconstruction_nll in paths.checkpoint_files
 
 
 def test_stage2_experiment_path():
