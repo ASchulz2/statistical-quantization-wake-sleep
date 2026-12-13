@@ -196,6 +196,26 @@ def _recover_best_checkpoints(
             state,
         )
 
+    if (
+        state.best_soft_commitment_epoch == state.start_epoch
+        and not paths.best_soft_commitment.is_file()
+    ):
+        _save_resumable_checkpoint(
+            paths.best_soft_commitment,
+            components,
+            state,
+        )
+
+    if (
+        state.best_reconstruction_nll_epoch == state.start_epoch
+        and not paths.best_reconstruction_nll.is_file()
+    ):
+        _save_resumable_checkpoint(
+            paths.best_reconstruction_nll,
+            components,
+            state,
+        )
+
 
 def _save_history(
     components: ExperimentComponents,
@@ -215,6 +235,16 @@ def _save_history(
         ),
         best_mutual_information_epoch=(
             state.best_mutual_information_epoch
+        ),
+        best_validation_soft_commitment_mse_per_dimension=(
+            state.best_validation_soft_commitment_mse_per_dimension
+        ),
+        best_soft_commitment_epoch=state.best_soft_commitment_epoch,
+        best_validation_reconstruction_nll=(
+            state.best_validation_reconstruction_nll
+        ),
+        best_reconstruction_nll_epoch=(
+            state.best_reconstruction_nll_epoch
         ),
     )
 
@@ -378,11 +408,14 @@ def run_experiment(
             codebook_structure=settings.codebook_structure,
         )
 
-        is_best_wake, is_best_mutual_information = (
-            state.record_validation(
-                validation_metrics,
-                training_metrics.epoch,
-            )
+        (
+            is_best_wake,
+            is_best_mutual_information,
+            is_best_soft_commitment,
+            is_best_reconstruction_nll,
+        ) = state.record_validation(
+            validation_metrics,
+            training_metrics.epoch,
         )
         state.start_epoch = training_metrics.epoch
 
@@ -417,6 +450,32 @@ def run_experiment(
                 f"epoch {state.best_mutual_information_epoch}, "
                 "validation MI "
                 f"{state.best_validation_mutual_information:.6f} nats"
+            )
+
+        if is_best_soft_commitment:
+            _save_resumable_checkpoint(
+                paths.best_soft_commitment,
+                components,
+                state,
+            )
+            print(
+                "\nNew best soft-commitment checkpoint: "
+                f"epoch {state.best_soft_commitment_epoch}, "
+                "validation soft commitment "
+                f"{state.best_validation_soft_commitment_mse_per_dimension:.6f}"
+            )
+
+        if is_best_reconstruction_nll:
+            _save_resumable_checkpoint(
+                paths.best_reconstruction_nll,
+                components,
+                state,
+            )
+            print(
+                "\nNew best reconstruction-NLL checkpoint: "
+                f"epoch {state.best_reconstruction_nll_epoch}, "
+                "validation reconstruction NLL "
+                f"{state.best_validation_reconstruction_nll:.6f}"
             )
 
         _save_history(
@@ -456,6 +515,19 @@ def run_experiment(
     print(
         "  Best validation Wake loss:",
         f"{state.best_validation_wake_loss:.6f}",
+    )
+    print(
+        "  Best validation soft commitment:",
+        f"{state.best_validation_soft_commitment_mse_per_dimension:.6f}",
+    )
+    print("  Best soft-commitment epoch:", state.best_soft_commitment_epoch)
+    print(
+        "  Best validation reconstruction NLL:",
+        f"{state.best_validation_reconstruction_nll:.6f}",
+    )
+    print(
+        "  Best reconstruction-NLL epoch:",
+        state.best_reconstruction_nll_epoch,
     )
     print(
         "  Final validation Wake loss:",
@@ -503,6 +575,8 @@ def run_experiment(
     print("  Best:  ", paths.best_wake)
     print("  History:", paths.history)
     print("  Best mutual information:", paths.best_mutual_information)
+    print("  Best soft commitment:", paths.best_soft_commitment)
+    print("  Best reconstruction NLL:", paths.best_reconstruction_nll)
 
     return ExperimentRun(
         components=components,
