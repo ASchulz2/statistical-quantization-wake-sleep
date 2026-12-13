@@ -14,17 +14,12 @@ from typing import Any
 
 import torch
 
-from statistical_wake_sleep.evaluation import plot_generation_comparison
+from statistical_wake_sleep.evaluation import (
+    plot_generation_comparison,
+    plot_spatial_prior_map_generations,
+)
 from statistical_wake_sleep.experiment.config import ExperimentSettings
 from statistical_wake_sleep.models import WakeSleepModel
-
-DEFAULT_CHECKPOINT = Path(
-    "runs/mnist_ws_seed42_m64_h128_bs256_online_moments_stratified_sleep/"
-    "mnist_ws_seed42_mi_1_codebook_online_bs512_d0p99_mass1_vareps0p0001_"
-    "sleep_stratified_sleepdiag_bs512_d0p99_mass1_netcfg_ee7d51307d/"
-    "best.pt"
-)
-
 
 def _settings_from_checkpoint_config(
     experiment_config: dict[str, Any],
@@ -193,6 +188,79 @@ def _nonnegative_float(value: str) -> float:
     return number
 
 
+def _report_prior_diagnostics(
+    model: WakeSleepModel,
+    settings: ExperimentSettings,
+    *,
+    device: torch.device,
+    seed: int,
+    num_prior_maps: int,
+) -> None:
+    """Report prior probabilities without treating PixelCNN as factorized."""
+    if model.categorical_prior == "pixelcnn":
+        generator = torch.Generator(device=device)
+        generator.manual_seed(seed + 104729)
+        with torch.no_grad():
+            assignments = model.generative.sample_component_indices(
+                num_prior_maps,
+                generator=generator,
+            )
+
+        expected_shape = (num_prior_maps, model.num_latent_positions)
+        if tuple(assignments.shape) != expected_shape:
+            raise RuntimeError(
+                "PixelCNN returned component assignments with shape "
+                f"{tuple(assignments.shape)}, expected {expected_shape}."
+            )
+
+        counts_by_position = torch.stack(
+            [
+                torch.bincount(
+                    assignments[:, position],
+                    minlength=settings.num_components,
+                )
+                for position in range(model.num_latent_positions)
+            ]
+        ).to(dtype=torch.float64)
+        probabilities_by_position = counts_by_position / num_prior_maps
+        pooled_probabilities = probabilities_by_position.mean(dim=0).cpu()
+        position_entropies = -(
+            probabilities_by_position
+            * probabilities_by_position.clamp_min(
+                torch.finfo(probabilities_by_position.dtype).tiny
+            ).log()
+        ).sum(dim=-1)
+        position_perplexities = position_entropies.exp()
+
+        print(
+            "Estimated PixelCNN position-wise marginal statistics "
+            f"({num_prior_maps} ancestral maps):"
+        )
+        print(
+            "  Marginal perplexity across positions (mean/min/max): "
+            f"{position_perplexities.mean().item():.2f} / "
+            f"{position_perplexities.min().item():.2f} / "
+            f"{position_perplexities.max().item():.2f}"
+        )
+        print(
+            "  Pooled component frequencies are averaged over positions; "
+            "they are descriptive marginals, not a factorized map prior."
+        )
+        probabilities = pooled_probabilities
+        probability_label = "mean-site frequency"
+    else:
+        probabilities = model.generative.codebook.prior_probs.detach().cpu()
+        probability_label = "p(k)"
+        print("Shared categorical prior probabilities:")
+
+    top_count = min(8, probabilities.numel())
+    top_probabilities, indices = torch.topk(probabilities, k=top_count)
+    for index, probability in zip(
+        indices.tolist(), top_probabilities.tolist(), strict=True
+    ):
+        print(f"  k={index:02d}: {probability_label}={probability:.4f}")
+
+
 def run_interactive_generation(
     model: WakeSleepModel,
     *,
@@ -204,39 +272,64 @@ def run_interactive_generation(
     standard_deviation_scale: float = 1.0,
     device: torch.device,
 ) -> None:
-    """Generate paired samples/probabilities and prompt for further rounds."""
+    """Generate prior samples and prompt for further interactive rounds."""
     output_dir.mkdir(parents=True, exist_ok=True)
     round_number = 1
     num_images = initial_num_images
+    is_spatial_pixelcnn = (
+        model.codebook_structure == "spatial"
+        and model.categorical_prior == "pixelcnn"
+    )
 
     while True:
         scale_label = repr(float(standard_deviation_scale)).replace(".", "p")
+        spatial_suffix = "_spatial_maps" if is_spatial_pixelcnn else ""
         output_path = output_dir / (
-            f"round_{round_number:04d}_n{num_images:04d}_std{scale_label}.png"
+            f"round_{round_number:04d}_n{num_images:04d}_"
+            f"std{scale_label}{spatial_suffix}.png"
         )
         while output_path.exists():
             round_number += 1
             output_path = output_dir / (
-                f"round_{round_number:04d}_n{num_images:04d}_std{scale_label}.png"
+                f"round_{round_number:04d}_n{num_images:04d}_"
+                f"std{scale_label}{spatial_suffix}.png"
             )
 
         round_seed = seed + round_number - 1
-        saved_path = plot_generation_comparison(
-            model,
-            output_path,
-            num_images=num_images,
-            columns=columns,
-            seed=round_seed,
-            standard_deviation_scale=standard_deviation_scale,
-            device=device,
-            image_shape=(1, 28, 28),
-            checkpoint_label=f"{checkpoint_label} | round {round_number}",
-        )
-        print(
-            f"Generated {num_images} sample/probability pairs in round "
-            f"{round_number} (std scale {standard_deviation_scale:g}): "
-            f"{saved_path}"
-        )
+        if is_spatial_pixelcnn:
+            saved_path = plot_spatial_prior_map_generations(
+                model,
+                output_path,
+                num_images=num_images,
+                columns=columns,
+                seed=round_seed,
+                standard_deviation_scale=standard_deviation_scale,
+                device=device,
+                image_shape=(1, 28, 28),
+                checkpoint_label=f"{checkpoint_label} | round {round_number}",
+            )
+            print(
+                f"Generated {num_images} PixelCNN maps, Bernoulli observations, "
+                f"and decoder-probability grids in round {round_number} "
+                f"(std scale {standard_deviation_scale:g}): {saved_path}"
+            )
+        else:
+            saved_path = plot_generation_comparison(
+                model,
+                output_path,
+                num_images=num_images,
+                columns=columns,
+                seed=round_seed,
+                standard_deviation_scale=standard_deviation_scale,
+                device=device,
+                image_shape=(1, 28, 28),
+                checkpoint_label=f"{checkpoint_label} | round {round_number}",
+            )
+            print(
+                f"Generated {num_images} sample/probability pairs in round "
+                f"{round_number} (std scale {standard_deviation_scale:g}): "
+                f"{saved_path}"
+            )
 
         while True:
             try:
@@ -303,10 +396,10 @@ def build_argument_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--checkpoint",
         type=Path,
-        default=DEFAULT_CHECKPOINT,
+        required=True,
         help=(
-            "Training checkpoint to load. Defaults to the best validation-Wake "
-            "checkpoint for the 400-epoch stratified-Sleep run."
+            "Training checkpoint to load, for example best.pt, "
+            "best_mutual_information.pt, or latest.pt."
         ),
     )
     parser.add_argument(
@@ -347,6 +440,15 @@ def build_argument_parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument(
+        "--prior-diagnostic-maps",
+        type=_positive_integer,
+        default=1024,
+        help=(
+            "Number of ancestral PixelCNN maps used to estimate position-wise "
+            "prior marginals (default: 1024)."
+        ),
+    )
+    parser.add_argument(
         "--device",
         choices=("auto", "cpu", "cuda"),
         default="auto",
@@ -376,12 +478,30 @@ def main(argv: list[str] | None = None) -> None:
     print(f"Checkpoint: {args.checkpoint}")
     print(f"Completed epochs in checkpoint: {completed_epochs}")
     print(
-        f"Architecture: M={settings.num_components}, "
+        f"Model: M={settings.num_components}, "
         f"d_z={settings.latent_dim}, "
-        f"codebook={settings.codebook_structure}, "
-        f"decoder={settings.decoder_architecture}, "
-        f"decoder_hidden={settings.decoder_hidden_dims}, "
-        f"recognition={settings.recognition_hidden_dims}"
+        f"positions={model.num_latent_positions}, "
+        f"codebook={settings.codebook_structure}"
+    )
+    print(
+        "Recognition network: "
+        f"{settings.recognition_architecture}, "
+        f"hidden={settings.recognition_hidden_dims}, "
+        f"activation={settings.recognition_activation}, "
+        f"weight_init={settings.recognition_weight_init}, "
+        f"bias_init={settings.recognition_bias_init}, "
+        f"head_weight_init={settings.recognition_head_weight_init}, "
+        f"head_bias_init={settings.recognition_head_bias_init}"
+    )
+    print(
+        "Generative decoder: "
+        f"{settings.decoder_architecture}, "
+        f"hidden={settings.decoder_hidden_dims}, "
+        f"activation={settings.decoder_activation}, "
+        f"weight_init={settings.decoder_weight_init}, "
+        f"bias_init={settings.decoder_bias_init}, "
+        f"output_weight_init={settings.decoder_output_weight_init}, "
+        f"output_bias_init={settings.decoder_output_bias_init}"
     )
     print(f"Categorical prior: {model.categorical_prior}")
     if model.categorical_prior == "pixelcnn":
@@ -397,29 +517,13 @@ def main(argv: list[str] | None = None) -> None:
         f"{args.standard_deviation_scale:g}"
     )
 
-    if model.categorical_prior == "pixelcnn":
-        prior_generator = torch.Generator(device=device)
-        prior_generator.manual_seed(args.seed + 104729)
-        prior_assignments = model.generative.sample_component_indices(
-            1024,
-            generator=prior_generator,
-        )
-        prior_counts = torch.bincount(
-            prior_assignments.reshape(-1),
-            minlength=settings.num_components,
-        ).to(dtype=torch.float64)
-        prior = (prior_counts / prior_counts.sum()).cpu()
-        print("Estimated pooled PixelCNN prior marginals (1024 maps):")
-    else:
-        prior = model.generative.codebook.prior_probs.detach().cpu()
-        print("Most probable prior components:")
-
-    top_count = min(8, prior.numel())
-    probabilities, indices = torch.topk(prior, k=top_count)
-    for index, probability in zip(
-        indices.tolist(), probabilities.tolist(), strict=True
-    ):
-        print(f"  k={index:02d}: p(k)={probability:.4f}")
+    _report_prior_diagnostics(
+        model,
+        settings,
+        device=device,
+        seed=args.seed,
+        num_prior_maps=args.prior_diagnostic_maps,
+    )
 
     run_interactive_generation(
         model,
