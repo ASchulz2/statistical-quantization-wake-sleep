@@ -127,21 +127,13 @@ class ExperimentState:
         if self.best_soft_commitment_epoch != 0:
             return
 
-        candidates = [
-            (float(value), index)
-            for index, record in enumerate(self.validation_history)
-            if (
-                record.get("recognition_soft_commitment_mse_per_dimension")
-                is not None
-                and math.isfinite(
-                    float(
-                        record[
-                            "recognition_soft_commitment_mse_per_dimension"
-                        ]
-                    )
-                )
+        candidates = []
+        for index, record in enumerate(self.validation_history):
+            value = record.get(
+                "recognition_soft_commitment_mse_per_dimension"
             )
-        ]
+            if value is not None and math.isfinite(float(value)):
+                candidates.append((float(value), index))
         if not candidates:
             return
 
