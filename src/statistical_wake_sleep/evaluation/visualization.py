@@ -209,7 +209,13 @@ def _load_history(history_path: str | Path) -> dict[str, Any]:
         "recognition_posterior_mean_vectors_by_position",
     )
     positionwise_presence = []
-    for record in records:
+    variance_fields = (
+        "recognition_within_component_variance_by_position_component",
+        "recognition_between_observation_variance_by_position_component",
+        "recognition_total_posterior_variance_by_position_component",
+    )
+    variance_presence = []
+    for index, record in enumerate(records):
         validation = (
             record.get("validation", {})
             if isinstance(record, dict)
@@ -220,10 +226,21 @@ def _load_history(history_path: str | Path) -> dict[str, Any]:
         positionwise_presence.append(
             all(field in validation for field in position_fields)
         )
-    # A resumed run may contain legacy epochs without the newer arrays.
-    # Retain backward compatibility and plot position-wise histories only
-    # when every epoch has the complete diagnostic set.
+        variance_field_count = sum(
+            field in validation for field in variance_fields
+        )
+        if variance_field_count not in (0, len(variance_fields)):
+            raise ValueError(
+                f"Position-conditioned variance diagnostics are incomplete "
+                f"in epoch record {index}."
+            )
+        variance_presence.append(variance_field_count == len(variance_fields))
+    # Resumed histories can mix epochs written before and after a diagnostic
+    # was introduced. Validate any complete variance records, but only
+    # produce the longitudinally consistent variance plot when all epochs
+    # contain the complete set.
     has_complete_positionwise_fields = all(positionwise_presence)
+    has_complete_position_variance_fields = all(variance_presence)
 
     for index, record in enumerate(records):
         context = f"epoch record {index}"
@@ -355,6 +372,70 @@ def _load_history(history_path: str | Path) -> dict[str, Any]:
                         f"latent_dim] consistent with the other diagnostics "
                         f"in {context}."
                     )
+
+            if variance_presence[index]:
+                position_variance_fields = (
+                    "recognition_within_component_variance_by_position_component",
+                    "recognition_between_observation_variance_by_position_component",
+                    "recognition_total_posterior_variance_by_position_component",
+                )
+                position_variances = {
+                    field: _numeric_tensor3(validation, field, context)
+                    for field in position_variance_fields
+                }
+                expected_shape = (
+                    len(position_posterior),
+                    len(position_posterior[0]),
+                    len(position_means[0]),
+                )
+                for field, values in position_variances.items():
+                    actual_shape = (
+                        len(values),
+                        len(values[0]),
+                        len(values[0][0]),
+                    )
+                    if actual_shape != expected_shape:
+                        raise ValueError(
+                            f"'{field}' in {context} must have shape "
+                            f"{expected_shape}, received {actual_shape}."
+                        )
+                    if any(
+                        value < 0.0
+                        for position_values in values
+                        for component_values in position_values
+                        for value in component_values
+                    ):
+                        raise ValueError(
+                            f"'{field}' in {context} must be nonnegative."
+                        )
+
+                within_variance = position_variances[
+                    "recognition_within_component_variance_by_position_component"
+                ]
+                between_variance = position_variances[
+                    "recognition_between_observation_variance_by_position_component"
+                ]
+                total_variance = position_variances[
+                    "recognition_total_posterior_variance_by_position_component"
+                ]
+                for position in range(expected_shape[0]):
+                    for component in range(expected_shape[1]):
+                        for dimension in range(expected_shape[2]):
+                            expected_total = (
+                                within_variance[position][component][dimension]
+                                + between_variance[position][component][dimension]
+                            )
+                            if not math.isclose(
+                                total_variance[position][component][dimension],
+                                expected_total,
+                                rel_tol=1e-4,
+                                abs_tol=1e-6,
+                            ):
+                                raise ValueError(
+                                    "Position-conditioned total posterior "
+                                    "variance must equal within-component "
+                                    f"plus between-observation variance in {context}."
+                                )
 
             matrix_shape = (
                 len(position_posterior),
