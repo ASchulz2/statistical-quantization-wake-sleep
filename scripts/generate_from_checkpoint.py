@@ -21,6 +21,7 @@ from statistical_wake_sleep.evaluation import (
 from statistical_wake_sleep.experiment.config import ExperimentSettings
 from statistical_wake_sleep.models import WakeSleepModel
 
+
 def _settings_from_checkpoint_config(
     experiment_config: dict[str, Any],
 ) -> ExperimentSettings:
