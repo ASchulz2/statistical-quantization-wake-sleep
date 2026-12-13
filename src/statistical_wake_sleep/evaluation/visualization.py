@@ -328,10 +328,10 @@ def _load_history(history_path: str | Path) -> dict[str, Any]:
                 "recognition_posterior_mean_vectors_by_position",
                 context,
             )
-            raw_position_component_means = validation.get(
+            if (
                 "recognition_component_mean_vectors_by_position"
-            )
-            if raw_position_component_means is not None:
+                in validation
+            ):
                 position_component_means = _numeric_tensor3(
                     validation,
                     "recognition_component_mean_vectors_by_position",
