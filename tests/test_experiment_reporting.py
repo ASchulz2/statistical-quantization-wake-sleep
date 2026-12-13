@@ -279,6 +279,41 @@ def test_print_epoch_metrics_includes_key_sections(capsys) -> None:
     assert "Marginal posterior total" in output
 
 
+def test_check_finite_values_rejects_missing_validation_soft_commitment():
+    model = nn.Linear(2, 2)
+    validation_metrics = replace(
+        make_validation_metrics(),
+        recognition_soft_commitment_mse_per_dimension=None,
+    )
+
+    with pytest.raises(
+        FloatingPointError,
+        match="Validation soft commitment MSE per dimension is unavailable",
+    ):
+        check_finite_values(
+            model,
+            make_training_metrics(),
+            validation_metrics,
+        )
+
+
+def test_print_epoch_metrics_labels_spatial_soft_commitment_as_position_sum(
+    capsys,
+) -> None:
+    print_epoch_metrics(
+        make_training_metrics(),
+        make_validation_metrics(),
+        codebook_structure="spatial",
+    )
+
+    output = capsys.readouterr().out
+
+    assert (
+        "Sum position-wise soft commitment MSE/dim: 0.150000"
+        in output
+    )
+
+
 def test_print_component_diagnostics_includes_all_components(
     capsys,
 ) -> None:
