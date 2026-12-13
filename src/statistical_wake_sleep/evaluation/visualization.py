@@ -126,6 +126,7 @@ def _load_history(history_path: str | Path) -> dict[str, Any]:
         raise ValueError("Experiment history contains no epoch records.")
 
     component_count = None
+    position_count = None
     previous_epoch = 0
     position_fields = (
         "hard_component_counts_by_position",
@@ -269,6 +270,13 @@ def _load_history(history_path: str | Path) -> dict[str, Any]:
                 len(position_posterior),
                 len(position_posterior[0]),
             )
+            if position_count is None:
+                position_count = matrix_shape[0]
+            elif matrix_shape[0] != position_count:
+                raise ValueError(
+                    f"Latent position count changes in {context}."
+                )
+
             if (
                 len(position_prior) != matrix_shape[0]
                 or len(position_counts) != matrix_shape[0]
@@ -1554,6 +1562,7 @@ def plot_experiment_history(
         records[-1],
     )
     mean_validation = best_wake_record["validation"]
+    selected_epoch = int(best_wake_record["training"]["epoch"])
     raw_component_means = mean_validation.get(
         "recognition_component_mean_vectors"
     )
@@ -1584,7 +1593,6 @@ def plot_experiment_history(
             )
 
         if component_means.shape[1] == 2:
-            selected_epoch = int(best_wake_record["training"]["epoch"])
             output_files["recognition_component_means"] = (
                 plot_recognition_component_means(
                     raw_component_means,
