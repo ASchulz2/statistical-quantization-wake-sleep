@@ -121,6 +121,25 @@ class ValidationMetrics:
     categorical_prior_nll: float = 0.0
     prior_marginal_estimation_samples: int = 0
 
+    # Position-resolved categorical diagnostics. The position axis follows
+    # row-major raster order for the 7 x 7 spatial latent grid.
+    hard_component_counts_by_position: tuple[tuple[int, ...], ...] = ()
+    aggregate_posterior_probs_by_position: tuple[
+        tuple[float, ...], ...
+    ] = ()
+    prior_probs_by_position: tuple[tuple[float, ...], ...] = ()
+    aggregate_posterior_entropy_by_position_nats: tuple[float, ...] = ()
+    mean_posterior_entropy_by_position_nats: tuple[float, ...] = ()
+    prior_entropy_by_position_nats: tuple[float, ...] = ()
+    mutual_information_by_position_nats: tuple[float, ...] = ()
+    aggregate_posterior_prior_kl_by_position_nats: tuple[float, ...] = ()
+    hard_components_used_by_position: tuple[int, ...] = ()
+
+    # Average recognition posterior mean at each spatial position.
+    recognition_posterior_mean_vectors_by_position: tuple[
+        tuple[float, ...], ...
+    ] = ()
+
     def __post_init__(self) -> None:
         """Derive information metrics when loading older validation histories."""
         if self.mutual_information_x_k_nats is None:
@@ -344,7 +363,20 @@ def evaluate_model(
         posterior_first_moment
     )
 
+    posterior_mean_sum_by_position = torch.zeros(
+        model.num_latent_positions,
+        latent_dim,
+        device=evaluation_device,
+        dtype=torch.float64,
+    )
+
     hard_component_counts = torch.zeros(
+        num_components,
+        device=evaluation_device,
+        dtype=torch.long,
+    )
+    hard_component_counts_by_position = torch.zeros(
+        model.num_latent_positions,
         num_components,
         device=evaluation_device,
         dtype=torch.long,
@@ -402,9 +434,20 @@ def evaluate_model(
                     -1, num_components
                 )
 
-                means = posterior_means.reshape(
-                    -1, num_components, latent_dim
+                means_by_position = posterior_means.reshape(
+                    batch_size,
+                    model.num_latent_positions,
+                    num_components,
+                    latent_dim,
                 ).to(dtype=torch.float64)
+                posterior_mean_sum_by_position += (
+                    probabilities_by_position.unsqueeze(-1)
+                    * means_by_position
+                ).sum(dim=2).sum(dim=0)
+
+                means = means_by_position.reshape(
+                    -1, num_components, latent_dim
+                )
                 variances = posterior_variances.reshape(
                     -1, num_components, latent_dim
                 ).to(dtype=torch.float64)
@@ -493,10 +536,20 @@ def evaluate_model(
                 ).sum(dim=0)
 
                 assignments = component_probabilities.argmax(dim=-1)
+                assignments_by_position = probabilities_by_position.argmax(
+                    dim=-1
+                )
 
                 hard_component_counts += torch.bincount(
                     assignments,
                     minlength=num_components,
+                )
+                hard_component_counts_by_position += (
+                    torch.nn.functional.one_hot(
+                        assignments_by_position,
+                        num_classes=num_components,
+                    )
+                    .sum(dim=0)
                 )
 
                 # -------------------------------------------------
@@ -719,7 +772,8 @@ def evaluate_model(
         aggregate_posterior_by_position
     )
     aggregate_entropy = aggregate_entropy_by_position.mean()
-    prior_entropy = _entropy(prior_probabilities_by_position).mean()
+    prior_entropy_by_position = _entropy(prior_probabilities_by_position)
+    prior_entropy = prior_entropy_by_position.mean()
 
     mean_posterior_entropy_by_position = (
         total_posterior_entropy_by_position / num_samples
@@ -728,24 +782,28 @@ def evaluate_model(
         mean_posterior_entropy_by_position.mean()
     )
 
-    # This is the sum of position-wise marginal information rewards. It is
-    # not the joint map mutual information when the aggregate assignments
-    # have dependencies across positions.
-    mutual_information = (
+    # These are position-wise marginal information rewards. Their sum is
+    # not the joint map mutual information when assignments are dependent
+    # across spatial positions.
+    mutual_information_by_position = (
         aggregate_entropy_by_position
         - mean_posterior_entropy_by_position
-    ).clamp_min(0.0).sum()
+    ).clamp_min(0.0)
+    mutual_information = mutual_information_by_position.sum()
 
     # Position-wise marginal mismatch. For PixelCNN these are Monte Carlo
     # estimates of p(k_l), not the joint divergence between map distributions.
     tiny = torch.finfo(torch.float64).tiny
-    aggregate_posterior_prior_kl = (
+    aggregate_posterior_prior_kl_by_position = (
         aggregate_posterior_by_position
         * (
             aggregate_posterior_by_position.clamp_min(tiny).log()
             - prior_probabilities_by_position.clamp_min(tiny).log()
         )
-    ).sum(dim=-1).sum().clamp_min(0.0)
+    ).sum(dim=-1).clamp_min(0.0)
+    aggregate_posterior_prior_kl = (
+        aggregate_posterior_prior_kl_by_position.sum()
+    )
 
     # -------------------------------------------------------------
     # Final scalar metrics
@@ -753,6 +811,9 @@ def evaluate_model(
     hard_components_used = int(
         (hard_component_counts > 0).sum().item()
     )
+    hard_components_used_by_position = (
+        hard_component_counts_by_position > 0
+    ).sum(dim=-1)
 
     codebook_variances = codebook.variances.detach()
 
@@ -796,6 +857,48 @@ def evaluate_model(
             / (num_samples * num_posterior_samples)
         ),
         prior_marginal_estimation_samples=prior_marginal_estimation_samples,
+        hard_component_counts_by_position=tuple(
+            tuple(int(value) for value in row)
+            for row in hard_component_counts_by_position.cpu().tolist()
+        ),
+        aggregate_posterior_probs_by_position=tuple(
+            tuple(float(value) for value in row)
+            for row in aggregate_posterior_by_position.cpu().tolist()
+        ),
+        prior_probs_by_position=tuple(
+            tuple(float(value) for value in row)
+            for row in prior_probabilities_by_position.cpu().tolist()
+        ),
+        aggregate_posterior_entropy_by_position_nats=tuple(
+            float(value)
+            for value in aggregate_entropy_by_position.cpu().tolist()
+        ),
+        mean_posterior_entropy_by_position_nats=tuple(
+            float(value)
+            for value in mean_posterior_entropy_by_position.cpu().tolist()
+        ),
+        prior_entropy_by_position_nats=tuple(
+            float(value)
+            for value in prior_entropy_by_position.cpu().tolist()
+        ),
+        mutual_information_by_position_nats=tuple(
+            float(value)
+            for value in mutual_information_by_position.cpu().tolist()
+        ),
+        aggregate_posterior_prior_kl_by_position_nats=tuple(
+            float(value)
+            for value in aggregate_posterior_prior_kl_by_position.cpu().tolist()
+        ),
+        hard_components_used_by_position=tuple(
+            int(value)
+            for value in hard_components_used_by_position.cpu().tolist()
+        ),
+        recognition_posterior_mean_vectors_by_position=tuple(
+            tuple(float(value) for value in row)
+            for row in (
+                posterior_mean_sum_by_position / num_samples
+            ).cpu().tolist()
+        ),
         codebook_variance_min=codebook_variances.min().item(),
         codebook_variance_mean=codebook_variances.mean().item(),
         codebook_variance_max=codebook_variances.max().item(),
