@@ -1290,6 +1290,7 @@ def plot_experiment_history(
         "mutual_information_by_position_nats",
         "aggregate_posterior_prior_kl_by_position_nats",
         "hard_components_used_by_position",
+        "recognition_posterior_mean_vectors_by_position",
     )
     has_positionwise_diagnostics = is_spatial and all(
         all(
@@ -1502,6 +1503,14 @@ def plot_experiment_history(
             figsize=(13, 8),
             sharex=True,
         )
+        epoch_tick_indices = np.unique(
+            np.linspace(
+                0,
+                len(epochs) - 1,
+                num=min(len(epochs), 10),
+                dtype=int,
+            )
+        )
         for axis, matrix, title in (
             (
                 axes[0],
@@ -1523,8 +1532,8 @@ def plot_experiment_history(
             axis.set_ylabel("Epoch")
             axis.set_title(title)
             axis.set_yticks(
-                range(len(epochs)),
-                labels=epochs,
+                epoch_tick_indices,
+                labels=[epochs[index] for index in epoch_tick_indices],
             )
             figure.colorbar(image, ax=axis, label="Nats")
 
