@@ -118,20 +118,19 @@ def collect_posterior_statistics(
 
                 logits, means, variances = model.recognition(observations)
 
-                expected_logits_shape = (
-                    observations.shape[0],
-                    num_components,
-                )
-                expected_parameter_shape = (
-                    observations.shape[0],
-                    num_components,
-                    latent_dim,
-                )
-
-                if logits.shape != expected_logits_shape:
+                if (
+                    logits.ndim < 2
+                    or logits.shape[0] != observations.shape[0]
+                    or logits.shape[-1] != num_components
+                ):
                     raise ValueError(
                         "Recognition logits have an unexpected shape."
                     )
+                expected_parameter_shape = (
+                    *logits.shape[:-1],
+                    num_components,
+                    latent_dim,
+                )
 
                 if means.shape != expected_parameter_shape:
                     raise ValueError(
@@ -240,6 +239,7 @@ def load_recognition_warmup_checkpoint(
         "dataset": "MNIST",
         "seed": 42,
         "num_components": model.num_components,
+        "codebook_structure": model.codebook_structure,
         "latent_dim": model.latent_dim,
         "observation_dim": model.observation_dim,
         "decoder_architecture": model.generative.decoder.architecture,
@@ -248,7 +248,10 @@ def load_recognition_warmup_checkpoint(
         "initialization": "recognition-only",
     }
 
-    legacy_defaults = {"decoder_architecture": "mlp"}
+    legacy_defaults = {
+        "decoder_architecture": "mlp",
+        "codebook_structure": "global",
+    }
     mismatches = {}
     for key, expected in expected_config.items():
         actual = config.get(key, legacy_defaults.get(key))
@@ -341,6 +344,7 @@ def load_stage2_checkpoint(
         "dataset": "MNIST",
         "seed": 42,
         "num_components": model.num_components,
+        "codebook_structure": model.codebook_structure,
         "latent_dim": model.latent_dim,
         "observation_dim": model.observation_dim,
         "decoder_architecture": model.generative.decoder.architecture,
@@ -349,7 +353,10 @@ def load_stage2_checkpoint(
         "initialization": "posterior-codebook",
     }
 
-    legacy_defaults = {"decoder_architecture": "mlp"}
+    legacy_defaults = {
+        "decoder_architecture": "mlp",
+        "codebook_structure": "global",
+    }
     mismatches = {}
     for key, expected in expected_config.items():
         actual = config.get(key, legacy_defaults.get(key))

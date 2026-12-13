@@ -39,6 +39,7 @@ class BernoulliDecoder(nn.Module):
         output_bias_value: float = 0.0,
         negative_slope: float = 0.01,
         architecture: DecoderArchitecture = "mlp",
+        codebook_structure: str = "global",
     ) -> None:
         super().__init__()
 
@@ -48,6 +49,10 @@ class BernoulliDecoder(nn.Module):
             raise ValueError("observation_dim must be positive.")
         if not hidden_dims or any(dim <= 0 for dim in hidden_dims):
             raise ValueError("hidden_dims must contain positive dimensions.")
+        if codebook_structure not in {"global", "spatial"}:
+            raise ValueError("codebook_structure must be 'global' or 'spatial'.")
+        if codebook_structure == "spatial" and architecture != "conv":
+            raise ValueError("A spatial codebook requires the convolutional decoder.")
         if architecture not in DECODER_ARCHITECTURES:
             raise ValueError(f"Unsupported decoder architecture: {architecture!r}.")
         if activation not in ACTIVATION_NAMES:
@@ -71,6 +76,7 @@ class BernoulliDecoder(nn.Module):
         self.latent_dim = latent_dim
         self.observation_dim = observation_dim
         self.architecture = architecture
+        self.codebook_structure = codebook_structure
 
         if architecture == "mlp":
             dimensions = (latent_dim, *hidden_dims, observation_dim)
@@ -116,19 +122,36 @@ class BernoulliDecoder(nn.Module):
             # existing MLP checkpoints remain strictly loadable.
             self.network = nn.Sequential(*layers)
         else:
-            self.projection = nn.Linear(latent_dim, 64 * 7 * 7)
-            initialize_linear_layer(
-                self.projection,
-                activation=activation,
-                weight_init=weight_init,
-                bias_init=bias_init,
-                bias_value=bias_value,
-                negative_slope=negative_slope,
-            )
-            self.projection_activation = create_activation(
-                activation,
-                negative_slope=negative_slope,
-            )
+            if codebook_structure == "global":
+                self.projection = nn.Linear(latent_dim, 64 * 7 * 7)
+                initialize_linear_layer(
+                    self.projection,
+                    activation=activation,
+                    weight_init=weight_init,
+                    bias_init=bias_init,
+                    bias_value=bias_value,
+                    negative_slope=negative_slope,
+                )
+                self.projection_activation = create_activation(
+                    activation,
+                    negative_slope=negative_slope,
+                )
+            else:
+                self.spatial_projection = nn.Conv2d(
+                    latent_dim, 64, kernel_size=3, stride=1, padding=1
+                )
+                initialize_linear_layer(
+                    self.spatial_projection,
+                    activation=activation,
+                    weight_init=weight_init,
+                    bias_init=bias_init,
+                    bias_value=bias_value,
+                    negative_slope=negative_slope,
+                )
+                self.spatial_projection_activation = create_activation(
+                    activation,
+                    negative_slope=negative_slope,
+                )
 
             first_upsample = nn.ConvTranspose2d(
                 64,
@@ -301,6 +324,18 @@ class BernoulliDecoder(nn.Module):
 
         if self.architecture == "mlp":
             return self.network(z)
+
+        if self.codebook_structure == "spatial":
+            if z.ndim != 3 or z.shape[1:] != (49, self.latent_dim):
+                raise ValueError(
+                    "Spatial latents must have shape (batch_size, 49, latent_dim)."
+                )
+            features = z.reshape(-1, 7, 7, self.latent_dim).permute(0, 3, 1, 2)
+            features = self.spatial_projection_activation(
+                self.spatial_projection(features)
+            )
+            logits = self.network(features) + self.spatial_output_bias
+            return logits.reshape(z.shape[0], self.observation_dim)
 
         leading_shape = z.shape[:-1]
         features = self.projection_activation(

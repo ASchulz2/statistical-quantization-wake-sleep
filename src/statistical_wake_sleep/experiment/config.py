@@ -85,8 +85,27 @@ class ExperimentSettings:
 
     # Kept at the end to preserve the positional order of existing settings.
     decoder_architecture: DecoderArchitecture = "mlp"
+    codebook_structure: str = "global"
 
     def __post_init__(self) -> None:
+        if self.codebook_structure not in {"global", "spatial"}:
+            raise ValueError("codebook_structure must be 'global' or 'spatial'.")
+        if self.codebook_structure == "spatial":
+            if self.recognition_architecture != "conv" or self.decoder_architecture != "conv":
+                raise ValueError(
+                    "A spatial codebook requires both convolutional "
+                    "recognition and decoder networks."
+                )
+            if self.num_components != 49:
+                raise ValueError(
+                    "The current 7 x 7 latent grid requires --num-components 49."
+                )
+            if self.observation_dim != 784:
+                raise ValueError(
+                    "The spatial codebook currently requires MNIST "
+                    "observations (D=784)."
+                )
+
         if self.dataset != "MNIST":
             raise ValueError("Only MNIST is currently supported.")
 

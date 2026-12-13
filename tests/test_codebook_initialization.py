@@ -195,3 +195,43 @@ def test_unused_component_variance_shrinks_to_pooled_within_variance():
         codebook.variances[1:2],
         expected_pooled_variance,
     )
+
+
+def test_posterior_moment_initialization_flattens_spatial_sites():
+    codebook = StatisticalCodebook(
+        num_components=2,
+        latent_dim=2,
+        mean_init_std=0.0,
+    )
+    responsibilities = torch.tensor(
+        [
+            [[1.0, 0.0], [0.5, 0.5], [0.0, 1.0]],
+            [[0.8, 0.2], [0.3, 0.7], [0.0, 1.0]],
+        ]
+    )
+    means = torch.arange(24, dtype=torch.float32).reshape(2, 3, 2, 2) / 4
+    variances = torch.full_like(means, 0.8)
+
+    masses = codebook.initialize_from_posterior_moments(
+        responsibilities,
+        means,
+        variances,
+        shrinkage_strength=0.0,
+    )
+
+    flat_weights = responsibilities.reshape(-1, 2)
+    flat_means = means.reshape(-1, 2, 2)
+    flat_variances = variances.reshape(-1, 2, 2)
+    expected_mass = flat_weights.sum(dim=0)
+    expected_means = (
+        flat_weights.unsqueeze(-1) * flat_means
+    ).sum(dim=0) / expected_mass.unsqueeze(-1)
+    expected_second = (
+        flat_weights.unsqueeze(-1)
+        * (flat_variances + flat_means.square())
+    ).sum(dim=0) / expected_mass.unsqueeze(-1)
+    expected_variances = expected_second - expected_means.square()
+
+    torch.testing.assert_close(masses, expected_mass)
+    torch.testing.assert_close(codebook.means, expected_means)
+    torch.testing.assert_close(codebook.variances, expected_variances)

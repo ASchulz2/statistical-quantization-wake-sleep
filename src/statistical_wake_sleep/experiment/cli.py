@@ -386,6 +386,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="Number of categorical codebook components.",
     )
     parser.add_argument(
+        "--codebook-structure",
+        choices=("global", "spatial"),
+        default=settings_defaults.codebook_structure,
+        help="Latent/codebook structure: one global assignment or a spatial 7x7 grid.",
+    )
+    parser.add_argument(
         "--decoder-hidden-dims",
         type=positive_int,
         nargs="+",
@@ -516,6 +522,7 @@ def parse_arguments(
             num_components=args.num_components,
             decoder_hidden_dims=tuple(args.decoder_hidden_dims),
             decoder_architecture=args.decoder_architecture,
+            codebook_structure=args.codebook_structure,
             recognition_hidden_dims=tuple(args.recognition_hidden_dims),
             validation_fraction=args.validation_fraction,
             num_posterior_samples=args.num_posterior_samples,

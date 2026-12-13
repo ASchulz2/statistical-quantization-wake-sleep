@@ -556,6 +556,7 @@ The main options are:
 | --initialization | random | Initialization strategy |
 | --recognition-architecture | mlp | Recognition encoder architecture: mlp or conv |
 | --decoder-architecture | mlp | Decoder architecture: mlp or conv |
+| --codebook-structure | global | global or spatial 7x7 latent grid; spatial requires both CNNs and 49 components |
 | --codebook-warmup-checkpoint | Configured path | Recognition warm-up checkpoint for posterior-codebook initialization |
 | --codebook-shrinkage-strength | 10.0 | Shrinkage pseudo-count for posterior moments |
 | --stage2-checkpoint | Configured path | Stage 2 checkpoint used for Stage 3 initialization |
@@ -673,8 +674,31 @@ ws-train --initialization stage2-checkpoint --mutual-information-weight 0.5 --wa
 
 The configuration validates incompatible combinations before training starts.
 
-## Checkpoints and outputs
+### Spatial statistical codebook
 
+The convolutional model can retain the encoder's $7\times7$ feature map and
+quantize each of its 49 spatial positions using a shared statistical Gaussian
+codebook. Each position has its own categorical assignment, while all
+positions share the same 49 diagonal-Gaussian codewords. With latent channel
+dimension $d$, the latent map has shape $d\times7\times7$ and is passed
+directly to the convolutional decoder.
+
+```powershell
+ws-train --recognition-architecture conv --decoder-architecture conv --codebook-structure spatial --num-components 49 --latent-dim 2 --epochs 50 --checkpoint-root .\runs\spatial_cnn_cnn_49
+```
+
+The spatial generative prior factorizes over positions, using the same learned
+categorical prior at each position. Wake and Sleep prior/codebook/posterior
+terms are summed over the 49 sites. The mutual-information reward uses the
+additive factorized approximation formed by summing the marginal
+per-position mutual informations. Online codebook moments and diagnostics
+aggregate over all image-position assignments. The current spatial mode is
+specific to the MNIST $7\times7$ latent grid and therefore requires
+`--num-components 49`, convolutional recognition and decoder networks, and
+$D=784$. Existing checkpoints without `codebook_structure` metadata continue
+to load as `global`.
+
+## Checkpoints and outputs
 Each experiment writes to a configuration-specific directory under the checkpoint root. A default run uses a directory similar to:
 
 ```text

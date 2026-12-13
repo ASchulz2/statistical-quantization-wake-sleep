@@ -248,3 +248,62 @@ def test_wake_sleep_model_supports_convolutional_recognition_and_decoder():
         and torch.isfinite(parameter.grad).all()
         for parameter in model.generative.decoder.parameters()
     )
+
+
+def test_spatial_codebook_model_forward_sampling_and_joint_shapes():
+    torch.manual_seed(17)
+    model = WakeSleepModel(
+        num_components=49,
+        latent_dim=2,
+        observation_dim=784,
+        recognition_architecture="conv",
+        decoder_architecture="conv",
+        codebook_structure="spatial",
+    )
+    observations = torch.bernoulli(torch.full((3, 784), 0.5))
+
+    logits, means, variances = model.recognition(observations)
+    assert logits.shape == (3, 49, 49)
+    assert means.shape == (3, 49, 49, 2)
+    assert variances.shape == (3, 49, 49, 2)
+    torch.testing.assert_close(
+        torch.softmax(logits, dim=-1).sum(dim=-1),
+        torch.ones(3, 49),
+    )
+
+    posterior_components, posterior_latents = model.sample_posterior(observations)
+    assert posterior_components.shape == (3, 49)
+    assert posterior_latents.shape == (3, 49, 2)
+
+    prior_components, prior_latents, generated = model.sample_prior(3)
+    assert prior_components.shape == (3, 49)
+    assert prior_latents.shape == (3, 49, 2)
+    assert generated.shape == (3, 784)
+
+    assert model.log_joint(
+        observations, posterior_latents, posterior_components
+    ).shape == (3,)
+    assert model.log_posterior(
+        observations, posterior_latents, posterior_components
+    ).shape == (3,)
+
+
+def test_spatial_codebook_rejects_incompatible_architecture_and_size():
+    import pytest
+
+    with pytest.raises(ValueError, match="requires both convolutional"):
+        from statistical_wake_sleep.experiment.config import ExperimentSettings
+
+        ExperimentSettings(
+            num_components=49,
+            codebook_structure="spatial",
+        )
+
+    with pytest.raises(ValueError, match="49 codebook components"):
+        WakeSleepModel(
+            num_components=32,
+            latent_dim=2,
+            recognition_architecture="conv",
+            decoder_architecture="conv",
+            codebook_structure="spatial",
+        )

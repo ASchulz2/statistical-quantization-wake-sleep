@@ -44,20 +44,18 @@ def expected_codebook_log_prob(
     tensor has shape (batch_size,), and gradients flow only through the
     generative codebook parameters.
     """
-    if responsibilities.ndim != 2:
-        raise ValueError("responsibilities must have shape (B, M).")
+    if responsibilities.ndim < 2:
+        raise ValueError("responsibilities must have shape (B, ..., M).")
 
-    batch_size, num_components = responsibilities.shape
-
-    if batch_size == 0:
+    if responsibilities.shape[0] == 0:
         raise ValueError("At least one observation is required.")
 
+    num_components = responsibilities.shape[-1]
     if num_components != codebook.num_components:
         raise ValueError("Responsibilities have the wrong component count.")
 
     expected_shape = (
-        batch_size,
-        codebook.num_components,
+        *responsibilities.shape,
         codebook.latent_dim,
     )
 
@@ -184,6 +182,8 @@ def wake_objective_terms(
     codebook = model.generative.codebook
 
     log_prior = codebook.log_prior(component_indices)
+    if model.codebook_structure == "spatial":
+        log_prior = log_prior.sum(dim=-1)
     log_observation = model.generative.decoder.log_prob(
         observations,
         latent_vectors,
@@ -194,6 +194,8 @@ def wake_objective_terms(
             latent_vectors,
             component_indices,
         )
+        if model.codebook_structure == "spatial":
+            log_codebook = log_codebook.sum(dim=-1)
         codebook_nll = -log_codebook.mean()
 
     elif codebook_estimator == "analytic":
@@ -205,6 +207,8 @@ def wake_objective_terms(
             posterior_means,
             posterior_variances,
         )
+        if model.codebook_structure == "spatial":
+            expected_log_codebook = expected_log_codebook.sum(dim=-1)
         codebook_nll = -expected_log_codebook.mean()
 
     else:

@@ -59,14 +59,17 @@ def _stratified_component_batch(
     num_components = codebook.num_components
     device = codebook.means.device
 
-    if batch_size >= num_components:
+    num_positions = model.num_latent_positions
+    num_assignments = batch_size * num_positions
+
+    if num_assignments >= num_components:
         counts = torch.full(
             (num_components,),
-            batch_size // num_components,
+            num_assignments // num_components,
             dtype=torch.long,
             device=device,
         )
-        remainder = batch_size % num_components
+        remainder = num_assignments % num_components
         if remainder:
             extra_components = torch.randperm(
                 num_components,
@@ -79,7 +82,7 @@ def _stratified_component_batch(
             torch.arange(num_components, device=device),
             counts,
         )
-        proposal_probs = counts.to(dtype=codebook.means.dtype) / batch_size
+        proposal_probs = counts.to(dtype=codebook.means.dtype) / num_assignments
         importance_weights = (
             codebook.prior_probs.detach()[component_indices]
             / proposal_probs[component_indices]
@@ -89,7 +92,7 @@ def _stratified_component_batch(
             num_components,
             device=device,
             generator=generator,
-        )[:batch_size]
+        )[:num_assignments]
         importance_weights = (
             num_components * codebook.prior_probs.detach()[component_indices]
         )
@@ -98,6 +101,17 @@ def _stratified_component_batch(
         component_indices,
         generator=generator,
     )
+    if model.codebook_structure == "spatial":
+        component_indices = component_indices.reshape(
+            batch_size, num_positions
+        )
+        latent_vectors = latent_vectors.reshape(
+            batch_size, num_positions, model.latent_dim
+        )
+        importance_weights = importance_weights.reshape(
+            batch_size, num_positions
+        )
+
     observations = model.generative.decoder.sample(
         latent_vectors,
         generator=generator,
@@ -141,7 +155,7 @@ def sleep_objective_terms(
                 generator=generator,
             )
             importance_weights = torch.ones(
-                batch_size,
+                component_indices.shape,
                 dtype=latent_vectors.dtype,
                 device=latent_vectors.device,
             )
@@ -176,17 +190,24 @@ def sleep_objective_terms(
         posterior_parameters=posterior_parameters,
     )
 
-    if component_sampling == "standard":
+    if model.codebook_structure == "spatial":
+        weights = importance_weights.to(dtype=log_component.dtype)
+        categorical_nll = -(weights * log_component).sum(dim=-1).mean()
+        gaussian_nll = -(weights * log_latent).sum(dim=-1).mean()
+        diagnostic_indices = component_indices.reshape(-1)
+    elif component_sampling == "standard":
         categorical_nll = -log_component.mean()
         gaussian_nll = -log_latent.mean()
+        diagnostic_indices = component_indices.reshape(-1)
     else:
         weights = importance_weights.to(dtype=log_component.dtype)
         categorical_nll = -(weights * log_component).mean()
         gaussian_nll = -(weights * log_latent).mean()
+        diagnostic_indices = component_indices.reshape(-1)
 
-    actual_batch_size = component_indices.shape[0]
+    actual_batch_size = diagnostic_indices.numel()
     component_counts = torch.bincount(
-        component_indices,
+        diagnostic_indices,
         minlength=model.num_components,
     )
     component_coverage = float(
@@ -202,15 +223,30 @@ def sleep_objective_terms(
         (effective_sample_size / actual_batch_size).clamp(max=1.0).item()
     )
 
-    rows = torch.arange(actual_batch_size, device=observations.device)
     _, posterior_means, posterior_variances = posterior_parameters
+    if model.codebook_structure == "spatial":
+        selection = component_indices.unsqueeze(-1).unsqueeze(-1).expand(
+            -1, -1, 1, model.latent_dim
+        )
+        selected_means = posterior_means.gather(
+            dim=2,
+            index=selection,
+        ).squeeze(2).reshape(-1, model.latent_dim)
+        selected_variances = posterior_variances.gather(
+            dim=2,
+            index=selection,
+        ).squeeze(2).reshape(-1, model.latent_dim)
+    else:
+        rows = torch.arange(
+            observations.shape[0], device=observations.device
+        )
+        selected_means = posterior_means[rows, component_indices]
+        selected_variances = posterior_variances[rows, component_indices]
+
     diagnostics = SleepBatchDiagnostics(
-        component_indices=component_indices.detach(),
-        posterior_means=posterior_means[rows, component_indices].detach(),
-        posterior_variances=posterior_variances[
-            rows,
-            component_indices,
-        ].detach(),
+        component_indices=diagnostic_indices.detach(),
+        posterior_means=selected_means.detach(),
+        posterior_variances=selected_variances.detach(),
         codebook_means=codebook_means,
         codebook_variances=codebook_variances,
         component_coverage=component_coverage,

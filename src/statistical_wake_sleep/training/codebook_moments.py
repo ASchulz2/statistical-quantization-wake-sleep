@@ -75,19 +75,19 @@ class OnlineCodebookMomentUpdater:
     ) -> Tensor:
         """Update the codebook from one recognition-posterior mini-batch.
 
-        responsibilities has shape (B, M); posterior means and variances
-        have shape (B, M, d). Returns a Boolean mask of updated components.
+        responsibilities has shape (B, ..., M); posterior means and variances
+        have shape (B, ..., M, d). Any additional assignment axes, such as a
+        spatial grid, are flattened before computing component sufficient
+        statistics. Returns a Boolean mask of updated components.
         """
-        if responsibilities.ndim != 2:
-            raise ValueError("responsibilities must have shape (B, M).")
-
-        batch_size, num_components = responsibilities.shape
-        if batch_size == 0:
+        if responsibilities.ndim < 2:
+            raise ValueError("responsibilities must have shape (B, ..., M).")
+        if responsibilities.shape[0] == 0:
             raise ValueError("At least one observation is required.")
 
+        num_components = responsibilities.shape[-1]
         expected_shape = (
-            batch_size,
-            codebook.num_components,
+            *responsibilities.shape,
             codebook.latent_dim,
         )
         if num_components != codebook.num_components:
@@ -108,6 +108,14 @@ class OnlineCodebookMomentUpdater:
             value.detach().to(device=device, dtype=torch.float64)
             for value in inputs
         )
+        weights = weights.reshape(-1, codebook.num_components)
+        means = means.reshape(
+            -1, codebook.num_components, codebook.latent_dim
+        )
+        variances = variances.reshape(
+            -1, codebook.num_components, codebook.latent_dim
+        )
+        batch_size = weights.shape[0]
 
         if not all(
             torch.isfinite(value).all()

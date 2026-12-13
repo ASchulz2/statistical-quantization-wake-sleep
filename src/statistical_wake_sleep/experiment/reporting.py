@@ -104,7 +104,8 @@ def print_epoch_metrics(
     )
     print(
         "  Hard component utilization:"
-        f" {validation_metrics.hard_components_used}/32"
+        f" {validation_metrics.hard_components_used}/"
+        f"{len(validation_metrics.hard_component_counts)}"
     )
 
     print("\nCategorical prior")

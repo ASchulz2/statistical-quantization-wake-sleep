@@ -62,6 +62,7 @@ def _create_model(
         decoder_architecture=settings.decoder_architecture,
         recognition_hidden_dims=settings.recognition_hidden_dims,
         recognition_architecture=settings.recognition_architecture,
+        codebook_structure=settings.codebook_structure,
         learnable_prior=options.learnable_prior,
 
         recognition_activation=settings.recognition_activation,
@@ -152,9 +153,11 @@ def _initialize_model(
             variance_epsilon=1e-4,
         )
 
-        probabilities = statistics.responsibilities.mean(dim=0)
+        probabilities = statistics.responsibilities.reshape(
+            -1, settings.num_components
+        ).mean(dim=0)
         hard_counts = torch.bincount(
-            statistics.responsibilities.argmax(dim=-1),
+            statistics.responsibilities.argmax(dim=-1).reshape(-1),
             minlength=settings.num_components,
         )
 
@@ -226,6 +229,8 @@ def _build_experiment_config(
         "validation_fraction": settings.validation_fraction,
         "num_workers": settings.num_workers,
         "num_components": settings.num_components,
+        "codebook_structure": settings.codebook_structure,
+        "num_latent_positions": 49 if settings.codebook_structure == "spatial" else 1,
         "latent_dim": settings.latent_dim,
         "observation_dim": settings.observation_dim,
         "learning_rate": settings.learning_rate,
@@ -272,7 +277,9 @@ def _build_experiment_config(
         "sleep_diagnostics_min_effective_mass": (
             options.sleep_diagnostics_min_effective_mass
         ),
-        "sleep_diagnostics_reference_batch_size": settings.batch_size,
+        "sleep_diagnostics_reference_batch_size": (
+            settings.batch_size * (49 if settings.codebook_structure == "spatial" else 1)
+        ),
         "objective_config": asdict(options.objective_config),
     }
 
@@ -333,13 +340,17 @@ def create_experiment_components(
             online_moments_variance_epsilon=(
                 options.online_moments_variance_epsilon
             ),
-            online_moments_reference_batch_size=settings.batch_size,
+            online_moments_reference_batch_size=(
+                settings.batch_size * (49 if settings.codebook_structure == "spatial" else 1)
+            ),
             sleep_component_sampling=options.sleep_component_sampling,
             sleep_diagnostics_decay=options.sleep_diagnostics_decay,
             sleep_diagnostics_min_effective_mass=(
                 options.sleep_diagnostics_min_effective_mass
             ),
-            sleep_diagnostics_reference_batch_size=settings.batch_size,
+            sleep_diagnostics_reference_batch_size=(
+                settings.batch_size * (49 if settings.codebook_structure == "spatial" else 1)
+            ),
             seed=settings.seed,
             device="auto",
         ),

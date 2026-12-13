@@ -274,3 +274,48 @@ def test_load_generation_model_reconstructs_convolutional_encoder_and_decoder(
 
     for name, value in original.state_dict().items():
         assert torch.equal(loaded.state_dict()[name], value)
+
+
+def test_load_generation_model_reconstructs_spatial_codebook_checkpoint(
+    tmp_path: Path,
+) -> None:
+    original = WakeSleepModel(
+        num_components=49,
+        latent_dim=2,
+        observation_dim=784,
+        recognition_architecture="conv",
+        decoder_architecture="conv",
+        codebook_structure="spatial",
+    )
+    checkpoint_path = tmp_path / "spatial_model.pt"
+    experiment_config = {
+        "dataset": "MNIST",
+        "num_components": 49,
+        "latent_dim": 2,
+        "observation_dim": 784,
+        "decoder_architecture": "conv",
+        "recognition_architecture": "conv",
+        "codebook_structure": "spatial",
+        "num_latent_positions": 49,
+        "categorical_prior": "learned",
+    }
+    torch.save(
+        {
+            "completed_epochs": 2,
+            "model_state_dict": original.state_dict(),
+            "extra_state": {"experiment_config": experiment_config},
+        },
+        checkpoint_path,
+    )
+
+    loaded, epoch, settings = generation.load_generation_model(
+        checkpoint_path,
+        torch.device("cpu"),
+    )
+    assert epoch == 2
+    assert settings.codebook_structure == "spatial"
+    assert loaded.codebook_structure == "spatial"
+    components, latents, observations = loaded.sample_prior(2)
+    assert components.shape == (2, 49)
+    assert latents.shape == (2, 49, 2)
+    assert observations.shape == (2, 784)

@@ -299,9 +299,20 @@ def evaluate_model(
     total_wake_loss = 0.0
     total_reconstruction_nll = 0.0
     total_posterior_entropy = 0.0
+    total_posterior_entropy_by_position = torch.zeros(
+        model.num_latent_positions,
+        device=evaluation_device,
+        dtype=torch.float64,
+    )
 
     # Running categorical and Gaussian sufficient statistics.
     posterior_probability_sum = torch.zeros(
+        num_components,
+        device=evaluation_device,
+        dtype=torch.float64,
+    )
+    posterior_probability_sum_by_position = torch.zeros(
+        model.num_latent_positions,
         num_components,
         device=evaluation_device,
         dtype=torch.float64,
@@ -344,6 +355,7 @@ def evaluate_model(
     )
 
     num_samples = 0
+    num_assignments = 0
     num_batches = 0
     was_training = model.training
 
@@ -363,13 +375,28 @@ def evaluate_model(
                     model.recognition(observations)
                 )
 
-                component_probabilities = torch.softmax(
+                probabilities = torch.softmax(
                     logits,
                     dim=-1,
                 ).to(dtype=torch.float64)
+                probabilities_by_position = probabilities.reshape(
+                    batch_size,
+                    model.num_latent_positions,
+                    num_components,
+                )
+                posterior_probability_sum_by_position += (
+                    probabilities_by_position.sum(dim=0)
+                )
+                component_probabilities = probabilities_by_position.reshape(
+                    -1, num_components
+                )
 
-                means = posterior_means.to(dtype=torch.float64)
-                variances = posterior_variances.to(dtype=torch.float64)
+                means = posterior_means.reshape(
+                    -1, num_components, latent_dim
+                ).to(dtype=torch.float64)
+                variances = posterior_variances.reshape(
+                    -1, num_components, latent_dim
+                ).to(dtype=torch.float64)
 
                 # -------------------------------------------------
                 # Recognition-to-codebook distribution mismatch
@@ -450,6 +477,9 @@ def evaluate_model(
                 total_posterior_entropy += _entropy(
                     component_probabilities
                 ).sum().item()
+                total_posterior_entropy_by_position += _entropy(
+                    probabilities_by_position
+                ).sum(dim=0)
 
                 assignments = component_probabilities.argmax(dim=-1)
 
@@ -485,10 +515,10 @@ def evaluate_model(
                     else:
                         # Both analytic and disabled estimators retain
                         # the categorical prior.
-                        wake_log_prob = (
-                            codebook.log_prior(component_indices)
-                            + log_observation
-                        )
+                        log_prior = codebook.log_prior(component_indices)
+                        if model.codebook_structure == "spatial":
+                            log_prior = log_prior.sum(dim=-1)
+                        wake_log_prob = log_prior + log_observation
 
                         if wake_codebook_estimator == "analytic":
                             expected_log_codebook = (
@@ -499,6 +529,10 @@ def evaluate_model(
                                     posterior_variances,
                                 )
                             )
+                            if model.codebook_structure == "spatial":
+                                expected_log_codebook = (
+                                    expected_log_codebook.sum(dim=-1)
+                                )
 
                             wake_log_prob = (
                                 wake_log_prob + expected_log_codebook
@@ -510,6 +544,7 @@ def evaluate_model(
                     )
 
                 num_samples += batch_size
+                num_assignments += batch_size * model.num_latent_positions
                 num_batches += 1
 
     finally:
@@ -522,7 +557,10 @@ def evaluate_model(
     # Aggregate posterior probabilities and component-conditioned
     # recognition moments
     # -------------------------------------------------------------
-    aggregate_posterior = posterior_probability_sum / num_samples
+    aggregate_posterior = posterior_probability_sum / num_assignments
+    aggregate_posterior_by_position = (
+        posterior_probability_sum_by_position / num_samples
+    )
 
     safe_mass = posterior_probability_sum.clamp_min(
         torch.finfo(torch.float64).tiny
@@ -590,7 +628,7 @@ def evaluate_model(
     # -------------------------------------------------------------
     recognition_mean_rms = torch.sqrt(
         posterior_squared_mean_moment.sum()
-        / (num_samples * latent_dim)
+        / (num_assignments * latent_dim)
     )
 
     codebook_mean_rms = (
@@ -639,28 +677,36 @@ def evaluate_model(
     prior_logits = codebook.logits.detach().to(dtype=torch.float64)
     prior_probabilities = torch.softmax(prior_logits, dim=0)
 
-    aggregate_entropy = _entropy(aggregate_posterior)
+    aggregate_entropy_by_position = _entropy(
+        aggregate_posterior_by_position
+    )
+    aggregate_entropy = aggregate_entropy_by_position.mean()
     prior_entropy = _entropy(prior_probabilities)
 
+    mean_posterior_entropy_by_position = (
+        total_posterior_entropy_by_position / num_samples
+    )
     mean_posterior_entropy = (
-        total_posterior_entropy / num_samples
+        mean_posterior_entropy_by_position.mean()
     )
 
-    # I_q(X; K) = H(q_bar(K)) - E_x[H(q(K | x))]
+    # The spatial prior factorizes over sites, so the information proxy is
+    # additive over the per-site marginal mutual informations.
     mutual_information = (
-        aggregate_entropy - mean_posterior_entropy
-    ).clamp_min(0.0)
+        aggregate_entropy_by_position
+        - mean_posterior_entropy_by_position
+    ).clamp_min(0.0).sum()
 
     # D_KL(q_bar(K) || p_pi(K))
     tiny = torch.finfo(torch.float64).tiny
 
     aggregate_posterior_prior_kl = (
-        aggregate_posterior
+        aggregate_posterior_by_position
         * (
-            aggregate_posterior.clamp_min(tiny).log()
-            - prior_probabilities.clamp_min(tiny).log()
+            aggregate_posterior_by_position.clamp_min(tiny).log()
+            - prior_probabilities.unsqueeze(0).clamp_min(tiny).log()
         )
-    ).sum().clamp_min(0.0)
+    ).sum(dim=-1).sum().clamp_min(0.0)
 
     # -------------------------------------------------------------
     # Final scalar metrics
@@ -685,7 +731,7 @@ def evaluate_model(
         reconstruction_nll=(
             total_reconstruction_nll / total_posterior_samples
         ),
-        mean_posterior_entropy_nats=mean_posterior_entropy,
+        mean_posterior_entropy_nats=mean_posterior_entropy.item(),
         aggregate_posterior_entropy_nats=aggregate_entropy.item(),
         aggregate_posterior_perplexity=aggregate_entropy.exp().item(),
         hard_components_used=hard_components_used,

@@ -64,6 +64,7 @@ class WakeSleepModel(nn.Module):
         decoder_output_bias_value: float = 0.0,
         decoder_negative_slope: float = 0.01,
         decoder_architecture: DecoderArchitecture = "mlp",
+        codebook_structure: str = "global",
     ) -> None:
         super().__init__()
 
@@ -75,6 +76,7 @@ class WakeSleepModel(nn.Module):
             codebook_initial_variance=codebook_initial_variance,
             decoder_hidden_dims=decoder_hidden_dims,
             decoder_architecture=decoder_architecture,
+            codebook_structure=codebook_structure,
             learnable_prior=learnable_prior,
             decoder_activation=decoder_activation,
             decoder_weight_init=decoder_weight_init,
@@ -92,6 +94,7 @@ class WakeSleepModel(nn.Module):
             latent_dim=latent_dim,
             hidden_dims=recognition_hidden_dims,
             architecture=recognition_architecture,
+            codebook_structure=codebook_structure,
             variance_floor=recognition_variance_floor,
             initial_variance=recognition_initial_variance,
             activation=recognition_activation,
@@ -107,6 +110,10 @@ class WakeSleepModel(nn.Module):
         self.num_components = num_components
         self.latent_dim = latent_dim
         self.observation_dim = observation_dim
+        self.codebook_structure = codebook_structure
+        self.num_latent_positions = (
+            self.generative.num_latent_positions
+        )
 
     @torch.no_grad()
     def initialize_stage1(
@@ -245,7 +252,10 @@ class WakeSleepModel(nn.Module):
     ) -> torch.Tensor:
         """Evaluate log q_phi(k, z | x)."""
         terms = self.log_posterior_terms(x, z, component_indices)
-        return sum(terms)
+        log_posterior = sum(terms)
+        if self.codebook_structure == "spatial":
+            return log_posterior.sum(dim=-1)
+        return log_posterior
 
     def generative_parameters(self):
         """Iterate over generative parameters (theta, eta, pi)."""
