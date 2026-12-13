@@ -19,6 +19,7 @@ If you are new to the repository, begin with the probabilistic model below, then
 - [Command-line options](#command-line-options)
 - [Checkpoints and outputs](#checkpoints-and-outputs)
 - [Evaluation and diagnostics](#evaluation-and-diagnostics)
+- [Spatial position-resolved diagnostics](#Spatial-position-resolved-diagnostics)
 - [Project structure](#project-structure)
 - [Tests and code quality](#tests-and-code-quality)
 - [Research scope](#research-scope)
@@ -865,6 +866,34 @@ The Sleep EMA is diagnostic-only. It does not update the generative codebook and
 
 The validation Wake loss is not a marginal log likelihood. The reconstruction NLL is evaluated using posterior latent samples and should not be interpreted as an exact marginal data likelihood.
 
+
+### Spatial position-resolved diagnostics
+
+For spatial codebooks, validation metrics are also recorded separately for
+each of the 49 positions in the 7x7 latent grid, in row-major order. These
+include hard assignment counts and utilization, aggregate posterior and
+prior marginals, aggregate and conditional posterior entropies, prior
+entropy, marginal mutual information, and posterior-to-prior marginal KL.
+
+The evaluation pipeline generates 7x7 maps of position-specific categorical
+statistics and heatmaps showing the evolution of position-wise mutual
+information and posterior-to-prior KL over training epochs.
+
+The spatial mutual-information and posterior-prior KL metrics reported as
+scalar values are sums of their position-wise marginal values. They are
+not joint mutual information or joint divergence measures for the complete
+categorical map. For PixelCNN priors, prior marginal probabilities are
+estimated from ancestral component maps, while the categorical-prior NLL
+is the exact teacher-forced joint negative log probability per map.
+
+Spatial recognition diagnostics additionally retain component-conditioned
+statistics for every position and component. These include recognition
+posterior means and a posterior-mass-weighted variance decomposition into
+within-component conditional variance, between-observation variance, and
+total posterior variance. These describe the recognition distributions,
+not the generative Gaussian codebook parameters.
+
+
 ### Generated figures
 
 The artifact pipeline generates:
@@ -878,6 +907,16 @@ The artifact pipeline generates:
 - Two-dimensional recognition component-mean geometry, including the global posterior mean and aggregate posterior component masses.
 - Decoder probabilities at component means.
 - Two-dimensional Gaussian codebook visualizations when $d=2$.
+- Position-resolved spatial categorical diagnostics, including 7x7 maps
+  and epoch-by-position heatmaps of marginal information and prior mismatch.
+- Position-specific posterior-expected recognition mean maps.
+- Position- and component-conditioned recognition mean heatmaps for each
+  latent dimension.
+- Position- and component-conditioned recognition variance heatmaps,
+  showing within-component, between-observation, and total posterior variance.
+- PixelCNN spatial prior-map generations and component-mean decodings,
+  pairing sampled 7x7 assignment maps with their corresponding images or
+  decoder probabilities.
 
 Figures for the best validation-Wake checkpoint are generated separately from figures for the best validation-mutual-information checkpoint where applicable. Component-balanced generations are diagnostic views of individual components; they are not samples from the complete prior distribution.
 
