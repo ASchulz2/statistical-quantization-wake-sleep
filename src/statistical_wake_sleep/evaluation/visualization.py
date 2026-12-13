@@ -311,6 +311,19 @@ def _load_history(history_path: str | Path) -> dict[str, Any]:
                 "num_samples",
                 context,
             )
+            if num_samples <= 0.0 or not num_samples.is_integer():
+                raise ValueError(
+                    f"num_samples in {context} must be a positive integer."
+                )
+            if any(
+                not value.is_integer()
+                for row in position_counts
+                for value in row
+            ):
+                raise ValueError(
+                    f"Position-wise hard counts must be integers in {context}."
+                )
+
             for position in range(matrix_shape[0]):
                 if not math.isclose(
                     sum(position_posterior[position]),
@@ -378,7 +391,9 @@ def _load_history(history_path: str | Path) -> dict[str, Any]:
                 context,
             )
             if any(
-                not value.is_integer() or value > matrix_shape[1]
+                not value.is_integer()
+                or value < 0.0
+                or value > matrix_shape[1]
                 for value in hard_used
             ):
                 raise ValueError(
