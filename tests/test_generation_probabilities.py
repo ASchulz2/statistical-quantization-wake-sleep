@@ -141,6 +141,7 @@ def test_plot_spatial_prior_map_generations_shows_sampled_maps_and_images(
         num_images=2,
         columns=2,
         seed=37,
+        standard_deviation_scale=0.5,
         device="cpu",
     )
 
