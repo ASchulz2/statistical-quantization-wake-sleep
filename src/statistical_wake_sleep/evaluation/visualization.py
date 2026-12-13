@@ -127,6 +127,7 @@ def _load_history(history_path: str | Path) -> dict[str, Any]:
 
     component_count = None
     position_count = None
+    position_latent_dim = None
     previous_epoch = 0
     position_fields = (
         "hard_component_counts_by_position",
@@ -384,22 +385,164 @@ def _load_history(history_path: str | Path) -> dict[str, Any]:
                     f"Position-wise recognition mean vectors must have "
                     f"a consistent latent dimension in {context}."
                 )
+            if position_latent_dim is None:
+                position_latent_dim = len(position_means[0])
+            elif len(position_means[0]) != position_latent_dim:
+                raise ValueError(
+                    f"Recognition latent dimension changes across "
+                    f"positions in {context}."
+                )
 
             hard_used = _numeric_vector(
                 validation,
                 "hard_components_used_by_position",
                 context,
             )
+            expected_hard_used = [
+                float(sum(value > 0.0 for value in row))
+                for row in position_counts
+            ]
             if any(
                 not value.is_integer()
                 or value < 0.0
                 or value > matrix_shape[1]
                 for value in hard_used
+            ) or any(
+                not math.isclose(actual, expected, abs_tol=0.0)
+                for actual, expected in zip(
+                    hard_used,
+                    expected_hard_used,
+                    strict=True,
+                )
             ):
                 raise ValueError(
                     f"Hard component utilization by position is invalid "
                     f"in {context}."
                 )
+
+            # Position-resolved matrices must reduce to the legacy pooled
+            # component statistics when averaged/summed across sites.
+            pooled_posterior = [
+                sum(row[component] for row in position_posterior)
+                / matrix_shape[0]
+                for component in range(matrix_shape[1])
+            ]
+            pooled_prior = [
+                sum(row[component] for row in position_prior)
+                / matrix_shape[0]
+                for component in range(matrix_shape[1])
+            ]
+            pooled_counts = [
+                sum(row[component] for row in position_counts)
+                for component in range(matrix_shape[1])
+            ]
+            for name, actual_values, expected_values in (
+                ("posterior", aggregate, pooled_posterior),
+                ("prior", prior, pooled_prior),
+                ("hard counts", counts, pooled_counts),
+            ):
+                if any(
+                    not math.isclose(
+                        actual,
+                        expected,
+                        rel_tol=1e-4,
+                        abs_tol=1e-4,
+                    )
+                    for actual, expected in zip(
+                        actual_values,
+                        expected_values,
+                        strict=True,
+                    )
+                ):
+                    raise ValueError(
+                        f"Position-resolved {name} do not reproduce the "
+                        f"pooled values in {context}."
+                    )
+
+            aggregate_entropy_values = _numeric_vector(
+                validation,
+                "aggregate_posterior_entropy_by_position_nats",
+                context,
+            )
+            conditional_entropy_values = _numeric_vector(
+                validation,
+                "mean_posterior_entropy_by_position_nats",
+                context,
+            )
+            prior_entropy_values = _numeric_vector(
+                validation,
+                "prior_entropy_by_position_nats",
+                context,
+            )
+            mutual_information_values = _numeric_vector(
+                validation,
+                "mutual_information_by_position_nats",
+                context,
+            )
+            prior_kl_values = _numeric_vector(
+                validation,
+                "aggregate_posterior_prior_kl_by_position_nats",
+                context,
+            )
+
+            def entropy(probabilities: list[float]) -> float:
+                return -sum(
+                    probability * math.log(probability)
+                    for probability in probabilities
+                    if probability > 0.0
+                )
+
+            for position in range(matrix_shape[0]):
+                expected_aggregate_entropy = entropy(
+                    position_posterior[position]
+                )
+                expected_prior_entropy = entropy(position_prior[position])
+                expected_mutual_information = max(
+                    0.0,
+                    expected_aggregate_entropy
+                    - conditional_entropy_values[position],
+                )
+                expected_prior_kl = sum(
+                    q_value * math.log(q_value / p_value)
+                    for q_value, p_value in zip(
+                        position_posterior[position],
+                        position_prior[position],
+                        strict=True,
+                    )
+                    if q_value > 0.0
+                )
+                for name, actual, expected in (
+                    (
+                        "aggregate posterior entropy",
+                        aggregate_entropy_values[position],
+                        expected_aggregate_entropy,
+                    ),
+                    (
+                        "prior entropy",
+                        prior_entropy_values[position],
+                        expected_prior_entropy,
+                    ),
+                    (
+                        "marginal mutual information",
+                        mutual_information_values[position],
+                        expected_mutual_information,
+                    ),
+                    (
+                        "posterior-to-prior marginal KL",
+                        prior_kl_values[position],
+                        max(0.0, expected_prior_kl),
+                    ),
+                ):
+                    if not math.isclose(
+                        actual,
+                        expected,
+                        rel_tol=1e-4,
+                        abs_tol=1e-4,
+                    ):
+                        raise ValueError(
+                            f"Position-wise {name} is inconsistent "
+                            f"with its distribution in {context}."
+                        )
 
     return payload
 
