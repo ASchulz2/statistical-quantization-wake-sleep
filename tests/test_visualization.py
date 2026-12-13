@@ -304,6 +304,7 @@ def test_spatial_history_rejects_non_rectangular_position_matrices(tmp_path):
 def test_spatial_history_rejects_pooled_marginal_inconsistency(tmp_path):
     history = make_spatial_history()
     history["epochs"][1]["validation"]["aggregate_posterior_probs"][0] += 0.1
+    history["epochs"][1]["validation"]["aggregate_posterior_probs"][1] -= 0.1
 
     history_path = tmp_path / "inconsistent_spatial_history.json"
     history_path.write_text(json.dumps(history), encoding="utf-8")
