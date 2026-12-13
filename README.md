@@ -895,7 +895,7 @@ A checkpoint must be selected explicitly so that generation never silently
 falls back to an older experiment. Run the script from the repository root:
 
 ```powershell
-python .\\scripts\\generate_from_checkpoint.py --checkpoint ".\\runs\\spatial_component_variance_main_50ep_20261213\\mnist_ws_seed42_spatial_codebook_pixelcnn_c8_l2\\best.pt"
+python .\scripts\generate_from_checkpoint.py --checkpoint ".\runs\spatial_component_variance_main_50ep_20261213\mnist_ws_seed42_spatial_codebook_pixelcnn_c8_l2\best.pt"
 ```
 
 Choose the checkpoint deliberately:
@@ -946,11 +946,11 @@ original Gaussian prior.
 The initial scale can be selected with `--std-scale`. The device, output
 directory, initial sample count, grid columns, seed, and PixelCNN prior
 diagnostic sample count are configurable; use
-`python .\\scripts\\generate_from_checkpoint.py --help` for details.
+`python .\scripts\generate_from_checkpoint.py --help` for details.
 For example, to begin with a broader latent distribution:
 
 ```powershell
-python .\\scripts\\generate_from_checkpoint.py --checkpoint ".\\runs\\spatial_component_variance_main_50ep_20261213\\mnist_ws_seed42_spatial_codebook_pixelcnn_c8_l2\\best.pt" --std-scale 1.5
+python .\scripts\generate_from_checkpoint.py --checkpoint ".\runs\spatial_component_variance_main_50ep_20261213\mnist_ws_seed42_spatial_codebook_pixelcnn_c8_l2\best.pt" --std-scale 1.5
 ```
 
 
