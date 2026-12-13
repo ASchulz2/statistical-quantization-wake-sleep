@@ -235,12 +235,10 @@ def _load_history(history_path: str | Path) -> dict[str, Any]:
                 f"in epoch record {index}."
             )
         variance_presence.append(variance_field_count == len(variance_fields))
-    # Resumed histories can mix epochs written before and after a diagnostic
-    # was introduced. Validate any complete variance records, but only
-    # produce the longitudinally consistent variance plot when all epochs
-    # contain the complete set.
+    # Resumed histories can mix epochs written before and after a diagnostic.
+    # Validate any complete variance records, but plot them only when all
+    # epochs contain the complete set.
     has_complete_positionwise_fields = all(positionwise_presence)
-    has_complete_position_variance_fields = all(variance_presence)
 
     for index, record in enumerate(records):
         context = f"epoch record {index}"
