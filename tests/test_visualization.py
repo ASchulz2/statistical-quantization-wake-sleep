@@ -301,6 +301,36 @@ def test_spatial_history_rejects_non_rectangular_position_matrices(tmp_path):
         plot_experiment_history(history_path)
 
 
+def test_spatial_history_rejects_pooled_marginal_inconsistency(tmp_path):
+    history = make_spatial_history()
+    history["epochs"][1]["validation"]["aggregate_posterior_probs"][0] += 0.1
+
+    history_path = tmp_path / "inconsistent_spatial_history.json"
+    history_path.write_text(json.dumps(history), encoding="utf-8")
+
+    with pytest.raises(
+        ValueError,
+        match="do not reproduce the pooled values",
+    ):
+        plot_experiment_history(history_path)
+
+
+def test_spatial_history_rejects_non_integer_hard_counts(tmp_path):
+    history = make_spatial_history()
+    history["epochs"][0]["validation"][
+        "hard_component_counts_by_position"
+    ][0][0] = 19.5
+    history["epochs"][0]["validation"][
+        "hard_component_counts_by_position"
+    ][0][1] = 0.5
+
+    history_path = tmp_path / "fractional_spatial_counts.json"
+    history_path.write_text(json.dumps(history), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="must be integers"):
+        plot_experiment_history(history_path)
+
+
 def test_mixed_legacy_spatial_history_skips_position_history_plots(
     tmp_path,
 ):
