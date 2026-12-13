@@ -164,6 +164,14 @@ class ExperimentPaths:
         return self.checkpoint_dir / "best_mutual_information.pt"
 
     @property
+    def best_soft_commitment(self) -> Path:
+        return self.checkpoint_dir / "best_soft_commitment.pt"
+
+    @property
+    def best_reconstruction_nll(self) -> Path:
+        return self.checkpoint_dir / "best_reconstruction_nll.pt"
+
+    @property
     def history(self) -> Path:
         return self.checkpoint_dir / "history.json"
 
@@ -181,6 +189,8 @@ class ExperimentPaths:
             self.latest,
             self.best_wake,
             self.best_mutual_information,
+            self.best_soft_commitment,
+            self.best_reconstruction_nll,
             self.history,
         )
         return files + tuple(

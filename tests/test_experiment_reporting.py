@@ -62,6 +62,7 @@ def make_validation_metrics() -> ValidationMetrics:
         codebook_variance_max=2.0,
         mutual_information_x_k_nats=0.2,
         aggregate_posterior_prior_kl_nats=0.01,
+        recognition_soft_commitment_mse_per_dimension=0.15,
         recognition_posterior_weighted_within_component_variance_mean=0.2,
         recognition_posterior_weighted_between_observation_variance_mean=0.5,
         recognition_posterior_weighted_between_component_variance_mean=0.3,
@@ -156,6 +157,10 @@ def test_save_history_json_preserves_expected_schema(tmp_path) -> None:
         best_epoch=1,
         best_validation_mutual_information=0.2,
         best_mutual_information_epoch=1,
+        best_validation_soft_commitment_mse_per_dimension=0.15,
+        best_soft_commitment_epoch=1,
+        best_validation_reconstruction_nll=8.0,
+        best_reconstruction_nll_epoch=1,
     )
 
     payload = json.loads(output_path.read_text(encoding="utf-8"))
@@ -187,6 +192,13 @@ def test_save_history_json_preserves_expected_schema(tmp_path) -> None:
     assert payload["best_validation_wake_loss"] == 11.0
     assert payload["best_validation_mutual_information"] == 0.2
     assert payload["best_mutual_information_epoch"] == 1
+    assert (
+        payload["best_validation_soft_commitment_mse_per_dimension"]
+        == 0.15
+    )
+    assert payload["best_soft_commitment_epoch"] == 1
+    assert payload["best_validation_reconstruction_nll"] == 8.0
+    assert payload["best_reconstruction_nll_epoch"] == 1
     assert payload["epochs"][0]["training"]["epoch"] == 1
     assert payload["epochs"][0]["validation"] == validation_history[0]
     assert not output_path.with_name(output_path.name + ".tmp").exists()
@@ -210,6 +222,10 @@ def test_save_history_json_rejects_mismatched_history_lengths(
             best_epoch=1,
             best_validation_mutual_information=0.2,
             best_mutual_information_epoch=1,
+            best_validation_soft_commitment_mse_per_dimension=0.15,
+            best_soft_commitment_epoch=1,
+            best_validation_reconstruction_nll=8.0,
+            best_reconstruction_nll_epoch=1,
         )
 
 
@@ -256,9 +272,46 @@ def test_print_epoch_metrics_includes_key_sections(capsys) -> None:
     assert "Categorical posterior" in output
     assert "Statistical codebook" in output
     assert "Mutual information I_q(X;K)" in output
+    assert "Soft commitment MSE/dim: 0.150000" in output
+    assert "Training soft commitment MSE/dim:" in output
     assert "Posterior-mass-weighted variance decomposition" in output
     assert "Between-component C_q" in output
     assert "Marginal posterior total" in output
+
+
+def test_check_finite_values_rejects_missing_validation_soft_commitment():
+    model = nn.Linear(2, 2)
+    validation_metrics = replace(
+        make_validation_metrics(),
+        recognition_soft_commitment_mse_per_dimension=None,
+    )
+
+    with pytest.raises(
+        FloatingPointError,
+        match="Validation soft commitment MSE per dimension is unavailable",
+    ):
+        check_finite_values(
+            model,
+            make_training_metrics(),
+            validation_metrics,
+        )
+
+
+def test_print_epoch_metrics_labels_spatial_soft_commitment_as_position_sum(
+    capsys,
+) -> None:
+    print_epoch_metrics(
+        make_training_metrics(),
+        make_validation_metrics(),
+        codebook_structure="spatial",
+    )
+
+    output = capsys.readouterr().out
+
+    assert (
+        "Sum position-wise soft commitment MSE/dim: 0.150000"
+        in output
+    )
 
 
 def test_print_component_diagnostics_includes_all_components(

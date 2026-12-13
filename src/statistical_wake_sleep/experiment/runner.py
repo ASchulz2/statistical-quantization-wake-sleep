@@ -175,9 +175,9 @@ def _recover_best_checkpoints(
     if state.start_epoch <= 0:
         return
 
-    # latest.pt is written before the corresponding best checkpoint.
-    # A process interruption between those writes must not lose the
-    # latest epoch when it is also the best epoch.
+    # latest.pt is written before the criterion-specific best checkpoints.
+    # A process interruption between those writes must not lose a best
+    # checkpoint when the latest epoch also wins that criterion.
     if state.best_epoch == state.start_epoch:
         _save_resumable_checkpoint(
             paths.best_wake,
@@ -185,13 +185,26 @@ def _recover_best_checkpoints(
             state,
         )
 
-    # Recover the best-MI checkpoint if its update was interrupted.
-    if (
-        state.best_mutual_information_epoch == state.start_epoch
-        and not paths.best_mutual_information.is_file()
-    ):
+    # Rewrite a criterion-specific checkpoint whenever the latest epoch
+    # won that criterion. The existing file may be an older best checkpoint
+    # whose replacement was interrupted.
+    if state.best_mutual_information_epoch == state.start_epoch:
         _save_resumable_checkpoint(
             paths.best_mutual_information,
+            components,
+            state,
+        )
+
+    if state.best_soft_commitment_epoch == state.start_epoch:
+        _save_resumable_checkpoint(
+            paths.best_soft_commitment,
+            components,
+            state,
+        )
+
+    if state.best_reconstruction_nll_epoch == state.start_epoch:
+        _save_resumable_checkpoint(
+            paths.best_reconstruction_nll,
             components,
             state,
         )
@@ -215,6 +228,16 @@ def _save_history(
         ),
         best_mutual_information_epoch=(
             state.best_mutual_information_epoch
+        ),
+        best_validation_soft_commitment_mse_per_dimension=(
+            state.best_validation_soft_commitment_mse_per_dimension
+        ),
+        best_soft_commitment_epoch=state.best_soft_commitment_epoch,
+        best_validation_reconstruction_nll=(
+            state.best_validation_reconstruction_nll
+        ),
+        best_reconstruction_nll_epoch=(
+            state.best_reconstruction_nll_epoch
         ),
     )
 
@@ -378,16 +401,19 @@ def run_experiment(
             codebook_structure=settings.codebook_structure,
         )
 
-        is_best_wake, is_best_mutual_information = (
-            state.record_validation(
-                validation_metrics,
-                training_metrics.epoch,
-            )
+        (
+            is_best_wake,
+            is_best_mutual_information,
+            is_best_soft_commitment,
+            is_best_reconstruction_nll,
+        ) = state.record_validation(
+            validation_metrics,
+            training_metrics.epoch,
         )
         state.start_epoch = training_metrics.epoch
 
-        # Save latest first. If the process is interrupted afterward,
-        # resume can reconstruct either best checkpoint when necessary.
+        # Save latest first. If interrupted afterward, resume can recover
+        # any criterion-specific best checkpoint updated in this epoch.
         _save_resumable_checkpoint(
             paths.latest,
             components,
@@ -417,6 +443,32 @@ def run_experiment(
                 f"epoch {state.best_mutual_information_epoch}, "
                 "validation MI "
                 f"{state.best_validation_mutual_information:.6f} nats"
+            )
+
+        if is_best_soft_commitment:
+            _save_resumable_checkpoint(
+                paths.best_soft_commitment,
+                components,
+                state,
+            )
+            print(
+                "\nNew best soft-commitment checkpoint: "
+                f"epoch {state.best_soft_commitment_epoch}, "
+                "validation soft commitment "
+                f"{state.best_validation_soft_commitment_mse_per_dimension:.6f}"
+            )
+
+        if is_best_reconstruction_nll:
+            _save_resumable_checkpoint(
+                paths.best_reconstruction_nll,
+                components,
+                state,
+            )
+            print(
+                "\nNew best reconstruction-NLL checkpoint: "
+                f"epoch {state.best_reconstruction_nll_epoch}, "
+                "validation reconstruction NLL "
+                f"{state.best_validation_reconstruction_nll:.6f}"
             )
 
         _save_history(
@@ -457,13 +509,40 @@ def run_experiment(
         "  Best validation Wake loss:",
         f"{state.best_validation_wake_loss:.6f}",
     )
+    best_soft_commitment_label = (
+        "  Best sum position-wise soft commitment MSE/dim:"
+        if settings.codebook_structure == "spatial"
+        else "  Best validation soft commitment MSE/dim:"
+    )
+    print(
+        best_soft_commitment_label,
+        f"{state.best_validation_soft_commitment_mse_per_dimension:.6f}",
+    )
+    print("  Best soft-commitment epoch:", state.best_soft_commitment_epoch)
+    print(
+        "  Best validation reconstruction NLL (nats/image):",
+        f"{state.best_validation_reconstruction_nll:.6f}",
+    )
+    print(
+        "  Best reconstruction-NLL epoch:",
+        state.best_reconstruction_nll_epoch,
+    )
     print(
         "  Final validation Wake loss:",
         f"{final_validation.validation_wake_loss:.6f}",
     )
     print(
-        "  Final reconstruction NLL:",
+        "  Final reconstruction NLL (nats/image):",
         f"{final_validation.reconstruction_nll:.6f}",
+    )
+    final_soft_commitment_label = (
+        "  Final sum position-wise soft commitment MSE/dim:"
+        if settings.codebook_structure == "spatial"
+        else "  Final validation soft commitment MSE/dim:"
+    )
+    print(
+        final_soft_commitment_label,
+        f"{final_validation.recognition_soft_commitment_mse_per_dimension:.6f}",
     )
     print(
         "  Final categorical prior NLL:",
@@ -503,6 +582,8 @@ def run_experiment(
     print("  Best:  ", paths.best_wake)
     print("  History:", paths.history)
     print("  Best mutual information:", paths.best_mutual_information)
+    print("  Best soft commitment:", paths.best_soft_commitment)
+    print("  Best reconstruction NLL:", paths.best_reconstruction_nll)
 
     return ExperimentRun(
         components=components,

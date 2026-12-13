@@ -26,11 +26,22 @@ def check_finite_values(
     validation_metrics: ValidationMetrics,
 ) -> None:
     """Check training metrics and model parameters for numerical stability."""
+    validation_soft_commitment = (
+        validation_metrics.recognition_soft_commitment_mse_per_dimension
+    )
+    if validation_soft_commitment is None:
+        raise FloatingPointError(
+            "Validation soft commitment MSE per dimension is unavailable."
+        )
+
     metrics = {
         "Training Wake loss": training_metrics.wake_loss,
         "Training Sleep loss": training_metrics.sleep_loss,
         "Validation Wake loss": validation_metrics.validation_wake_loss,
-        "Reconstruction NLL": validation_metrics.reconstruction_nll,
+        "Validation reconstruction NLL": validation_metrics.reconstruction_nll,
+        "Validation soft commitment MSE per dimension": (
+            validation_soft_commitment
+        ),
         "Categorical prior NLL": validation_metrics.categorical_prior_nll,
         "Training mutual information": training_metrics.mutual_information,
         "Training conditional codebook KL": (
@@ -97,6 +108,16 @@ def print_epoch_metrics(
         "  Reconstruction NLL/pixel: "
         f"{validation_metrics.reconstruction_nll / 784:.6f}"
     )
+    validation_soft_commitment = (
+        validation_metrics.recognition_soft_commitment_mse_per_dimension
+    )
+    if validation_soft_commitment is not None:
+        soft_commitment_label = (
+            "  Sum position-wise soft commitment MSE/dim:"
+            if codebook_structure == "spatial"
+            else "  Soft commitment MSE/dim:"
+        )
+        print(f"{soft_commitment_label} {validation_soft_commitment:.6f}")
 
     print("\nCategorical posterior")
     print(
@@ -174,11 +195,11 @@ def print_epoch_metrics(
         + f"{validation_metrics.mutual_information_x_k_nats:.4f} nats"
     )
     print(
-        "  Conditional codebook KL: "
+        "  Training conditional codebook KL: "
         f"{training_metrics.recognition_conditional_codebook_kl:.6f} nats"
     )
     print(
-        "  Soft commitment MSE/dim:  "
+        "  Training soft commitment MSE/dim: "
         f"{training_metrics.recognition_soft_commitment_mse_per_dimension:.6f}"
     )
     divergence_label = (
@@ -282,6 +303,10 @@ def save_history_json(
     best_epoch: int,
     best_validation_mutual_information: float,
     best_mutual_information_epoch: int,
+    best_validation_soft_commitment_mse_per_dimension: float,
+    best_soft_commitment_epoch: int,
+    best_validation_reconstruction_nll: float,
+    best_reconstruction_nll_epoch: int,
 ) -> None:
     """Atomically write human-readable training and validation history."""
     if len(trainer.history) != len(validation_history):
@@ -310,6 +335,14 @@ def save_history_json(
             best_validation_mutual_information
         ),
         "best_mutual_information_epoch": best_mutual_information_epoch,
+        "best_validation_soft_commitment_mse_per_dimension": (
+            best_validation_soft_commitment_mse_per_dimension
+        ),
+        "best_soft_commitment_epoch": best_soft_commitment_epoch,
+        "best_validation_reconstruction_nll": (
+            best_validation_reconstruction_nll
+        ),
+        "best_reconstruction_nll_epoch": best_reconstruction_nll_epoch,
         "epochs": epoch_records,
     }
 

@@ -801,6 +801,8 @@ checkpoints/
     ├── latest.pt
     ├── best.pt
     ├── best_mutual_information.pt
+    ├── best_soft_commitment.pt
+    ├── best_reconstruction_nll.pt
     ├── history.json
     ├── plots/
     └── diagnostics/
@@ -811,7 +813,9 @@ The main files are:
 - **latest.pt** — state of the most recently completed epoch, including optimizer states, random-number-generator states, online codebook moment sufficient statistics when selected, and Sleep diagnostic EMA state.
 - **best.pt** — checkpoint with the lowest validation Wake loss.
 - **best_mutual_information.pt** — checkpoint with the highest validation mutual information.
-- **history.json** — experiment configuration, per-epoch training and validation metrics, and best-checkpoint information.
+- **best_soft_commitment.pt** — checkpoint with the lowest validation soft-commitment MSE between recognition posterior means and Gaussian codebook means. For spatial codebooks, the position-wise values are summed.
+- **best_reconstruction_nll.pt** — checkpoint with the lowest validation reconstruction NLL, estimated from posterior latent samples.
+- **history.json** — experiment configuration, per-epoch training and validation metrics, and best values and epochs for each selection criterion.
 - **plots/** — generated training, validation, reconstruction, and generation figures.
 - **diagnostics/** — component-to-digit association tables.
 
@@ -941,6 +945,8 @@ Choose the checkpoint deliberately:
 
 - `best.pt` selects the epoch with the lowest validation Wake loss.
 - `best_mutual_information.pt` selects the epoch with the highest validation mutual information.
+- `best_soft_commitment.pt` selects the epoch with the lowest validation soft-commitment MSE.
+- `best_reconstruction_nll.pt` selects the epoch with the lowest validation reconstruction NLL.
 - `latest.pt` selects the last completed epoch.
 
 The script prints the reconstructed model, recognition and decoder
@@ -1061,7 +1067,7 @@ Run Ruff over the source, tests, and compatibility entrypoint:
 ruff check src tests scripts train.py
 ```
 
-The tests cover probability distributions and sampling, model interfaces, Wake and Sleep objectives, gradient ownership, training behavior, initialization, checkpoint restoration, evaluation metrics, artifact generation, and command-line behavior.
+The tests cover probability distributions and sampling, model interfaces, Wake and Sleep objectives, gradient ownership, training behavior, initialization, checkpoint restoration and selection by validation Wake loss, mutual information, soft commitment, and reconstruction NLL, evaluation metrics, artifact generation, and command-line behavior.
 
 ## Research scope
 
