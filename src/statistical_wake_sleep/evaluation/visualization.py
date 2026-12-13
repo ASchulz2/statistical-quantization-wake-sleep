@@ -1601,25 +1601,28 @@ def plot_experiment_history(
     # Position-specific posterior means show the average recognition latent
     # location at each grid site. This is a shared-codebook diagnostic: the
     # recognition network may produce different means at different positions.
-    if is_spatial and component_means.shape[1] == 2:
-        raw_position_means = mean_validation.get(
-            "recognition_posterior_mean_vectors_by_position"
+    raw_position_means = mean_validation.get(
+        "recognition_posterior_mean_vectors_by_position"
+    )
+    if is_spatial and raw_position_means:
+        position_means = np.asarray(
+            raw_position_means,
+            dtype=np.float64,
         )
-        if raw_position_means:
-            position_means = np.asarray(
-                raw_position_means,
-                dtype=np.float64,
+        if (
+            position_means.ndim != 2
+            or position_means.shape[0] != 49
+        ):
+            raise ValueError(
+                "Spatial recognition posterior means must have 49 "
+                "position rows."
             )
-            if position_means.shape != (49, 2):
-                raise ValueError(
-                    "Spatial recognition posterior means must have "
-                    "shape (49, 2)."
-                )
-            if not np.isfinite(position_means).all():
-                raise ValueError(
-                    "Spatial recognition posterior means must be finite."
-                )
+        if not np.isfinite(position_means).all():
+            raise ValueError(
+                "Spatial recognition posterior means must be finite."
+            )
 
+        if position_means.shape[1] == 2:
             figure, axes = plt.subplots(1, 2, figsize=(10, 4))
             for dimension, axis in enumerate(axes):
                 image = axis.imshow(
