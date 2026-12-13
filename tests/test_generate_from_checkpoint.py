@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
 import torch
 
 from scripts import generate_from_checkpoint as generation
@@ -322,6 +323,75 @@ def test_load_generation_model_reconstructs_spatial_codebook_checkpoint(
 
 
 
+def test_interactive_generation_uses_spatial_pixelcnn_map_visualization(
+    monkeypatch,
+    tmp_path: Path,
+) -> None:
+    model = WakeSleepModel(
+        num_components=49,
+        latent_dim=2,
+        observation_dim=784,
+        recognition_architecture="conv",
+        decoder_architecture="conv",
+        codebook_structure="spatial",
+        categorical_prior="pixelcnn",
+        prior_hidden_channels=8,
+        prior_layers=2,
+    )
+    calls: list[dict[str, object]] = []
+
+    def fake_plot_spatial_prior_map_generations(
+        model_arg: WakeSleepModel,
+        output_path: Path,
+        **kwargs: object,
+    ) -> Path:
+        assert model_arg is model
+        calls.append({"output_path": output_path, **kwargs})
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        output_path.touch()
+        return output_path
+
+    monkeypatch.setattr(
+        generation,
+        "plot_spatial_prior_map_generations",
+        fake_plot_spatial_prior_map_generations,
+    )
+    monkeypatch.setattr("builtins.input", lambda _prompt: "")
+
+    generation.run_interactive_generation(
+        model,
+        checkpoint_label="PixelCNN checkpoint",
+        output_dir=tmp_path / "generated",
+        initial_num_images=2,
+        columns=2,
+        seed=37,
+        standard_deviation_scale=0.5,
+        device=torch.device("cpu"),
+    )
+
+    assert len(calls) == 1
+    assert calls[0]["output_path"] == (
+        tmp_path
+        / "generated"
+        / "round_0001_n0002_std0p5_spatial_maps.png"
+    )
+    assert calls[0]["num_images"] == 2
+    assert calls[0]["columns"] == 2
+    assert calls[0]["seed"] == 37
+    assert calls[0]["standard_deviation_scale"] == 0.5
+
+
+def test_generation_parser_requires_checkpoint_and_configures_prior_diagnostics() -> None:
+    with pytest.raises(SystemExit) as error:
+        generation.build_argument_parser().parse_args([])
+    assert error.value.code == 2
+
+    args = generation.build_argument_parser().parse_args(
+        ["--checkpoint", "best.pt", "--prior-diagnostic-maps", "512"]
+    )
+    assert args.checkpoint == Path("best.pt")
+    assert args.prior_diagnostic_maps == 512
+
 def test_load_generation_model_reconstructs_pixelcnn_spatial_checkpoint(
     tmp_path: Path,
 ) -> None:
@@ -335,6 +405,10 @@ def test_load_generation_model_reconstructs_pixelcnn_spatial_checkpoint(
         categorical_prior="pixelcnn",
         prior_hidden_channels=8,
         prior_layers=2,
+        recognition_activation="tanh",
+        recognition_weight_init="auto",
+        decoder_activation="tanh",
+        decoder_weight_init="auto",
     )
     checkpoint_path = tmp_path / "pixelcnn_model.pt"
     experiment_config = {
@@ -347,6 +421,10 @@ def test_load_generation_model_reconstructs_pixelcnn_spatial_checkpoint(
         "categorical_prior": "pixelcnn",
         "prior_hidden_channels": 8,
         "prior_layers": 2,
+        "recognition_activation": "tanh",
+        "recognition_weight_init": "auto",
+        "decoder_activation": "tanh",
+        "decoder_weight_init": "auto",
         "decoder_hidden_dims": [256, 512],
         "recognition_hidden_dims": [512, 256],
         "batch_size": 2,
@@ -370,6 +448,10 @@ def test_load_generation_model_reconstructs_pixelcnn_spatial_checkpoint(
     assert settings.codebook_structure == "spatial"
     assert settings.prior_hidden_channels == 8
     assert settings.prior_layers == 2
+    assert settings.recognition_activation == "tanh"
+    assert settings.recognition_weight_init == "auto"
+    assert settings.decoder_activation == "tanh"
+    assert settings.decoder_weight_init == "auto"
     assert loaded.categorical_prior == "pixelcnn"
     assert loaded.generative.spatial_prior is not None
     for name, value in original.state_dict().items():

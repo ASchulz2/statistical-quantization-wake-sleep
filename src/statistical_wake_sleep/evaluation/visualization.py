@@ -209,7 +209,13 @@ def _load_history(history_path: str | Path) -> dict[str, Any]:
         "recognition_posterior_mean_vectors_by_position",
     )
     positionwise_presence = []
-    for record in records:
+    variance_fields = (
+        "recognition_within_component_variance_by_position_component",
+        "recognition_between_observation_variance_by_position_component",
+        "recognition_total_posterior_variance_by_position_component",
+    )
+    variance_presence = []
+    for index, record in enumerate(records):
         validation = (
             record.get("validation", {})
             if isinstance(record, dict)
@@ -220,9 +226,18 @@ def _load_history(history_path: str | Path) -> dict[str, Any]:
         positionwise_presence.append(
             all(field in validation for field in position_fields)
         )
-    # A resumed run may contain legacy epochs without the newer arrays.
-    # Retain backward compatibility and plot position-wise histories only
-    # when every epoch has the complete diagnostic set.
+        variance_field_count = sum(
+            field in validation for field in variance_fields
+        )
+        if variance_field_count not in (0, len(variance_fields)):
+            raise ValueError(
+                f"Position-conditioned variance diagnostics are incomplete "
+                f"in epoch record {index}."
+            )
+        variance_presence.append(variance_field_count == len(variance_fields))
+    # Resumed histories can mix epochs written before and after a diagnostic.
+    # Validate any complete variance records, but plot them only when all
+    # epochs contain the complete set.
     has_complete_positionwise_fields = all(positionwise_presence)
 
     for index, record in enumerate(records):
@@ -355,6 +370,70 @@ def _load_history(history_path: str | Path) -> dict[str, Any]:
                         f"latent_dim] consistent with the other diagnostics "
                         f"in {context}."
                     )
+
+            if variance_presence[index]:
+                position_variance_fields = (
+                    "recognition_within_component_variance_by_position_component",
+                    "recognition_between_observation_variance_by_position_component",
+                    "recognition_total_posterior_variance_by_position_component",
+                )
+                position_variances = {
+                    field: _numeric_tensor3(validation, field, context)
+                    for field in position_variance_fields
+                }
+                expected_shape = (
+                    len(position_posterior),
+                    len(position_posterior[0]),
+                    len(position_means[0]),
+                )
+                for field, values in position_variances.items():
+                    actual_shape = (
+                        len(values),
+                        len(values[0]),
+                        len(values[0][0]),
+                    )
+                    if actual_shape != expected_shape:
+                        raise ValueError(
+                            f"'{field}' in {context} must have shape "
+                            f"{expected_shape}, received {actual_shape}."
+                        )
+                    if any(
+                        value < 0.0
+                        for position_values in values
+                        for component_values in position_values
+                        for value in component_values
+                    ):
+                        raise ValueError(
+                            f"'{field}' in {context} must be nonnegative."
+                        )
+
+                within_variance = position_variances[
+                    "recognition_within_component_variance_by_position_component"
+                ]
+                between_variance = position_variances[
+                    "recognition_between_observation_variance_by_position_component"
+                ]
+                total_variance = position_variances[
+                    "recognition_total_posterior_variance_by_position_component"
+                ]
+                for position in range(expected_shape[0]):
+                    for component in range(expected_shape[1]):
+                        for dimension in range(expected_shape[2]):
+                            expected_total = (
+                                within_variance[position][component][dimension]
+                                + between_variance[position][component][dimension]
+                            )
+                            if not math.isclose(
+                                total_variance[position][component][dimension],
+                                expected_total,
+                                rel_tol=1e-4,
+                                abs_tol=1e-6,
+                            ):
+                                raise ValueError(
+                                    "Position-conditioned total posterior "
+                                    "variance must equal within-component "
+                                    f"plus between-observation variance in {context}."
+                                )
 
             matrix_shape = (
                 len(position_posterior),
@@ -1559,6 +1638,18 @@ def plot_experiment_history(
         )
         for record in records
     )
+    position_variance_fields = (
+        "recognition_within_component_variance_by_position_component",
+        "recognition_between_observation_variance_by_position_component",
+        "recognition_total_posterior_variance_by_position_component",
+    )
+    has_position_conditioned_variances = is_spatial and all(
+        all(
+            field in record["validation"]
+            for field in position_variance_fields
+        )
+        for record in records
+    )
 
     if has_positionwise_diagnostics:
         final_positionwise = records[-1]["validation"]
@@ -1959,6 +2050,103 @@ def plot_experiment_history(
                     "spatial_component_conditioned_recognition_means.png",
                 )
             )
+
+    # ---------------------------------------------------------
+    # Component-conditioned recognition variance decomposition
+    # ---------------------------------------------------------
+    if has_position_conditioned_variances:
+        variance_validation = mean_validation
+        variance_matrices = (
+            (
+                "recognition_within_component_variance_by_position_component",
+                "Within-component conditional variance",
+            ),
+            (
+                "recognition_between_observation_variance_by_position_component",
+                "Between-observation variance of recognition means",
+            ),
+            (
+                "recognition_total_posterior_variance_by_position_component",
+                "Total posterior variance",
+            ),
+        )
+        variance_arrays = {
+            field: np.asarray(
+                variance_validation[field],
+                dtype=np.float64,
+            )
+            for field, _ in variance_matrices
+        }
+        expected_shape = (49, num_components)
+        if any(
+            values.ndim != 3
+            or values.shape[:2] != expected_shape
+            for values in variance_arrays.values()
+        ):
+            raise ValueError(
+                "Spatial component-conditioned recognition variances must "
+                "have shape (49, num_components, latent_dim)."
+            )
+
+        latent_dim = next(iter(variance_arrays.values())).shape[2]
+        if all(values.shape[2] == latent_dim for values in variance_arrays.values()):
+            if latent_dim == 2:
+                position_labels = [
+                    f"({position // 7},{position % 7})"
+                    for position in range(49)
+                ]
+                figure, axes = plt.subplots(
+                    len(variance_matrices),
+                    latent_dim,
+                    figsize=(14, 15),
+                    sharex=True,
+                    sharey=True,
+                )
+                for row, (field, title) in enumerate(variance_matrices):
+                    values = variance_arrays[field]
+                    for dimension in range(latent_dim):
+                        axis = axes[row, dimension]
+                        image = axis.imshow(
+                            values[:, :, dimension],
+                            aspect="auto",
+                            interpolation="nearest",
+                            origin="upper",
+                        )
+                        axis.set_title(
+                            f"{title}, latent dimension {dimension + 1}"
+                        )
+                        axis.set_ylabel("Position (row, column)")
+                        axis.set_yticks(
+                            range(49),
+                            labels=position_labels,
+                            fontsize=5,
+                        )
+                        figure.colorbar(
+                            image,
+                            ax=axis,
+                            shrink=0.82,
+                            label="Variance",
+                        )
+
+                for axis in axes[-1, :]:
+                    axis.set_xlabel("Component")
+                    axis.set_xticks(
+                        range(num_components),
+                        labels=range(num_components),
+                        fontsize=6,
+                    )
+                figure.suptitle(
+                    "Position- and component-conditioned recognition "
+                    "variance decomposition — "
+                    f"best validation-Wake epoch {selected_epoch}"
+                )
+                figure.tight_layout()
+                output_files[
+                    "spatial_component_conditioned_recognition_variances"
+                ] = save_figure(
+                    figure,
+                    "spatial_component_conditioned_recognition_variances.png",
+                )
 
     # Position-specific posterior means show the average recognition latent
     # location at each grid site. This is a shared-codebook diagnostic: the

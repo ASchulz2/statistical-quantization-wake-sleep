@@ -145,6 +145,17 @@ class ValidationMetrics:
         tuple[tuple[float, ...], ...], ...
     ] = ()
 
+    # Posterior-mass-weighted variance decomposition by position/component.
+    recognition_within_component_variance_by_position_component: tuple[
+        tuple[tuple[float, ...], ...], ...
+    ] = ()
+    recognition_between_observation_variance_by_position_component: tuple[
+        tuple[tuple[float, ...], ...], ...
+    ] = ()
+    recognition_total_posterior_variance_by_position_component: tuple[
+        tuple[tuple[float, ...], ...], ...
+    ] = ()
+
     def __post_init__(self) -> None:
         """Derive information metrics when loading older validation histories."""
         if self.mutual_information_x_k_nats is None:
@@ -376,12 +387,20 @@ def evaluate_model(
     )
     # Accumulate q(k | x, position) times the recognition mean for each
     # position/component pair before dividing by its total posterior mass.
+    # Sufficient statistics for the law of total variance at each
+    # position/component pair: E[var(z | x, k)] and E[mean(z | x, k)^2].
     posterior_mean_sum_by_position_component = torch.zeros(
         model.num_latent_positions,
         num_components,
         latent_dim,
         device=evaluation_device,
         dtype=torch.float64,
+    )
+    posterior_squared_mean_sum_by_position_component = torch.zeros_like(
+        posterior_mean_sum_by_position_component
+    )
+    posterior_conditional_variance_sum_by_position_component = (
+        torch.zeros_like(posterior_mean_sum_by_position_component)
     )
 
     hard_component_counts = torch.zeros(
@@ -462,13 +481,28 @@ def evaluate_model(
                     probabilities_by_position.unsqueeze(-1)
                     * means_by_position
                 ).sum(dim=0)
+                posterior_squared_mean_sum_by_position_component += (
+                    probabilities_by_position.unsqueeze(-1)
+                    * means_by_position.square()
+                ).sum(dim=0)
+
+                variances_by_position = posterior_variances.reshape(
+                    batch_size,
+                    model.num_latent_positions,
+                    num_components,
+                    latent_dim,
+                ).to(dtype=torch.float64)
+                posterior_conditional_variance_sum_by_position_component += (
+                    probabilities_by_position.unsqueeze(-1)
+                    * variances_by_position
+                ).sum(dim=0)
 
                 means = means_by_position.reshape(
                     -1, num_components, latent_dim
                 )
-                variances = posterior_variances.reshape(
+                variances = variances_by_position.reshape(
                     -1, num_components, latent_dim
-                ).to(dtype=torch.float64)
+                )
 
                 # -------------------------------------------------
                 # Recognition-to-codebook distribution mismatch
@@ -841,13 +875,45 @@ def evaluate_model(
     position_component_mass = (
         posterior_probability_sum_by_position.unsqueeze(-1)
     )
+    safe_position_component_mass = position_component_mass.clamp_min(
+        torch.finfo(torch.float64).tiny
+    )
     recognition_component_means_by_position = torch.where(
         position_component_mass > 0.0,
         posterior_mean_sum_by_position_component
-        / position_component_mass.clamp_min(
-            torch.finfo(torch.float64).tiny
-        ),
+        / safe_position_component_mass,
         torch.zeros_like(posterior_mean_sum_by_position_component),
+    )
+    recognition_within_component_variance_by_position_component = (
+        posterior_conditional_variance_sum_by_position_component
+        / safe_position_component_mass
+    )
+    recognition_within_component_variance_by_position_component = (
+        torch.where(
+            position_component_mass > 0.0,
+            recognition_within_component_variance_by_position_component,
+            torch.zeros_like(
+                recognition_within_component_variance_by_position_component
+            ),
+        )
+    )
+    recognition_between_observation_variance_by_position_component = (
+        posterior_squared_mean_sum_by_position_component
+        / safe_position_component_mass
+        - recognition_component_means_by_position.square()
+    ).clamp_min(0.0)
+    recognition_between_observation_variance_by_position_component = (
+        torch.where(
+            position_component_mass > 0.0,
+            recognition_between_observation_variance_by_position_component,
+            torch.zeros_like(
+                recognition_between_observation_variance_by_position_component
+            ),
+        )
+    )
+    recognition_total_posterior_variance_by_position_component = (
+        recognition_within_component_variance_by_position_component
+        + recognition_between_observation_variance_by_position_component
     )
 
     codebook_variances = codebook.variances.detach()
@@ -941,6 +1007,33 @@ def evaluate_model(
             )
             for position_vectors in (
                 recognition_component_means_by_position
+            ).cpu().tolist()
+        ),
+        recognition_within_component_variance_by_position_component=tuple(
+            tuple(
+                tuple(float(value) for value in component_vector)
+                for component_vector in position_vectors
+            )
+            for position_vectors in (
+                recognition_within_component_variance_by_position_component
+            ).cpu().tolist()
+        ),
+        recognition_between_observation_variance_by_position_component=tuple(
+            tuple(
+                tuple(float(value) for value in component_vector)
+                for component_vector in position_vectors
+            )
+            for position_vectors in (
+                recognition_between_observation_variance_by_position_component
+            ).cpu().tolist()
+        ),
+        recognition_total_posterior_variance_by_position_component=tuple(
+            tuple(
+                tuple(float(value) for value in component_vector)
+                for component_vector in position_vectors
+            )
+            for position_vectors in (
+                recognition_total_posterior_variance_by_position_component
             ).cpu().tolist()
         ),
         codebook_variance_min=codebook_variances.min().item(),

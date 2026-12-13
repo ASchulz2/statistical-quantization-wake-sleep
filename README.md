@@ -887,54 +887,70 @@ The two-dimensional Gaussian visualization shows component means and covariance 
 
 The interactive generation script loads a trained checkpoint without creating
 MNIST data loaders or restoring optimizer state. It reconstructs the model
-architecture from the checkpoint's saved experiment configuration and loads
-the trained model parameters.
+architecture from the saved experiment configuration, including convolutional
+network choices, activation functions, initialization settings, spatial
+codebook structure, and categorical-prior configuration.
 
-Run the script from the repository root:
-
-```powershell
-python .\scripts\generate_from_checkpoint.py
-```
-
-By default, it loads the best validation-Wake checkpoint
-(`best.pt`) from the 400-epoch stratified-Sleep reference run. This checkpoint
-corresponds to epoch 390. To generate from the final epoch instead, pass the
-`latest.pt` path explicitly:
+A checkpoint must be selected explicitly so that generation never silently
+falls back to an older experiment. Run the script from the repository root:
 
 ```powershell
-python .\scripts\generate_from_checkpoint.py --checkpoint "runs\mnist_ws_seed42_m64_h128_bs256_online_moments_stratified_sleep\mnist_ws_seed42_mi_1_codebook_online_bs512_d0p99_mass1_vareps0p0001_sleep_stratified_sleepdiag_bs512_d0p99_mass1_netcfg_ee7d51307d\latest.pt"
+python .\scripts\generate_from_checkpoint.py --checkpoint ".\runs\spatial_component_variance_main_50ep_20261213\mnist_ws_seed42_spatial_codebook_pixelcnn_c8_l2\best.pt"
 ```
 
-The script generates an initial grid of 32 samples and their decoder
-probabilities, then prompts for the number of images in the next round.
-Enter a positive integer to continue; press Enter or type `q` to stop. After
-choosing the next sample count, you can enter a new latent standard-deviation
-scale. Press Enter at that prompt to retain the previous scale. Each round
-uses a distinct seed and is saved as a separate PNG under the checkpoint
-folder's `interactive_generations/` directory. Existing files are not
-overwritten; the script advances to the next unused round number.
+Choose the checkpoint deliberately:
 
-For every generated latent vector, the figure displays two corresponding
-images: a Bernoulli observation $x\sim p_\theta(x\mid z)$ and the decoder
-probabilities $p_\theta(x_j=1\mid z)$. Thus, the second grid shows the
-conditional pixel means without Bernoulli sampling noise.
+- `best.pt` selects the epoch with the lowest validation Wake loss.
+- `best_mutual_information.pt` selects the epoch with the highest validation mutual information.
+- `latest.pt` selects the last completed epoch.
 
-The latent standard-deviation scale $s$ is applied before the decoder:
+The script prints the reconstructed model, recognition and decoder
+architectures, activations, initialization settings, codebook structure, and
+categorical-prior configuration before generating samples.
+
+For PixelCNN checkpoints, the script estimates position-wise categorical
+marginals by drawing 1,024 ancestral component maps by default. It reports
+the mean and range of position-wise marginal perplexities, followed by pooled
+component frequencies averaged over positions. These pooled frequencies are
+descriptive summaries; they do not represent a factorized approximation of
+the joint PixelCNN map distribution. The number of diagnostic maps can be
+changed with `--prior-diagnostic-maps`.
+
+The interactive loop generates an initial grid of 32 samples and prompts for
+the number of images in the next round. Enter a positive integer to continue;
+press Enter or type `q` to stop. After choosing the next sample count, you can
+enter a new latent standard-deviation scale. Press Enter at that prompt to
+retain the previous scale. Each round uses a distinct seed and is saved as a
+separate PNG under the checkpoint folder's
+`interactive_generations/` directory. Existing files are not overwritten;
+the script advances to the next unused round number.
+
+For spatial PixelCNN checkpoints, each round produces a three-part figure
+showing the sampled 7×7 component-assignment maps, Bernoulli observations,
+and decoder probabilities for the same latent maps. The latent standard-
+deviation scale is applied to the Gaussian codebook samples before decoding.
+For other prior configurations, each round displays Bernoulli observations
+alongside their decoder probabilities.
+
+The latent standard-deviation scale (s) is applied as
 `z = mu_k + s * sigma_k * epsilon`, where
-`epsilon ~ N(0, I)` and `sigma_k = sqrt(diag(Sigma_k))`. The component index
-is still sampled from the learned categorical prior. A scale of 1.0 uses the
-trained codebook distribution; a scale of 0.0 decodes the component means;
-values between 0 and 1 reduce latent spread, and values greater than 1
-increase it. Values other than 1.0 are controlled sampling variations rather
-than samples from the checkpoint's original Gaussian prior.
+`epsilon ~ N(0, I)` and
+`sigma_k = sqrt(diag(Sigma_k))`. For spatial maps this operation is applied
+independently to the latent vector at each site using the Gaussian component
+assigned to that site. A scale of 1.0 uses the trained codebook distribution;
+a scale of 0.0 decodes the component means; values between 0 and 1 reduce
+latent spread, and values greater than 1 increase it. Values other than 1.0
+are controlled sampling variations rather than samples from the checkpoint's
+original Gaussian prior.
 
 The initial scale can be selected with `--std-scale`. The device, output
-directory, initial sample count, grid columns, and seed are also configurable;
-use `python .\scripts\generate_from_checkpoint.py --help` for details. For
-example, to begin with a broader latent distribution:
+directory, initial sample count, grid columns, seed, and PixelCNN prior
+diagnostic sample count are configurable; use
+`python .\scripts\generate_from_checkpoint.py --help` for details.
+For example, to begin with a broader latent distribution:
 
 ```powershell
-python .\scripts\generate_from_checkpoint.py --std-scale 1.5
+python .\scripts\generate_from_checkpoint.py --checkpoint ".\runs\spatial_component_variance_main_50ep_20261213\mnist_ws_seed42_spatial_codebook_pixelcnn_c8_l2\best.pt" --std-scale 1.5
 ```
 
 
