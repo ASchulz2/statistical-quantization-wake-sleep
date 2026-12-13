@@ -82,6 +82,7 @@ def make_spatial_history():
         prior_kl_by_position = []
         hard_used_by_position = []
         recognition_means_by_position = []
+        recognition_component_means_by_position = []
 
         for position in range(num_positions):
             posterior_weights = [
@@ -139,6 +140,15 @@ def make_spatial_history():
             recognition_means_by_position.append(
                 [position / 49.0, -position / 49.0]
             )
+            recognition_component_means_by_position.append(
+                [
+                    [
+                        position / 49.0 + component / 100.0,
+                        -position / 49.0 - component / 100.0,
+                    ]
+                    for component in range(num_components)
+                ]
+            )
 
         aggregate_probs = [
             sum(row[component] for row in posterior_by_position)
@@ -193,6 +203,9 @@ def make_spatial_history():
             hard_components_used_by_position=hard_used_by_position,
             recognition_posterior_mean_vectors_by_position=(
                 recognition_means_by_position
+            ),
+            recognition_component_mean_vectors_by_position=(
+                recognition_component_means_by_position
             ),
         )
 
@@ -282,6 +295,7 @@ def test_spatial_history_creates_position_resolved_diagnostic_figures(
         "spatial_position_information_maps",
         "spatial_position_information_history",
         "spatial_recognition_posterior_mean_maps",
+        "spatial_component_conditioned_recognition_means",
     }
     assert expected_names.issubset(paths)
 
@@ -314,6 +328,42 @@ def test_spatial_history_rejects_pooled_marginal_inconsistency(tmp_path):
         match="do not reproduce the pooled values",
     ):
         plot_experiment_history(history_path)
+
+
+def test_spatial_history_rejects_non_rectangular_component_conditioned_means(
+    tmp_path,
+):
+    history = make_spatial_history()
+    history["epochs"][1]["validation"][
+        "recognition_component_mean_vectors_by_position"
+    ][3][7].pop()
+
+    history_path = tmp_path / "invalid_component_conditioned_means.json"
+    history_path.write_text(json.dumps(history), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="must be rectangular"):
+        plot_experiment_history(history_path)
+
+
+def test_spatial_history_without_component_conditioned_means_remains_compatible(
+    tmp_path,
+):
+    history = make_spatial_history()
+    for record in history["epochs"]:
+        record["validation"].pop(
+            "recognition_component_mean_vectors_by_position"
+        )
+
+    history_path = tmp_path / "legacy_component_means_history.json"
+    history_path.write_text(json.dumps(history), encoding="utf-8")
+
+    paths = plot_experiment_history(history_path)
+
+    assert "spatial_position_component_usage" in paths
+    assert "spatial_position_information_maps" in paths
+    assert "spatial_position_information_history" in paths
+    assert "spatial_recognition_posterior_mean_maps" in paths
+    assert "spatial_component_conditioned_recognition_means" not in paths
 
 
 def test_spatial_history_rejects_non_integer_hard_counts(tmp_path):
