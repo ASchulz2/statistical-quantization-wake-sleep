@@ -140,27 +140,22 @@ def _load_history(history_path: str | Path) -> dict[str, Any]:
         "hard_components_used_by_position",
         "recognition_posterior_mean_vectors_by_position",
     )
-    positionwise_presence = [
-        all(
-            field in record.get("validation", {})
-            for field in position_fields
+    positionwise_presence = []
+    for record in records:
+        validation = (
+            record.get("validation", {})
+            if isinstance(record, dict)
+            else {}
         )
-        for record in records
-    ]
-    has_any_positionwise_fields = any(
-        any(
-            field in record.get("validation", {})
-            for field in position_fields
+        if not isinstance(validation, dict):
+            validation = {}
+        positionwise_presence.append(
+            all(field in validation for field in position_fields)
         )
-        for record in records
-    )
+    # A resumed run may contain legacy epochs without the newer arrays.
+    # Retain backward compatibility and plot position-wise histories only
+    # when every epoch has the complete diagnostic set.
     has_complete_positionwise_fields = all(positionwise_presence)
-
-    if has_any_positionwise_fields and not has_complete_positionwise_fields:
-        raise ValueError(
-            "Position-resolved diagnostic fields must be present "
-            "in every epoch record."
-        )
 
     for index, record in enumerate(records):
         context = f"epoch record {index}"
