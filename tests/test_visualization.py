@@ -286,7 +286,9 @@ def test_spatial_history_rejects_non_rectangular_position_matrices(tmp_path):
         plot_experiment_history(history_path)
 
 
-def test_spatial_history_requires_position_fields_in_every_epoch(tmp_path):
+def test_mixed_legacy_spatial_history_skips_position_history_plots(
+    tmp_path,
+):
     history = make_spatial_history()
     history["epochs"][0]["validation"].pop(
         "mutual_information_by_position_nats"
@@ -295,11 +297,11 @@ def test_spatial_history_requires_position_fields_in_every_epoch(tmp_path):
     history_path = tmp_path / "partial_spatial_history.json"
     history_path.write_text(json.dumps(history), encoding="utf-8")
 
-    with pytest.raises(
-        ValueError,
-        match="must be present in every epoch record",
-    ):
-        plot_experiment_history(history_path)
+    paths = plot_experiment_history(history_path)
+
+    assert "spatial_position_component_usage" not in paths
+    assert "spatial_position_information_maps" not in paths
+    assert "spatial_position_information_history" not in paths
 
 
 def test_plot_experiment_history_defaults_to_plots_directory(tmp_path):
