@@ -168,6 +168,7 @@ def install_runner_mocks(
 def test_fresh_run_trains_and_saves_all_best_checkpoints(
     tmp_path,
     monkeypatch,
+    capsys,
 ) -> None:
     settings = ExperimentSettings(num_components=2)
     options = ExperimentOptions(epochs=1)
@@ -199,6 +200,11 @@ def test_fresh_run_trains_and_saves_all_best_checkpoints(
     assert result.paths.best_soft_commitment.is_file()
     assert result.paths.best_reconstruction_nll.is_file()
     assert result.paths.history.is_file()
+
+    output = capsys.readouterr().out
+    assert "Best validation soft commitment MSE/dim: 0.150000" in output
+    assert "Best validation reconstruction NLL (nats/image): 8.000000" in output
+    assert "Final validation soft commitment MSE/dim: 0.150000" in output
 
 
 def test_resume_recovers_interrupted_best_checkpoint_updates(
