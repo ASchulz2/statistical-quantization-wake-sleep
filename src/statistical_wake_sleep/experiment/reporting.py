@@ -38,7 +38,7 @@ def check_finite_values(
         "Training Wake loss": training_metrics.wake_loss,
         "Training Sleep loss": training_metrics.sleep_loss,
         "Validation Wake loss": validation_metrics.validation_wake_loss,
-        "Reconstruction NLL": validation_metrics.reconstruction_nll,
+        "Validation reconstruction NLL": validation_metrics.reconstruction_nll,
         "Validation soft commitment MSE per dimension": (
             validation_soft_commitment
         ),
@@ -108,16 +108,16 @@ def print_epoch_metrics(
         "  Reconstruction NLL/pixel: "
         f"{validation_metrics.reconstruction_nll / 784:.6f}"
     )
-    if validation_metrics.recognition_soft_commitment_mse_per_dimension is not None:
+    validation_soft_commitment = (
+        validation_metrics.recognition_soft_commitment_mse_per_dimension
+    )
+    if validation_soft_commitment is not None:
         soft_commitment_label = (
             "  Sum position-wise soft commitment MSE/dim:"
             if codebook_structure == "spatial"
             else "  Soft commitment MSE/dim:"
         )
-        print(
-            soft_commitment_label
-            + f" {validation_metrics.recognition_soft_commitment_mse_per_dimension:.6f}"
-        )
+        print(f"{soft_commitment_label} {validation_soft_commitment:.6f}")
 
     print("\nCategorical posterior")
     print(
