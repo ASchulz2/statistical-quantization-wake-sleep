@@ -150,9 +150,9 @@ def build_parser() -> argparse.ArgumentParser:
     # General experiment settings.
     parser.add_argument(
         "--dataset",
-        choices=("MNIST",),
+        choices=("MNIST", "FashionMNIST"),
         default=settings_defaults.dataset,
-        help="Dataset used for training (default: MNIST).",
+        help="Dataset used for training: MNIST or FashionMNIST (default: MNIST).",
     )
     parser.add_argument(
         "--data-dir",
@@ -200,7 +200,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--download",
         action=argparse.BooleanOptionalAction,
         default=settings_defaults.download,
-        help="Allow downloading MNIST if it is not present.",
+        help="Allow downloading the selected dataset if it is not present.",
     )
 
     # Training and objective settings.
