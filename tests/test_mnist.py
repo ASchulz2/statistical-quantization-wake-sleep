@@ -92,6 +92,31 @@ def test_create_mnist_dataloaders(monkeypatch, tmp_path):
     assert len(loaders.test.dataset) == 4
 
 
+def test_create_fashion_mnist_dataloaders(monkeypatch, tmp_path):
+    monkeypatch.setattr(mnist.datasets, "FashionMNIST", TinyMNIST)
+
+    loaders = create_mnist_dataloaders(
+        MNISTConfig(
+            dataset="FashionMNIST",
+            data_dir=tmp_path,
+            batch_size=3,
+            validation_fraction=0.2,
+            seed=42,
+            download=False,
+            pin_memory=False,
+        )
+    )
+
+    assert len(loaders.train.dataset) == 8
+    assert len(loaders.validation.dataset) == 2
+    assert len(loaders.test.dataset) == 4
+
+
+def test_mnist_config_rejects_unknown_dataset():
+    with pytest.raises(ValueError, match="dataset must be"):
+        MNISTConfig(dataset="not-a-dataset")
+
+
 def test_train_and_validation_splits_are_disjoint(monkeypatch, tmp_path):
     monkeypatch.setattr(mnist.datasets, "MNIST", TinyMNIST)
 
