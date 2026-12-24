@@ -83,7 +83,7 @@ def _save_component_digit_diagnostics(
     run: ExperimentRun,
     suffix: str,
 ) -> Path:
-    """Evaluate component-digit associations and save the corresponding CSV."""
+    """Evaluate component-label associations and save the corresponding CSV."""
     associations: ComponentDigitAssociations = (
         evaluate_component_digit_associations(
             model,
@@ -91,15 +91,18 @@ def _save_component_digit_diagnostics(
         )
     )
 
+    dataset_name = run.components.experiment_config.get("dataset", "MNIST")
+    label_name = "digit" if dataset_name == "MNIST" else "class"
     csv_path = (
         run.paths.diagnostics
-        / f"component_digit_associations_{suffix}.csv"
+        / f"component_{label_name}_associations_{suffix}.csv"
     )
 
     save_component_digit_table(
         associations,
         csv_path,
         suffix,
+        label_name=label_name,
     )
 
     return csv_path
@@ -451,7 +454,7 @@ def generate_experiment_artifacts(
     for name, path in plot_paths.items():
         print(f"  {name}: {path}")
 
-    print("\nComponent-digit diagnostic tables")
+    print("\nComponent-label diagnostic tables")
     for name, path in component_digit_tables.items():
         print(f"  {name}: {path}")
 

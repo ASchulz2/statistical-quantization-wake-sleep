@@ -4,6 +4,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal
 
 import torch
 from torch import Tensor
@@ -65,7 +66,7 @@ class FixedBinarizationDataset(Dataset):
 
 @dataclass(frozen=True)
 class MNISTConfig:
-    """Configuration for MNIST data loading."""
+    """Configuration for MNIST or Fashion-MNIST data loading."""
 
     data_dir: str | Path = Path("data")
     batch_size: int = 128
@@ -74,8 +75,12 @@ class MNISTConfig:
     num_workers: int = 0
     download: bool = True
     pin_memory: bool | None = None
+    dataset: Literal["MNIST", "FashionMNIST"] = "MNIST"
 
     def __post_init__(self) -> None:
+        if self.dataset not in {"MNIST", "FashionMNIST"}:
+            raise ValueError("dataset must be MNIST or FashionMNIST.")
+
         if (
             isinstance(self.batch_size, bool)
             or not isinstance(self.batch_size, int)
@@ -129,18 +134,22 @@ class MNISTDataLoaders:
 def create_mnist_dataloaders(
     config: MNISTConfig | None = None,
 ) -> MNISTDataLoaders:
-    """Create reproducible MNIST train, validation, and test DataLoaders.
+    """Create reproducible MNIST or Fashion-MNIST train, validation, and test loaders.
 
-    The official MNIST training set is split into training and validation
-    subsets. Training images use dynamic binarization, while validation and
-    test images use fixed, deterministic binarization.
+    The selected dataset's official training split is divided into training
+    and validation subsets. Training images use dynamic binarization, while
+    validation and test images use fixed, deterministic binarization.
     """
     config = config or MNISTConfig()
     root = str(config.data_dir)
+    dataset_class = {
+        "MNIST": datasets.MNIST,
+        "FashionMNIST": datasets.FashionMNIST,
+    }[config.dataset]
 
     transform = transforms.ToTensor()
 
-    full_train_dataset = datasets.MNIST(
+    full_train_dataset = dataset_class(
         root=root,
         train=True,
         download=config.download,
@@ -149,7 +158,7 @@ def create_mnist_dataloaders(
 
     dataset_size = len(full_train_dataset)
     if dataset_size < 2:
-        raise ValueError("The MNIST training dataset must contain at least 2 samples.")
+        raise ValueError("The training dataset must contain at least 2 samples.")
 
     validation_size = int(round(dataset_size * config.validation_fraction))
     validation_size = min(max(validation_size, 1), dataset_size - 1)
@@ -206,7 +215,7 @@ def create_mnist_dataloaders(
         seed=config.seed + 1_000_000,
     )
 
-    full_test_dataset = datasets.MNIST(
+    full_test_dataset = dataset_class(
         root=root,
         train=False,
         download=config.download,

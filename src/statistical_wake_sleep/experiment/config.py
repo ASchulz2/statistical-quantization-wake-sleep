@@ -44,7 +44,7 @@ SleepComponentSampling = Literal["standard", "stratified"]
 class ExperimentSettings:
     """Fixed architectural and dataset settings for an experiment."""
 
-    dataset: str = "MNIST"
+    dataset: Literal["MNIST", "FashionMNIST"] = "MNIST"
     data_dir: Path = Path("data")
     seed: int = 42
     batch_size: int = 128
@@ -110,12 +110,12 @@ class ExperimentSettings:
                 )
             if self.observation_dim != 784:
                 raise ValueError(
-                    "The spatial codebook currently requires MNIST "
-                    "observations (D=784)."
+                    "The spatial codebook currently requires "
+                    "28 x 28 grayscale observations (D=784)."
                 )
 
-        if self.dataset != "MNIST":
-            raise ValueError("Only MNIST is currently supported.")
+        if self.dataset not in {"MNIST", "FashionMNIST"}:
+            raise ValueError("dataset must be MNIST or FashionMNIST.")
 
         for name in (
             "seed",
@@ -155,7 +155,7 @@ class ExperimentSettings:
         ):
             raise ValueError(
                 "The convolutional decoder currently requires "
-                "observation_dim=784 (28 x 28 MNIST images)."
+                "observation_dim=784 (28 x 28 grayscale images)."
             )
 
         if any(width <= 0 for width in (
@@ -173,7 +173,7 @@ class ExperimentSettings:
         ):
             raise ValueError(
                 "The convolutional recognition architecture requires "
-                "observation_dim=784 for MNIST."
+                "observation_dim=784 for 28 x 28 grayscale images."
             )
 
         for name in (

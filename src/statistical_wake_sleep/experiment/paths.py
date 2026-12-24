@@ -76,17 +76,21 @@ class ExperimentPaths:
         settings: ExperimentSettings,
         root: Path = Path("checkpoints"),
     ) -> ExperimentPaths:
+        dataset_prefix = (
+            "mnist" if settings.dataset == "MNIST" else "fashion_mnist"
+        )
+
         if options.categorical_prior == "pixelcnn":
             name = (
-                f"mnist_ws_seed{settings.seed}_spatial_codebook"
+                f"{dataset_prefix}_ws_seed{settings.seed}_spatial_codebook"
                 f"_pixelcnn_c{settings.prior_hidden_channels}"
                 f"_l{settings.prior_layers}"
             )
         else:
             name = (
-                f"mnist_ws_seed{settings.seed}"
+                f"{dataset_prefix}_ws_seed{settings.seed}"
                 if options.learnable_prior
-                else f"mnist_ws_seed{settings.seed}_uniform_prior"
+                else f"{dataset_prefix}_ws_seed{settings.seed}_uniform_prior"
             )
 
             if settings.codebook_structure == "spatial":

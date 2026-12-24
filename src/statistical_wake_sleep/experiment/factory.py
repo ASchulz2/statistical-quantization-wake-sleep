@@ -40,6 +40,7 @@ class ExperimentComponents:
 def _create_data(settings: ExperimentSettings) -> MNISTDataLoaders:
     return create_mnist_dataloaders(
         MNISTConfig(
+            dataset=settings.dataset,
             data_dir=settings.data_dir,
             batch_size=settings.batch_size,
             validation_fraction=settings.validation_fraction,

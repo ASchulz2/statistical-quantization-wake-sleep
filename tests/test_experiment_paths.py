@@ -152,3 +152,24 @@ def test_default_network_configuration_has_no_path_suffix():
 
     assert "_netcfg_" not in paths.checkpoint_dir.name
     assert paths.checkpoint_dir == Path("checkpoints/mnist_ws_seed42")
+
+
+
+def test_fashion_mnist_pixelcnn_paths_are_dataset_specific():
+    settings = ExperimentSettings(
+        dataset="FashionMNIST",
+        num_components=49,
+        recognition_architecture="conv",
+        decoder_architecture="conv",
+        codebook_structure="spatial",
+    )
+    options = ExperimentOptions(
+        categorical_prior="pixelcnn",
+        mutual_information_weight=0.5,
+        wake_codebook_estimator="analytic",
+    )
+    paths = ExperimentPaths.create(options, settings)
+
+    assert paths.checkpoint_dir.name.startswith(
+        "fashion_mnist_ws_seed42_spatial_codebook_pixelcnn"
+    )

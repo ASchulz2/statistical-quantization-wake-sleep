@@ -2,7 +2,7 @@
 
 Welcome! This repository is a PyTorch research implementation of a generative model that combines a categorical latent variable with a continuous latent variable governed by a statistical Gaussian codebook.
 
-The project investigates how statistical quantization can be integrated into Wake–Sleep learning. It currently uses MNIST as a controlled experimental setting and includes initialization strategies, resumable training, evaluation metrics, and diagnostic visualizations.
+The project investigates how statistical quantization can be integrated into Wake–Sleep learning. It supports MNIST and Fashion-MNIST as controlled 28×28 grayscale image datasets and includes initialization strategies, resumable training, evaluation metrics, and diagnostic visualizations.
 
 If you are new to the repository, begin with the probabilistic model below, then follow the installation and **Getting started** sections to run your first experiment. You do not need to understand every implementation detail before trying the code.
 
@@ -28,14 +28,14 @@ If you are new to the repository, begin with the probabilistic model below, then
 
 - **Model:** a joint discrete–continuous latent-variable generative model.
 - **Codebook:** $M$ component-specific diagonal Gaussian distributions.
-- **Network architectures:** MLP defaults, with independently selectable convolutional MNIST recognition encoder and Bernoulli decoder.
+- **Network architectures:** MLP defaults, with independently selectable convolutional recognition encoder and Bernoulli decoder.
 - **Learning:** alternating Wake and Sleep updates with separate generative and recognition parameter groups.
 - **Wake estimator:** sampled, analytic, or disabled Gaussian codebook contribution.
 - **Codebook optimization:** gradient-based or online responsibility-weighted moment updates.
 - **Sleep sampling:** standard prior sampling or stratified component sampling with importance correction.
 - **Sleep diagnostics:** EMA comparisons between generated codebook moments and recognition-recovered moments.
 - **Optional regularization:** mutual-information regularization of categorical assignments.
-- **Dataset:** MNIST, with dynamic binarization for training and deterministic binarization for validation and test.
+- **Datasets:** MNIST and Fashion-MNIST, with dynamic binarization for training and deterministic binarization for validation and test.
 - **Experiment support:** initialization strategies, checkpoint selection, resumable training, metrics, CSV diagnostics, and plots.
 
 
@@ -89,7 +89,7 @@ A codebook entry therefore represents a probability distribution rather than a s
 
 ### Observation model
 
-The decoder specifies $p_\theta(x\mid z)$. For MNIST, it is a factorized Bernoulli distribution parameterized by the decoder network's output logits:
+The decoder specifies $p_\theta(x\mid z)$. For both supported datasets, it is a factorized Bernoulli distribution parameterized by the decoder network's output logits:
 
 ```math
 p_\theta(x\mid z)
@@ -107,8 +107,9 @@ to a $64\times7\times7$ feature map, applies transposed-convolution blocks to
 produce a $1\times28\times28$ image, and returns the flattened 784 Bernoulli
 logits expected by the likelihood and training objectives. The statistical
 codebook and Wake–Sleep objectives are unchanged. The convolutional decoder
-currently supports the MNIST observation shape only. Its per-pixel output bias
-also preserves the existing pixel-frequency initialization strategies.
+requires a single-channel $28\times28$ observation, which is shared by MNIST
+and Fashion-MNIST. Its per-pixel output bias also preserves the existing
+pixel-frequency initialization strategies.
 
 ### Recognition model
 
@@ -122,7 +123,7 @@ q_\phi(k\mid x)\,q_\phi(z\mid x,k).
 
 The categorical head predicts component probabilities. Component-conditioned Gaussian heads predict a mean vector and diagonal variances for each component. The recognition distributions and the generative codebook are parameterized independently; their Gaussian parameters are not tied.
 
-The default recognition encoder is an MLP with hidden dimensions $(512,256)$. An optional convolutional MNIST encoder can be selected with `--recognition-architecture conv`. It reshapes the flattened observation to a single-channel $28\times28$ image, applies two stride-two convolutional layers (channels $1\to32\to64$), and flattens the resulting $64\times7\times7$ feature map before the configurable dense feature head. The existing categorical and component-conditioned Gaussian heads are shared by both encoder architectures, so the posterior interface is unchanged. The convolutional encoder requires $D=784$.
+The default recognition encoder is an MLP with hidden dimensions $(512,256)$. An optional convolutional image encoder can be selected with `--recognition-architecture conv`. It reshapes the flattened observation to a single-channel $28\times28$ image, applies two stride-two convolutional layers (channels $1\to32\to64$), and flattens the resulting $64\times7\times7$ feature map before the configurable dense feature head. The existing categorical and component-conditioned Gaussian heads are shared by both encoder architectures, so the posterior interface is unchanged. The convolutional encoder requires $D=784$.
 
 The recognition encoder and generative decoder architectures are configured independently. Either network can remain an MLP while the other is convolutional, or both can use their convolutional implementation.
 
@@ -297,13 +298,13 @@ The default MNIST model has the following architecture:
 | Categorical prior | Learnable/fixed factorized prior, or autoregressive PixelCNN prior for spatial maps |
 | Decoder | MLP with hidden dimensions $(256,512)$ by default; optional convolutional Bernoulli decoder |
 | Observation distribution | Factorized Bernoulli |
-| Recognition encoder | MLP with hidden dimensions $(512,256)$ by default; optional convolutional MNIST encoder |
+| Recognition encoder | MLP with hidden dimensions $(512,256)$ by default; optional convolutional image encoder |
 | Architecture selection | Recognition encoder and decoder can independently use MLP or convolutional implementations |
 | Categorical recognition head | Predicts $q_\phi(k\mid x)$ |
 | Conditional Gaussian heads | Predict component-conditioned means and diagonal variances |
 | Combined model | WakeSleepModel, with separate generative and recognition parameter groups |
 
-For MNIST, $D=784$ and images are flattened before being passed to the networks.
+For both supported datasets, $D=784$ and images are flattened before being passed to the networks.
 
 ### Codebook update strategy
 
@@ -544,14 +545,14 @@ The main options are:
 | --epochs | 10 | Total target number of epochs |
 | --resume | Off | Resume from the latest completed epoch |
 | --restart | Off | Start a fresh run and replace existing checkpoints |
-| --dataset | MNIST | Dataset; currently only MNIST is supported |
+| --dataset | MNIST | Dataset: MNIST or FashionMNIST |
 | --data-dir | data | Dataset directory |
 | --checkpoint-root | checkpoints | Root directory for experiment outputs |
 | --seed | 42 | Random seed |
 | --batch-size | 128 | Training batch size |
 | --validation-fraction | 0.2 | Fraction of the official training split reserved for validation |
 | --num-posterior-samples | 2 | Posterior samples per observation during validation |
-| --download / --no-download | Enabled | Allow or prevent MNIST downloads |
+| --download / --no-download | Enabled | Allow or prevent downloading the selected dataset |
 | --categorical-prior | learned | learned or uniform factorized prior, or pixelcnn for spatial maps |
 | --mutual-information-weight | 0.0 | Weight beta of the mutual-information term |
 | --initialization | random | Initialization strategy |
@@ -658,13 +659,13 @@ target the same prior-weighted Sleep objective as ordinary sampling.
 ### Convolutional recognition encoder
 
 The recognition network can use either the original MLP encoder (the default)
-or a convolutional MNIST encoder:
+or a convolutional image encoder:
 
 ```powershell
 ws-train --recognition-architecture conv --epochs 10
 ```
 
-The convolutional encoder reshapes the flattened 784-dimensional MNIST input
+The convolutional encoder reshapes the flattened 784-dimensional input
 to a single-channel 28x28 image, applies two stride-two convolutional blocks,
 and maps the resulting features to the same categorical and component-wise
 Gaussian heads used by the MLP. The decoder and statistical codebook remain
@@ -729,7 +730,15 @@ ws-train --initialization stage2-checkpoint --mutual-information-weight 0.5 --wa
 
 The configuration validates incompatible combinations before training starts.
 
-### Spatial statistical codebook
+#
+
+## Fashion-MNIST PixelCNN comparison
+
+Fashion-MNIST can use the same spatial PixelCNN model as MNIST because both datasets provide single-channel $28\times28$ images. The loader applies dynamic Bernoulli binarization to training observations and deterministic binarization to validation and test observations. Class labels are not used as training targets; they are used only for post-hoc component/class association diagnostics.
+
+From the repository root, run `scripts/run_fashion_mnist_pixelcnn_comparison.ps1`. The script performs a matched 50-epoch comparison between gradient-based codebook updates and online responsibility-weighted moments. Both runs share the seed, split, architectures, PixelCNN capacity, mutual-information weight, and Wake estimator. Separate checkpoint roots are used, and the script refuses to overwrite an existing comparison.
+
+## Spatial statistical codebook
 
 The convolutional model can retain the encoder's $7\times7$ feature map and
 quantize each of its 49 spatial positions using a shared statistical Gaussian
@@ -747,10 +756,9 @@ using the same learned or uniform categorical prior at each position.
 Wake and Sleep prior/codebook/posterior terms are summed over the 49 sites.
 The mutual-information reward is calculated as the sum of marginal
 per-position informations. Online codebook moments and diagnostics aggregate
-over all image-position assignments. The current spatial mode is
-specific to the MNIST $7\times7$ latent grid and therefore requires
+over all image-position assignments. The current spatial mode uses a $7\times7$ latent grid for 28×28 grayscale images and therefore requires
 `--num-components 49`, convolutional recognition and decoder networks, and
-$D=784$. Existing checkpoints without `codebook_structure` metadata continue
+$D=784$. Both MNIST and Fashion-MNIST satisfy the image-shape requirement. Existing checkpoints without `codebook_structure` metadata continue
 to load as `global`.
 
 The default `learned` and `uniform` categorical priors retain this
@@ -1012,7 +1020,7 @@ The source code is organized by responsibility:
 ```text
 statistical-quantization-wake-sleep/
 ├── src/statistical_wake_sleep/
-│   ├── data/                 # MNIST datasets and data loaders
+│   ├── data/                 # MNIST and Fashion-MNIST datasets and data loaders
 │   ├── evaluation/           # Metrics, diagnostics, and visualizations
 │   ├── experiment/           # Experiment orchestration and CLI
 │   ├── models/               # Codebook, generative, and recognition models
