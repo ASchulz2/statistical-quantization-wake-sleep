@@ -371,6 +371,8 @@ def save_component_digit_table(
     associations: ComponentDigitAssociations,
     path: Path,
     suffix: str,
+    *,
+    label_name: str = "digit",
 ) -> None:
     """Save component-to-digit counts and conditional proportions as CSV."""
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -378,9 +380,9 @@ def save_component_digit_table(
     num_digits = associations.counts.shape[1]
     header = (
         ["component", "assigned_count"]
-        + [f"digit_{digit}_count" for digit in range(num_digits)]
+        + [f"{label_name}_{digit}_count" for digit in range(num_digits)]
         + [
-            f"p_digit_{digit}_given_component"
+            f"p_{label_name}_{digit}_given_component"
             for digit in range(num_digits)
         ]
     )
@@ -405,6 +407,6 @@ def save_component_digit_table(
             )
 
     print(
-        f"  Digit associations ({suffix}): "
+        f"  {label_name.title()} associations ({suffix}): 
         f"{associations.num_samples} validation samples -> {path}"
     )
