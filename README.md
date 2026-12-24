@@ -28,7 +28,7 @@ If you are new to the repository, begin with the probabilistic model below, then
 
 - **Model:** a joint discrete–continuous latent-variable generative model.
 - **Codebook:** $M$ component-specific diagonal Gaussian distributions.
-- **Network architectures:** MLP defaults, with independently selectable convolutional MNIST recognition encoder and Bernoulli decoder.
+- **Network architectures:** MLP defaults, with independently selectable convolutional recognition encoder and Bernoulli decoder.
 - **Learning:** alternating Wake and Sleep updates with separate generative and recognition parameter groups.
 - **Wake estimator:** sampled, analytic, or disabled Gaussian codebook contribution.
 - **Codebook optimization:** gradient-based or online responsibility-weighted moment updates.
@@ -107,8 +107,9 @@ to a $64\times7\times7$ feature map, applies transposed-convolution blocks to
 produce a $1\times28\times28$ image, and returns the flattened 784 Bernoulli
 logits expected by the likelihood and training objectives. The statistical
 codebook and Wake–Sleep objectives are unchanged. The convolutional decoder
-currently supports the MNIST observation shape only. Its per-pixel output bias
-also preserves the existing pixel-frequency initialization strategies.
+requires a single-channel $28\times28$ observation, which is shared by MNIST
+and Fashion-MNIST. Its per-pixel output bias also preserves the existing
+pixel-frequency initialization strategies.
 
 ### Recognition model
 
@@ -658,13 +659,13 @@ target the same prior-weighted Sleep objective as ordinary sampling.
 ### Convolutional recognition encoder
 
 The recognition network can use either the original MLP encoder (the default)
-or a convolutional MNIST encoder:
+or a convolutional image encoder:
 
 ```powershell
 ws-train --recognition-architecture conv --epochs 10
 ```
 
-The convolutional encoder reshapes the flattened 784-dimensional MNIST input
+The convolutional encoder reshapes the flattened 784-dimensional input
 to a single-channel 28x28 image, applies two stride-two convolutional blocks,
 and maps the resulting features to the same categorical and component-wise
 Gaussian heads used by the MLP. The decoder and statistical codebook remain
@@ -1019,7 +1020,7 @@ The source code is organized by responsibility:
 ```text
 statistical-quantization-wake-sleep/
 ├── src/statistical_wake_sleep/
-│   ├── data/                 # MNIST datasets and data loaders
+│   ├── data/                 # MNIST and Fashion-MNIST datasets and data loaders
 │   ├── evaluation/           # Metrics, diagnostics, and visualizations
 │   ├── experiment/           # Experiment orchestration and CLI
 │   ├── models/               # Codebook, generative, and recognition models
