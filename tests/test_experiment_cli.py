@@ -25,6 +25,11 @@ def test_parse_arguments_uses_experiment_defaults() -> None:
     )
 
 
+def test_parse_arguments_accepts_fashion_mnist() -> None:
+    config = cli.parse_arguments(["--dataset", "FashionMNIST"])
+    assert config.settings.dataset == "FashionMNIST"
+
+
 def test_parse_arguments_accepts_general_settings() -> None:
     config = cli.parse_arguments(
         [
