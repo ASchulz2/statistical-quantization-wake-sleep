@@ -88,12 +88,20 @@ def test_online_moments_configuration_is_valid():
     assert options.wake_codebook_estimator == "analytic"
 
 
+def test_fashion_mnist_is_a_supported_experiment_dataset():
+    settings = ExperimentSettings(dataset="FashionMNIST")
+    assert settings.dataset == "FashionMNIST"
+
+
 def test_invalid_experiment_settings():
     with pytest.raises(ValueError, match="num_components"):
         ExperimentSettings(num_components=0)
 
     with pytest.raises(ValueError, match="learning_rate"):
         ExperimentSettings(learning_rate=0.0)
+
+    with pytest.raises(ValueError, match="dataset must"):
+        ExperimentSettings(dataset="not-a-dataset")
 
 def test_disabled_wake_estimator_is_valid():
     options = ExperimentOptions(
