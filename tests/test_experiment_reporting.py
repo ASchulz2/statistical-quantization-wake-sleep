@@ -375,3 +375,25 @@ def test_check_finite_values_rejects_nonfinite_generative_regularizers(
             training_metrics,
             make_validation_metrics(),
         )
+
+
+def test_save_component_digit_table_supports_class_labels(tmp_path) -> None:
+    associations = make_associations()
+    output_path = tmp_path / "diagnostics" / "class_associations.csv"
+
+    save_component_digit_table(
+        associations=associations,
+        path=output_path,
+        suffix="best_wake",
+        label_name="class",
+    )
+
+    with output_path.open("r", encoding="utf-8") as file:
+        header = file.readline().strip().split(",")
+
+    assert header[:4] == [
+        "component",
+        "assigned_count",
+        "class_0_count",
+        "class_1_count",
+    ]
