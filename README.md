@@ -2,7 +2,7 @@
 
 Welcome! This repository is a PyTorch research implementation of a generative model that combines a categorical latent variable with a continuous latent variable governed by a statistical Gaussian codebook.
 
-The project investigates how statistical quantization can be integrated into Wake–Sleep learning. It supports MNIST and Fashion-MNIST as controlled 28×28 grayscale image datasets and includes initialization strategies, resumable training, evaluation metrics, and diagnostic visualizations.
+The project investigates how statistical quantization can be integrated into Wake–Sleep learning. It supports MNIST and Fashion-MNIST as 28×28 grayscale image datasets, plus a grayscale, resized, binarized CIFAR-10 variant that fits the same Bernoulli observation model. It also includes initialization strategies, resumable training, evaluation metrics, and diagnostic visualizations.
 
 If you are new to the repository, begin with the probabilistic model below, then follow the installation and **Getting started** sections to run your first experiment. You do not need to understand every implementation detail before trying the code.
 
@@ -35,7 +35,7 @@ If you are new to the repository, begin with the probabilistic model below, then
 - **Sleep sampling:** standard prior sampling or stratified component sampling with importance correction.
 - **Sleep diagnostics:** EMA comparisons between generated codebook moments and recognition-recovered moments.
 - **Optional regularization:** mutual-information regularization of categorical assignments.
-- **Datasets:** MNIST and Fashion-MNIST, with dynamic binarization for training and deterministic binarization for validation and test.
+- **Datasets:** MNIST, Fashion-MNIST, and grayscale-resized CIFAR-10, with dynamic binarization for training and deterministic binarization for validation and test.
 - **Experiment support:** initialization strategies, checkpoint selection, resumable training, metrics, CSV diagnostics, and plots.
 
 
@@ -89,7 +89,7 @@ A codebook entry therefore represents a probability distribution rather than a s
 
 ### Observation model
 
-The decoder specifies $p_\theta(x\mid z)$. For both supported datasets, it is a factorized Bernoulli distribution parameterized by the decoder network's output logits:
+The decoder specifies $p_\theta(x\mid z)$. For all supported datasets, it is a factorized Bernoulli distribution parameterized by the decoder network's output logits:
 
 ```math
 p_\theta(x\mid z)
@@ -107,8 +107,9 @@ to a $64\times7\times7$ feature map, applies transposed-convolution blocks to
 produce a $1\times28\times28$ image, and returns the flattened 784 Bernoulli
 logits expected by the likelihood and training objectives. The statistical
 codebook and Wake–Sleep objectives are unchanged. The convolutional decoder
-requires a single-channel $28\times28$ observation, which is shared by MNIST
-and Fashion-MNIST. Its per-pixel output bias also preserves the existing
+requires a single-channel $28\times28$ observation. CIFAR-10 is converted
+from RGB to grayscale and resized to this shape before binarization. Its
+per-pixel output bias also preserves the existing
 pixel-frequency initialization strategies.
 
 ### Recognition model
@@ -304,7 +305,7 @@ The default MNIST model has the following architecture:
 | Conditional Gaussian heads | Predict component-conditioned means and diagonal variances |
 | Combined model | WakeSleepModel, with separate generative and recognition parameter groups |
 
-For both supported datasets, $D=784$ and images are flattened before being passed to the networks.
+All supported datasets are represented as single-channel $28\times28$ images, so $D=784$ and observations are flattened before being passed to the networks.
 
 ### Codebook update strategy
 
@@ -545,7 +546,7 @@ The main options are:
 | --epochs | 10 | Total target number of epochs |
 | --resume | Off | Resume from the latest completed epoch |
 | --restart | Off | Start a fresh run and replace existing checkpoints |
-| --dataset | MNIST | Dataset: MNIST or FashionMNIST |
+| --dataset | MNIST | Dataset: MNIST, FashionMNIST, or CIFAR10; CIFAR10 is converted to grayscale and resized to $28\times28$ |
 | --data-dir | data | Dataset directory |
 | --checkpoint-root | checkpoints | Root directory for experiment outputs |
 | --seed | 42 | Random seed |
@@ -738,6 +739,12 @@ Fashion-MNIST can use the same spatial PixelCNN model as MNIST because both data
 
 From the repository root, run `scripts/run_fashion_mnist_pixelcnn_comparison.ps1`. The script performs a matched 50-epoch comparison between gradient-based codebook updates and online responsibility-weighted moments. Both runs share the seed, split, architectures, PixelCNN capacity, mutual-information weight, and Wake estimator. Separate checkpoint roots are used, and the script refuses to overwrite an existing comparison.
 
+## CIFAR-10 grayscale PixelCNN comparison
+
+The optional CIFAR-10 path deliberately preserves the repository's current observation model rather than treating 8-bit RGB values as Bernoulli variables. Each original 32x32 RGB image is converted to one grayscale channel, resized to 28x28, and mapped to [0,1] by ToTensor. Training then uses dynamic Bernoulli binarization; validation and test observations use deterministic, index-specific binarization. This is therefore a **grayscale, binarized CIFAR-10 experiment**, not a native RGB CIFAR-10 benchmark. The original class labels are retained for post-hoc diagnostics and are not used as training targets.
+
+Run `scripts/run_cifar10_grayscale_pixelcnn_comparison.ps1` from the repository root. It mirrors the Fashion-MNIST comparison: two matched 50-epoch runs using the same split, seed, convolutional spatial codebook, 7x7 PixelCNN prior, and objective settings, differing only in whether the Gaussian codebook is updated by gradients or online moments. The script refuses to overwrite an existing experiment directory.
+
 ## Spatial statistical codebook
 
 The convolutional model can retain the encoder's $7\times7$ feature map and
@@ -758,7 +765,7 @@ The mutual-information reward is calculated as the sum of marginal
 per-position informations. Online codebook moments and diagnostics aggregate
 over all image-position assignments. The current spatial mode uses a $7\times7$ latent grid for 28×28 grayscale images and therefore requires
 `--num-components 49`, convolutional recognition and decoder networks, and
-$D=784$. Both MNIST and Fashion-MNIST satisfy the image-shape requirement. Existing checkpoints without `codebook_structure` metadata continue
+$D=784$. MNIST, Fashion-MNIST, and the grayscale-resized CIFAR-10 pipeline satisfy the image-shape requirement. Existing checkpoints without `codebook_structure` metadata continue
 to load as `global`.
 
 The default `learned` and `uniform` categorical priors retain this
@@ -1020,7 +1027,7 @@ The source code is organized by responsibility:
 ```text
 statistical-quantization-wake-sleep/
 ├── src/statistical_wake_sleep/
-│   ├── data/                 # MNIST and Fashion-MNIST datasets and data loaders
+│   ├── data/                 # MNIST, Fashion-MNIST, and CIFAR-10 data loaders
 │   ├── evaluation/           # Metrics, diagnostics, and visualizations
 │   ├── experiment/           # Experiment orchestration and CLI
 │   ├── models/               # Codebook, generative, and recognition models
