@@ -30,6 +30,11 @@ def test_parse_arguments_accepts_fashion_mnist() -> None:
     assert config.settings.dataset == "FashionMNIST"
 
 
+def test_parse_arguments_accepts_cifar10() -> None:
+    config = cli.parse_arguments(["--dataset", "CIFAR10"])
+    assert config.settings.dataset == "CIFAR10"
+
+
 def test_parse_arguments_accepts_general_settings() -> None:
     config = cli.parse_arguments(
         [
