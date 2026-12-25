@@ -85,7 +85,7 @@ function Continue-Experiment {
     }
 
     Write-Host ""
-    Write-Host "========== $RunName: resuming from epoch $completedEpochs to $targetEpochs =========="
+    Write-Host "========== ${RunName}: resuming from epoch $completedEpochs to $targetEpochs =========="
 
     $runArgs = $commonArgs + @("--resume", "--codebook-update", $CodebookUpdate) + $AdditionalArgs + @("--checkpoint-root", $CheckpointRoot)
     & python -m statistical_wake_sleep.experiment @runArgs
