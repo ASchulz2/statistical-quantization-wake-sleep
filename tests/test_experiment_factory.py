@@ -134,6 +134,36 @@ def test_factory_forwards_fashion_mnist_dataset(monkeypatch):
     assert components.experiment_config["dataset"] == "FashionMNIST"
 
 
+def test_factory_forwards_cifar10_dataset_and_records_preprocessing(monkeypatch):
+    captured = {}
+
+    def fake_loader(config):
+        captured["dataset"] = config.dataset
+        return make_fake_data()
+
+    monkeypatch.setattr(factory, "create_mnist_dataloaders", fake_loader)
+    monkeypatch.setattr(factory, "seed_everything", lambda seed: None)
+
+    settings = ExperimentSettings(
+        dataset="CIFAR10",
+        num_components=4,
+        latent_dim=2,
+        observation_dim=12,
+        decoder_hidden_dims=(8,),
+        recognition_hidden_dims=(8,),
+    )
+    components = factory.create_experiment_components(
+        ExperimentOptions(),
+        settings,
+    )
+
+    assert captured["dataset"] == "CIFAR10"
+    assert components.experiment_config["dataset"] == "CIFAR10"
+    assert "RGB to grayscale" in components.experiment_config[
+        "observation_preprocessing"
+    ]
+
+
 def test_factory_allows_analytic_estimator_with_random_initialization(monkeypatch):
     install_fake_data(monkeypatch)
 
