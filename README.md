@@ -745,6 +745,8 @@ The optional CIFAR-10 path deliberately preserves the repository's current obser
 
 Run `scripts/run_cifar10_grayscale_pixelcnn_comparison.ps1` from the repository root. It mirrors the Fashion-MNIST comparison: two matched 50-epoch runs using the same split, seed, convolutional spatial codebook, 7x7 PixelCNN prior, and objective settings, differing only in whether the Gaussian codebook is updated by gradients or online moments. The script refuses to overwrite an existing experiment directory.
 
+To continue both completed runs from 50 to a **total of 100 epochs**, run `scripts/continue_cifar10_grayscale_pixelcnn_to_100_epochs.ps1`. It resumes from each run's existing `latest.pt` checkpoint and preserves the original checkpoint roots and training settings. The `--epochs 100` target is total training length, not 100 additional epochs. The continuation script checks checkpoint epoch counts, skips runs already at 100 epochs, and can be rerun safely if an interrupted continuation needs to be resumed.
+
 ## Spatial statistical codebook
 
 The convolutional model can retain the encoder's $7\times7$ feature map and
