@@ -43,6 +43,7 @@ def test_new_experiment_state_has_empty_history():
     state = ExperimentState()
 
     assert state.completed_epochs == 0
+    assert state.epoch_runtime_seconds == []
     assert state.best_epoch == 0
     assert state.best_mutual_information_epoch == 0
     assert state.best_soft_commitment_epoch == 0
@@ -112,10 +113,12 @@ def test_checkpoint_metadata_round_trip():
     original.record_validation(
         make_validation_metrics(10.0, 1.0),
         epoch=1,
+        runtime_seconds=3.25,
     )
     original.record_validation(
         make_validation_metrics(9.0, 1.2),
         epoch=2,
+        runtime_seconds=5.5,
     )
 
     config = {"dataset": "MNIST", "seed": 42}
@@ -127,6 +130,7 @@ def test_checkpoint_metadata_round_trip():
     )
 
     assert restored.validation_history == original.validation_history
+    assert restored.epoch_runtime_seconds == [3.25, 5.5]
     assert restored.best_epoch == original.best_epoch
     assert restored.best_mutual_information_epoch == (
         original.best_mutual_information_epoch
@@ -184,6 +188,7 @@ def test_checkpoint_state_recovers_best_mi_for_older_metadata():
         completed_epochs=2,
     )
 
+    assert state.epoch_runtime_seconds == [None, None]
     assert state.best_mutual_information_epoch == 2
     assert state.best_validation_mutual_information == 1.3
     assert state.best_soft_commitment_epoch == 2
@@ -229,6 +234,28 @@ def test_record_validation_rejects_invalid_selection_metrics(
 
     with pytest.raises(error, match=match):
         ExperimentState().record_validation(metrics, epoch=1)
+
+
+def test_checkpoint_state_rejects_mismatched_runtime_history():
+    with pytest.raises(ValueError, match="epoch_runtime_seconds length"):
+        ExperimentState.from_checkpoint(
+            {
+                "validation_history": [
+                    asdict(make_validation_metrics())
+                ],
+                "epoch_runtime_seconds": [],
+            },
+            completed_epochs=1,
+        )
+
+
+def test_record_validation_rejects_invalid_runtime():
+    with pytest.raises(FloatingPointError, match="runtime_seconds"):
+        ExperimentState().record_validation(
+            make_validation_metrics(),
+            epoch=1,
+            runtime_seconds=-1.0,
+        )
 
 
 def test_checkpoint_state_rejects_mismatched_history_length():
