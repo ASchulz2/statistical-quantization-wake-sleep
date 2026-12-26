@@ -2,7 +2,7 @@
 
 Welcome! This repository is a PyTorch research implementation of a generative model that combines a categorical latent variable with a continuous latent variable governed by a statistical Gaussian codebook.
 
-The project investigates how statistical quantization can be integrated into Wake–Sleep learning. It supports MNIST and Fashion-MNIST as controlled 28×28 grayscale image datasets and includes initialization strategies, resumable training, evaluation metrics, and diagnostic visualizations.
+The project investigates how statistical quantization can be integrated into Wake–Sleep learning. MNIST and Fashion-MNIST provide controlled 28×28 grayscale experiments; an experimental native RGB CIFAR-10 pipeline extends the convolutional model to 32×32 color images.
 
 If you are new to the repository, begin with the probabilistic model below, then follow the installation and **Getting started** sections to run your first experiment. You do not need to understand every implementation detail before trying the code.
 
@@ -28,20 +28,20 @@ If you are new to the repository, begin with the probabilistic model below, then
 
 - **Model:** a joint discrete–continuous latent-variable generative model.
 - **Codebook:** $M$ component-specific diagonal Gaussian distributions.
-- **Network architectures:** MLP defaults, with independently selectable convolutional recognition encoder and Bernoulli decoder.
+- **Network architectures:** MLP defaults, with convolutional recognition encoders, Bernoulli decoders, and an RGB discretized mixture-of-logistics decoder.
 - **Learning:** alternating Wake and Sleep updates with separate generative and recognition parameter groups.
 - **Wake estimator:** sampled, analytic, or disabled Gaussian codebook contribution.
 - **Codebook optimization:** gradient-based or online responsibility-weighted moment updates.
 - **Sleep sampling:** standard prior sampling or stratified component sampling with importance correction.
 - **Sleep diagnostics:** EMA comparisons between generated codebook moments and recognition-recovered moments.
 - **Optional regularization:** mutual-information regularization of categorical assignments.
-- **Datasets:** MNIST and Fashion-MNIST, with dynamic binarization for training and deterministic binarization for validation and test.
+- **Datasets:** MNIST and Fashion-MNIST use dynamic/fixed Bernoulli binarization; CIFAR-10 retains native 8-bit RGB values without binarization.
 - **Experiment support:** initialization strategies, checkpoint selection, resumable training, metrics, CSV diagnostics, and plots.
 
 
 ## Probabilistic model
 
-Let $x\in\{0,1\}^{D}$ denote an observation, $z\in\mathbb{R}^{d}$ a continuous latent vector, and $k\in\{1,\ldots,M\}$ a categorical latent variable.
+Let $x$ denote a flattened image observation, $z\in\mathbb{R}^{d}$ a continuous latent vector, and $k\in\{1,\ldots,M\}$ a categorical latent variable. MNIST and Fashion-MNIST use binary observations, whereas CIFAR-10 uses 8-bit RGB intensities mapped to the 256-level grid in $[-1,1]$.
 
 The generative model factorizes as
 
@@ -89,7 +89,9 @@ A codebook entry therefore represents a probability distribution rather than a s
 
 ### Observation model
 
-The decoder specifies $p_\theta(x\mid z)$. For both supported datasets, it is a factorized Bernoulli distribution parameterized by the decoder network's output logits:
+The observation distribution depends on the dataset.
+
+For MNIST and Fashion-MNIST, the decoder is a factorized Bernoulli distribution parameterized by output logits:
 
 ```math
 p_\theta(x\mid z)
@@ -99,7 +101,9 @@ p_\theta(x\mid z)
 \bigl(x_i;\sigma(f_\theta(z)_i)\bigr).
 ```
 
-Log probabilities are summed over the observation dimensions.
+For native RGB CIFAR-10, the decoder instead parameterizes a discretized mixture of logistics at each pixel. The default uses $K=5$ mixture components. Mixture weights and channel-conditioned logistic parameters are predicted for every pixel; the RGB channels are coupled within each pixel through the channel coefficients. The pixel likelihood is a mixture over the channel-joint logistic mass, and the image log likelihood sums the per-pixel log probabilities. This observation model does not impose an autoregressive dependency between image pixels.
+
+The CIFAR-10 input transform maps each 8-bit channel value $u\in\{0,\ldots,255\}$ to $2u/255-1$. No binarization or random dequantization is applied. The DML decoder returns a log probability mass for the quantized image.
 
 The default decoder is an MLP. An optional convolutional decoder can be
 selected with `--decoder-architecture conv`. It projects each latent vector
@@ -545,7 +549,7 @@ The main options are:
 | --epochs | 10 | Total target number of epochs |
 | --resume | Off | Resume from the latest completed epoch |
 | --restart | Off | Start a fresh run and replace existing checkpoints |
-| --dataset | MNIST | Dataset: MNIST or FashionMNIST |
+| --dataset | MNIST | Dataset: MNIST, FashionMNIST, or CIFAR10 |
 | --data-dir | data | Dataset directory |
 | --checkpoint-root | checkpoints | Root directory for experiment outputs |
 | --seed | 42 | Random seed |
@@ -556,9 +560,9 @@ The main options are:
 | --categorical-prior | learned | learned or uniform factorized prior, or pixelcnn for spatial maps |
 | --mutual-information-weight | 0.0 | Weight beta of the mutual-information term |
 | --initialization | random | Initialization strategy |
-| --recognition-architecture | mlp | Recognition encoder architecture: mlp or conv |
-| --decoder-architecture | mlp | Decoder architecture: mlp or conv |
-| --codebook-structure | global | global or spatial 7x7 latent grid; spatial requires both CNNs and 49 components |
+| --recognition-architecture | mlp | Recognition encoder architecture: mlp or conv; CIFAR10 defaults to conv |
+| --decoder-architecture | mlp | Decoder architecture: mlp or conv; CIFAR10 defaults to conv |
+| --codebook-structure | global | global or spatial latent grid; CIFAR10 defaults to 8x8/64 components, MNIST/Fashion-MNIST to 7x7/49 |
 | --prior-hidden-channels | 32 | Hidden channel count of the PixelCNN prior |
 | --prior-layers | 5 | Number of masked residual convolutions in the PixelCNN prior; together with the type-A input layer, this covers the 7x7 map |
 | --codebook-warmup-checkpoint | Configured path | Recognition warm-up checkpoint for posterior-codebook initialization |
@@ -731,6 +735,34 @@ ws-train --initialization stage2-checkpoint --mutual-information-weight 0.5 --wa
 The configuration validates incompatible combinations before training starts.
 
 #
+
+## Native RGB CIFAR-10 (experimental)
+
+The CIFAR-10 pipeline retains the official 32×32 RGB images and their original 8-bit channel values. The default experiment configuration is resolved automatically when selecting `--dataset CIFAR10`:
+
+| Setting | CIFAR-10 default |
+|---|---:|
+| Image shape | $3\times32\times32$ |
+| Observation dimension $D$ | 3,072 |
+| Observation model | Discretized mixture of logistics |
+| Logistic mixture components per pixel | 5 |
+| Latent grid | $8\times8$ |
+| Spatial codebook components $M$ | 64 |
+| Recognition architecture | Convolutional |
+| Decoder architecture | Convolutional |
+| Categorical prior | PixelCNN |
+
+The loader maps the original 8-bit RGB values to $[-1,1]$ while preserving all 256 quantization levels. It uses no binarization, random dequantization, or data augmentation. The official training split is divided reproducibly into disjoint training and validation subsets; the official test split remains separate. Per-pixel channel means are computed from the training subset in $[0,1]$ for decoder initialization.
+
+Run from the repository root:
+
+```powershell
+ws-train --dataset CIFAR10 --epochs 100 --batch-size 64 --checkpoint-root .\runs\cifar10_rgb_seed42
+```
+
+CIFAR-10 automatically selects the 64-component spatial codebook, convolutional encoder and decoder, discretized-logistic observation model, and PixelCNN prior. These choices can be adjusted where supported; for example, `--categorical-prior learned` selects the factorized learnable prior, and `--num-mixtures 7` changes the number of logistic mixture components.
+
+Training checkpoints and history are saved normally. Automatic diagnostic artifact generation is currently skipped for CIFAR-10 because the existing reconstruction plot assumes Bernoulli probabilities and the spatial-prior plots assume a 7×7 map. RGB-aware diagnostics are a separate implementation step.
 
 ## Fashion-MNIST PixelCNN comparison
 
@@ -1020,7 +1052,7 @@ The source code is organized by responsibility:
 ```text
 statistical-quantization-wake-sleep/
 ├── src/statistical_wake_sleep/
-│   ├── data/                 # MNIST and Fashion-MNIST datasets and data loaders
+│   ├── data/                 # MNIST, Fashion-MNIST, and CIFAR-10 data loaders
 │   ├── evaluation/           # Metrics, diagnostics, and visualizations
 │   ├── experiment/           # Experiment orchestration and CLI
 │   ├── models/               # Codebook, generative, and recognition models
@@ -1083,6 +1115,6 @@ This repository is an experimental implementation of a categorical–Gaussian ge
 
 It does not claim that discrete and continuous latent variables, Gaussian-mixture priors, statistical quantization, or Wake–Sleep learning are individually new.
 
-The current MNIST setup is an initial implementation and diagnostic test bed. Claims about generative quality, component specialization, or comparative performance require controlled experiments, suitable baselines, and repeated runs.
+The MNIST and Fashion-MNIST setups provide grayscale diagnostic test beds. Native RGB CIFAR-10 support is experimental: its training pipeline is implemented, while RGB-specific diagnostic artifact generation remains outstanding. Claims about generative quality, component specialization, or comparative performance require controlled experiments, suitable baselines, and repeated runs.
 
 The goal is to provide a transparent and reproducible foundation for investigating the integration of statistical quantization into Wake–Sleep learning.
