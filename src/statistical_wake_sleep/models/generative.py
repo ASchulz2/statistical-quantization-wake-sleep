@@ -64,12 +64,16 @@ class GenerativeModel(nn.Module):
         if resolved_prior not in {"learned", "uniform", "pixelcnn"}:
             raise ValueError("categorical_prior must be learned, uniform, or pixelcnn.")
         if resolved_prior == "pixelcnn" and codebook_structure != "spatial":
-            raise ValueError("The PixelCNN categorical prior requires spatial codebook structure.")
+            raise ValueError(
+                "The PixelCNN categorical prior requires spatial codebook structure."
+            )
 
         self.codebook_structure = codebook_structure
         self.categorical_prior = resolved_prior
         self.image_shape = resolved_image_shape
-        self.spatial_grid_shape = grid_shape if codebook_structure == "spatial" else None
+        self.spatial_grid_shape = (
+            grid_shape if codebook_structure == "spatial" else None
+        )
         self.num_latent_positions = (
             grid_shape[0] * grid_shape[1]
             if codebook_structure == "spatial" and grid_shape is not None
