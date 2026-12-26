@@ -316,7 +316,14 @@ def _build_experiment_config(
             "shrinkage_strength": options.codebook_shrinkage_strength,
             "variance_epsilon": 1e-4,
             "posterior_data_split": "training",
-            "posterior_binarization": "fixed",
+            "posterior_binarization": (
+                "not_applied" if settings.dataset == "CIFAR10" else "fixed"
+            ),
+            "posterior_input_transform": (
+                "rgb_uint8_to_signed_float"
+                if settings.dataset == "CIFAR10"
+                else "fixed_binarization"
+            ),
             "posterior_samples": len(data.codebook_initialization.dataset),
         }
 
