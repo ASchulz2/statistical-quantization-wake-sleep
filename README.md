@@ -856,9 +856,11 @@ The main files are:
 - **best_mutual_information.pt** — checkpoint with the highest validation mutual information.
 - **best_soft_commitment.pt** — checkpoint with the lowest validation soft-commitment MSE between recognition posterior means and Gaussian codebook means. For spatial codebooks, the position-wise values are summed.
 - **best_reconstruction_nll.pt** — checkpoint with the lowest validation reconstruction NLL, estimated from posterior latent samples.
-- **history.json** — experiment configuration, per-epoch training and validation metrics, and best values and epochs for each selection criterion.
+- **history.json** — experiment configuration, per-epoch training and validation metrics, best values and epochs for each selection criterion, and runtime reporting. Each epoch record includes `runtime_seconds` for training plus validation; `runtime_summary` stores the cumulative and mean measured epoch times. Older checkpoints without timing metadata remain resumable and are marked as untimed.
 - **plots/** — generated training, validation, reconstruction, and generation figures.
 - **diagnostics/** — component-to-digit association tables.
+
+The console reports the training-plus-validation runtime after each epoch and the cumulative and mean epoch runtimes in the experiment summary. Timing covers the training and validation passes; it excludes checkpoint serialization and diagnostic artifact generation. CUDA work is synchronized at the timing boundaries so the reported wall-clock durations include queued GPU operations.
 
 The output directory is created automatically. To keep a smoke test separate from the default run:
 
