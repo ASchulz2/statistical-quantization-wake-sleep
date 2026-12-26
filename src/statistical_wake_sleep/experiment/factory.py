@@ -8,8 +8,11 @@ import torch
 
 from statistical_wake_sleep.config import TrainingConfig
 from statistical_wake_sleep.data import (
+    CIFAR10Config,
+    CIFAR10DataLoaders,
     MNISTConfig,
     MNISTDataLoaders,
+    create_cifar10_dataloaders,
     create_mnist_dataloaders,
 )
 from statistical_wake_sleep.experiment.config import (
@@ -30,14 +33,28 @@ from statistical_wake_sleep.training import WakeSleepTrainer
 class ExperimentComponents:
     """Fully constructed components required to run an experiment."""
 
-    data: MNISTDataLoaders
+    data: MNISTDataLoaders | CIFAR10DataLoaders
     model: WakeSleepModel
     trainer: WakeSleepTrainer
     experiment_config: dict[str, Any]
     initialization_summary: dict[str, Any]
 
 
-def _create_data(settings: ExperimentSettings) -> MNISTDataLoaders:
+def _create_data(
+    settings: ExperimentSettings,
+) -> MNISTDataLoaders | CIFAR10DataLoaders:
+    if settings.dataset == "CIFAR10":
+        return create_cifar10_dataloaders(
+            CIFAR10Config(
+                data_dir=settings.data_dir,
+                batch_size=settings.batch_size,
+                validation_fraction=settings.validation_fraction,
+                seed=settings.seed,
+                num_workers=settings.num_workers,
+                download=settings.download,
+            )
+        )
+
     return create_mnist_dataloaders(
         MNISTConfig(
             dataset=settings.dataset,
@@ -67,6 +84,9 @@ def _create_model(
         categorical_prior=options.categorical_prior,
         prior_hidden_channels=settings.prior_hidden_channels,
         prior_layers=settings.prior_layers,
+        image_shape=settings.image_shape,
+        observation_model=settings.observation_model,
+        decoder_num_mixtures=settings.decoder_num_mixtures,
         learnable_prior=options.learnable_prior,
 
         recognition_activation=settings.recognition_activation,
@@ -91,7 +111,7 @@ def _create_model(
 
 def _initialize_model(
     model: WakeSleepModel,
-    data: MNISTDataLoaders,
+    data: MNISTDataLoaders | CIFAR10DataLoaders,
     options: ExperimentOptions,
     settings: ExperimentSettings,
 ) -> dict[str, Any]:
@@ -223,7 +243,7 @@ def _build_experiment_config(
     settings: ExperimentSettings,
     options: ExperimentOptions,
     trainer: WakeSleepTrainer,
-    data: MNISTDataLoaders,
+    data: MNISTDataLoaders | CIFAR10DataLoaders,
 ) -> dict[str, Any]:
     """Build the established checkpoint-compatible experiment metadata."""
     config: dict[str, Any] = {
@@ -302,6 +322,19 @@ def _build_experiment_config(
 
     if options.initialization == "stage2-checkpoint":
         config["stage2_checkpoint"] = str(options.stage2_checkpoint)
+
+    if settings.dataset == "CIFAR10":
+        config.update(
+            {
+                "image_shape": list(settings.image_shape),
+                "observation_model": settings.observation_model,
+                "decoder_num_mixtures": settings.decoder_num_mixtures,
+                "channel_order": "RGB",
+                "input_range": [-1.0, 1.0],
+                "input_quantization_levels": 256,
+                "pixel_mean_initialization_range": [0.0, 1.0],
+            }
+        )
 
     return config
 
