@@ -5,6 +5,7 @@ import torch
 from torch import nn
 
 from statistical_wake_sleep.models import (
+    DiscretizedLogisticMixtureDecoder,
     PixelCNNCategoricalPrior,
     RecognitionModel,
     WakeSleepModel,
@@ -71,6 +72,38 @@ def test_rgb_convolutional_decoder_maps_64_latents_to_flattened_rgb():
     assert torch.isfinite(decoder.spatial_projection.weight.grad).all()
 
 
+def test_discretized_logistic_decoder_uses_rgb_parameter_maps_and_log_prob():
+    decoder = DiscretizedLogisticMixtureDecoder(
+        latent_dim=3,
+        observation_dim=3 * 32 * 32,
+        image_shape=(3, 32, 32),
+        num_mixtures=4,
+        codebook_structure="spatial",
+    )
+    latent_vectors = torch.randn(2, 64, 3, requires_grad=True)
+    observations = torch.rand(2, 3 * 32 * 32) * 2.0 - 1.0
+
+    parameters = decoder(latent_vectors)
+    log_prob = decoder.log_prob(observations, latent_vectors)
+    samples = decoder.sample(
+        latent_vectors,
+        generator=torch.Generator().manual_seed(800),
+    )
+
+    assert parameters.shape == (2, 40, 32, 32)
+    assert log_prob.shape == (2,)
+    assert torch.isfinite(log_prob).all()
+    assert samples.shape == (2, 3 * 32 * 32)
+    assert torch.all(samples >= -1.0)
+    assert torch.all(samples <= 1.0)
+
+    (-log_prob.mean()).backward()
+    assert latent_vectors.grad is not None
+    assert torch.isfinite(latent_vectors.grad).all()
+    assert decoder.spatial_projection.weight.grad is not None
+    assert torch.isfinite(decoder.spatial_projection.weight.grad).all()
+
+
 def test_pixelcnn_prior_supports_an_eight_by_eight_component_map():
     prior = PixelCNNCategoricalPrior(
         num_components=64,
@@ -107,6 +140,8 @@ def test_wake_sleep_model_integrates_rgb_spatial_geometry_and_pixelcnn():
         prior_hidden_channels=8,
         prior_layers=6,
         image_shape=(3, 32, 32),
+        observation_model="discretized_logistic",
+        decoder_num_mixtures=3,
     )
 
     indices, latent_vectors, observations = model.sample_prior(
