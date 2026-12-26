@@ -146,6 +146,11 @@ def install_runner_mocks(
     )
     monkeypatch.setattr(
         runner,
+        "print_model_specifications",
+        lambda *args, **kwargs: None,
+    )
+    monkeypatch.setattr(
+        runner,
         "evaluate_model",
         lambda *args, **kwargs: validation_metrics,
     )
