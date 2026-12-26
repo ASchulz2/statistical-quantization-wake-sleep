@@ -517,10 +517,14 @@ def test_factory_wires_native_cifar10_rgb_pipeline(monkeypatch):
     decoder = components.model.generative.decoder
     assert decoder.image_shape == (3, 32, 32)
     assert decoder.num_mixtures == 7
-    assert decoder(torch.randn(2, 64, 2)).shape == (2, 70, 32, 32)
 
-    observations = torch.rand(2, 3072) * 2.0 - 1.0
-    latents = torch.randn(2, 64, 2)
+    # The factory places the model on the trainer's selected device. Match
+    # every direct decoder input to that device (CUDA when available).
+    device = next(decoder.parameters()).device
+    latents = torch.randn(2, 64, 2, device=device)
+    assert decoder(latents).shape == (2, 70, 32, 32)
+
+    observations = torch.rand(2, 3072, device=device) * 2.0 - 1.0
     log_probability = decoder.log_prob(observations, latents)
     assert log_probability.shape == (2,)
     assert torch.isfinite(log_probability).all()
