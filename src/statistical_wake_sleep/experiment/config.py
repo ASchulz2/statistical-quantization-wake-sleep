@@ -51,9 +51,9 @@ class ExperimentSettings:
     validation_fraction: float = 0.2
     num_workers: int = 0
 
-    num_components: int = 32
+    num_components: int | None = None
     latent_dim: int = 2
-    observation_dim: int = 784
+    observation_dim: int | None = None
 
     learning_rate: float = 1e-3
     decoder_hidden_dims: tuple[int, ...] = (256, 512)
@@ -63,7 +63,7 @@ class ExperimentSettings:
     download: bool = True
 
     # Recognition network
-    recognition_architecture: ArchitectureName = "mlp"
+    recognition_architecture: ArchitectureName | None = None
     recognition_activation: ActivationName = "relu"
     recognition_weight_init: WeightInitName = "default"
     recognition_bias_init: BiasInitName = "default"
@@ -86,8 +86,8 @@ class ExperimentSettings:
     decoder_output_bias_value: float = 0.0
 
     # Kept at the end to preserve the positional order of existing settings.
-    decoder_architecture: DecoderArchitecture = "mlp"
-    codebook_structure: str = "global"
+    decoder_architecture: DecoderArchitecture | None = None
+    codebook_structure: str | None = None
     prior_hidden_channels: int = 32
     prior_layers: int = 5
     observation_model: Literal["bernoulli", "discretized_logistic"] | None = None
@@ -98,6 +98,18 @@ class ExperimentSettings:
             raise ValueError(
                 "dataset must be MNIST, FashionMNIST, or CIFAR10."
             )
+
+        is_cifar10 = self.dataset == "CIFAR10"
+        dataset_defaults = {
+            "num_components": 64 if is_cifar10 else 32,
+            "observation_dim": 3072 if is_cifar10 else 784,
+            "recognition_architecture": "conv" if is_cifar10 else "mlp",
+            "decoder_architecture": "conv" if is_cifar10 else "mlp",
+            "codebook_structure": "spatial" if is_cifar10 else "global",
+        }
+        for name, default in dataset_defaults.items():
+            if getattr(self, name) is None:
+                object.__setattr__(self, name, default)
 
         if self.observation_model is None:
             object.__setattr__(
