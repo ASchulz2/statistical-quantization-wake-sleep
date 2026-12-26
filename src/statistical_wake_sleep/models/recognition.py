@@ -213,7 +213,9 @@ class RecognitionModel(nn.Module):
             self.encoder = nn.Sequential(*layers)
         else:
             convolutional_layers = (
-                nn.Conv2d(resolved_image_shape[0], 32, kernel_size=4, stride=2, padding=1),
+                nn.Conv2d(
+                    resolved_image_shape[0], 32, kernel_size=4, stride=2, padding=1
+                ),
                 nn.Conv2d(32, 64, kernel_size=4, stride=2, padding=1),
             )
             for convolution in convolutional_layers:
