@@ -14,6 +14,7 @@ If you are new to the repository, begin with the probabilistic model below, then
 - [Implementation](#implementation)
 - [Initialization strategies](#initialization-strategies)
 - [MNIST experiment](#mnist-experiment)
+- [Native RGB CIFAR-10](#native-rgb-cifar-10-experimental)
 - [Installation](#installation)
 - [Getting started](#getting-started)
 - [Command-line options](#command-line-options)
