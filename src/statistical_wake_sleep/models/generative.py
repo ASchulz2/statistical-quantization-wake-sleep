@@ -52,10 +52,16 @@ class GenerativeModel(nn.Module):
         if codebook_structure not in {"global", "spatial"}:
             raise ValueError("codebook_structure must be 'global' or 'spatial'.")
         if observation_model not in {"bernoulli", "discretized_logistic"}:
-            raise ValueError("observation_model must be bernoulli or discretized_logistic.")
-        if observation_model == "discretized_logistic" and decoder_architecture != "conv":
             raise ValueError(
-                "The discretized logistic observation model requires a convolutional decoder."
+                "observation_model must be bernoulli or discretized_logistic."
+            )
+        if (
+            observation_model == "discretized_logistic"
+            and decoder_architecture != "conv"
+        ):
+            raise ValueError(
+                "The discretized logistic observation model requires "
+                "a convolutional decoder."
             )
         if codebook_structure == "spatial" and decoder_architecture != "conv":
             raise ValueError("A spatial codebook requires the convolutional decoder.")
@@ -141,7 +147,8 @@ class GenerativeModel(nn.Module):
         else:
             if resolved_image_shape is None:
                 raise ValueError(
-                    "The discretized logistic decoder requires an explicit RGB image shape."
+                    "The discretized logistic decoder requires an "
+                    "explicit RGB image shape."
                 )
             self.decoder = DiscretizedLogisticMixtureDecoder(
                 image_shape=resolved_image_shape,
@@ -151,7 +158,9 @@ class GenerativeModel(nn.Module):
 
         self.observation_model = observation_model
         self.decoder_num_mixtures = (
-            decoder_num_mixtures if observation_model == "discretized_logistic" else None
+            decoder_num_mixtures
+            if observation_model == "discretized_logistic"
+            else None
         )
 
         self.num_components = num_components
@@ -159,7 +168,7 @@ class GenerativeModel(nn.Module):
         self.observation_dim = observation_dim
 
     def forward(self, z: torch.Tensor) -> torch.Tensor:
-        """Return decoder logits for p_theta(x | z)."""
+        """Return the decoder output parameters for p_theta(x | z)."""
         return self.decoder(z)
 
     def log_joint_terms(
