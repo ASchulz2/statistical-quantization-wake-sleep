@@ -104,6 +104,49 @@ def test_discretized_logistic_decoder_uses_rgb_parameter_maps_and_log_prob():
     assert torch.isfinite(decoder.spatial_projection.weight.grad).all()
 
 
+def test_rgb_logistic_model_supports_wake_and_sleep_objectives():
+    from statistical_wake_sleep.objectives import (
+        sleep_objective_terms,
+        wake_objective_terms,
+    )
+
+    model = WakeSleepModel(
+        num_components=64,
+        latent_dim=3,
+        observation_dim=3 * 32 * 32,
+        recognition_architecture="conv",
+        decoder_architecture="conv",
+        codebook_structure="spatial",
+        image_shape=(3, 32, 32),
+        observation_model="discretized_logistic",
+        decoder_num_mixtures=2,
+    )
+    model.initialize_pixel_bias(torch.rand(3 * 32 * 32))
+
+    observations = torch.rand(2, 3 * 32 * 32) * 2.0 - 1.0
+    wake_terms = wake_objective_terms(
+        model,
+        observations,
+        generator=torch.Generator().manual_seed(803),
+        codebook_estimator="analytic",
+    )
+    assert torch.isfinite(wake_terms.total)
+    wake_terms.total.backward()
+    assert model.generative.decoder.network[-1].weight.grad is not None
+    assert torch.isfinite(model.generative.decoder.network[-1].weight.grad).all()
+
+    model.zero_grad(set_to_none=True)
+    sleep_terms = sleep_objective_terms(
+        model,
+        batch_size=2,
+        generator=torch.Generator().manual_seed(804),
+    )
+    assert torch.isfinite(sleep_terms.total)
+    sleep_terms.total.backward()
+    assert model.recognition.component_head.weight.grad is not None
+    assert torch.isfinite(model.recognition.component_head.weight.grad).all()
+
+
 def test_pixelcnn_prior_supports_an_eight_by_eight_component_map():
     prior = PixelCNNCategoricalPrior(
         num_components=64,
