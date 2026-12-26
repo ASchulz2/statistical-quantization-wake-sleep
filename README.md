@@ -950,7 +950,8 @@ The artifact pipeline generates:
 - Generations sampled from the complete learned prior, including native RGB samples for CIFAR-10.
 - Component-balanced generations for inspecting individual components.
 - Two-dimensional recognition component-mean geometry, including the global posterior mean and aggregate posterior component masses.
-- Decoder probabilities at component means.
+- Decoder probabilities at component means for Bernoulli models, or
+  quantized RGB samples at component means for the discretized-logistic model.
 - Two-dimensional Gaussian codebook visualizations when $d=2$.
 - Position-resolved spatial categorical diagnostics, including 7x7 maps
   and epoch-by-position heatmaps of marginal information and prior mismatch.
