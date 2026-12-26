@@ -77,6 +77,9 @@ def _create_model(
         categorical_prior=categorical_prior,
         prior_hidden_channels=settings.prior_hidden_channels,
         prior_layers=settings.prior_layers,
+        image_shape=settings.image_shape,
+        observation_model=settings.observation_model,
+        decoder_num_mixtures=settings.decoder_num_mixtures,
         learnable_prior=categorical_prior == "learned",
         recognition_activation=settings.recognition_activation,
         recognition_weight_init=settings.recognition_weight_init,
@@ -272,6 +275,7 @@ def run_interactive_generation(
     seed: int,
     standard_deviation_scale: float = 1.0,
     device: torch.device,
+    image_shape: tuple[int, ...] = (1, 28, 28),
 ) -> None:
     """Generate prior samples and prompt for further interactive rounds."""
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -306,12 +310,12 @@ def run_interactive_generation(
                 seed=round_seed,
                 standard_deviation_scale=standard_deviation_scale,
                 device=device,
-                image_shape=(1, 28, 28),
+                image_shape=image_shape,
                 checkpoint_label=f"{checkpoint_label} | round {round_number}",
             )
             print(
-                f"Generated {num_images} PixelCNN maps, Bernoulli observations, "
-                f"and decoder-probability grids in round {round_number} "
+                f"Generated {num_images} PixelCNN maps and observation grids "
+                f"in round {round_number} "
                 f"(std scale {standard_deviation_scale:g}): {saved_path}"
             )
         else:
@@ -323,7 +327,7 @@ def run_interactive_generation(
                 seed=round_seed,
                 standard_deviation_scale=standard_deviation_scale,
                 device=device,
-                image_shape=(1, 28, 28),
+                image_shape=image_shape,
                 checkpoint_label=f"{checkpoint_label} | round {round_number}",
             )
             print(
@@ -535,6 +539,7 @@ def main(argv: list[str] | None = None) -> None:
         seed=args.seed,
         standard_deviation_scale=args.standard_deviation_scale,
         device=device,
+        image_shape=settings.image_shape,
     )
 
 
