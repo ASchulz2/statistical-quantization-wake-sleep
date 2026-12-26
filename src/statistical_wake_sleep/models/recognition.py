@@ -237,7 +237,7 @@ class RecognitionModel(nn.Module):
         feature_dim = self.feature_dim
 
         # Global heads preserve the original state-dictionary layout. Spatial
-        # heads emit one categorical/Gaussian parameter set at every 7 x 7 site.
+        # heads emit one categorical/Gaussian parameter set at every grid site.
         if codebook_structure == "spatial":
             self.component_head = nn.Conv2d(64, num_components, kernel_size=1)
             self.mean_head = nn.Conv2d(
