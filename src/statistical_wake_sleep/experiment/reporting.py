@@ -192,10 +192,11 @@ def print_model_specifications(
     print("\nGenerative model p(x, z, k)")
     if model.categorical_prior == "pixelcnn":
         prior = model.generative.spatial_prior
+        block_label = "block" if prior.num_layers == 1 else "blocks"
         print(
             "  Categorical prior: row-major PixelCNN; "
             f"{prior.hidden_channels} hidden channels, "
-            f"{prior.num_layers} masked residual blocks with SiLU, "
+            f"{prior.num_layers} masked residual {block_label} with SiLU, "
             f"{num_components} categories/site"
         )
     else:
