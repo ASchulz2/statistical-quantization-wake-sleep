@@ -965,6 +965,70 @@ def plot_recognition_component_means(
     return path
 
 
+def _spatial_grid_shape_from_history(
+    experiment_config: dict,
+    validation: dict,
+) -> tuple[int, int]:
+    """Resolve spatial grid geometry from saved experiment metadata."""
+    configured_grid = experiment_config.get("spatial_grid_shape")
+    if configured_grid is not None:
+        if (
+            not isinstance(configured_grid, (list, tuple))
+            or len(configured_grid) != 2
+            or any(
+                isinstance(size, bool)
+                or not isinstance(size, int)
+                or size <= 0
+                for size in configured_grid
+            )
+        ):
+            raise ValueError(
+                "experiment_config.spatial_grid_shape must contain two "
+                "positive integers."
+            )
+        return int(configured_grid[0]), int(configured_grid[1])
+
+    image_shape = experiment_config.get("image_shape")
+    if (
+        isinstance(image_shape, (list, tuple))
+        and len(image_shape) == 3
+        and all(
+            isinstance(size, int) and not isinstance(size, bool) and size > 0
+            for size in image_shape
+        )
+    ):
+        height, width = image_shape[1:]
+        if height % 4 == 0 and width % 4 == 0:
+            return height // 4, width // 4
+
+    num_positions = experiment_config.get("num_latent_positions")
+    if num_positions is None:
+        position_marginals = validation.get(
+            "aggregate_posterior_probs_by_position"
+        )
+        if isinstance(position_marginals, (list, tuple)):
+            num_positions = len(position_marginals)
+
+    if (
+        isinstance(num_positions, bool)
+        or not isinstance(num_positions, int)
+        or num_positions <= 0
+    ):
+        raise ValueError(
+            "Spatial history metadata must identify the number of latent "
+            "positions or the convolutional image shape."
+        )
+
+    grid_side = math.isqrt(num_positions)
+    if grid_side * grid_side != num_positions:
+        raise ValueError(
+            "Non-square spatial histories must store spatial_grid_shape "
+            "or a convolutional image_shape."
+        )
+
+    return grid_side, grid_side
+
+
 def plot_experiment_history(
     history_path: str | Path,
     output_dir: str | Path | None = None,
@@ -990,6 +1054,19 @@ def plot_experiment_history(
     codebook_structure = experiment_config.get("codebook_structure", "global")
     is_pixelcnn = categorical_prior == "pixelcnn"
     is_spatial = codebook_structure == "spatial"
+    spatial_grid_shape = (
+        _spatial_grid_shape_from_history(
+            experiment_config,
+            records[-1]["validation"],
+        )
+        if is_spatial
+        else None
+    )
+    num_positions = (
+        spatial_grid_shape[0] * spatial_grid_shape[1]
+        if spatial_grid_shape is not None
+        else 0
+    )
 
     if output_dir is None:
         output_dir = history_file.parent / "plots"
@@ -1666,7 +1743,7 @@ def plot_experiment_history(
             dtype=np.float64,
         )
 
-        expected_shape = (49, num_components)
+        expected_shape = (num_positions, num_components)
         if (
             posterior_by_position.shape != expected_shape
             or prior_by_position.shape != expected_shape
@@ -1681,9 +1758,10 @@ def plot_experiment_history(
             hard_counts_by_position
             / hard_counts_by_position.sum(axis=1, keepdims=True)
         )
+        grid_height, grid_width = spatial_grid_shape
         position_labels = [
-            f"({position // 7},{position % 7})"
-            for position in range(49)
+            f"({position // grid_width},{position % grid_width})"
+            for position in range(num_positions)
         ]
 
         figure, axes = plt.subplots(
@@ -1725,7 +1803,7 @@ def plot_experiment_history(
             axis.set_ylabel("Position (row, column)")
             axis.set_title(title)
             axis.set_yticks(
-                range(49),
+                range(num_positions),
                 labels=position_labels,
                 fontsize=6,
             )
@@ -1810,20 +1888,20 @@ def plot_experiment_history(
             position_maps,
             strict=True,
         ):
-            if values.shape != (49,):
+            if values.shape != (num_positions,):
                 raise ValueError(
                     f"{title} must contain one value per spatial position."
                 )
             image = axis.imshow(
-                values.reshape(7, 7),
+                values.reshape(spatial_grid_shape),
                 interpolation="nearest",
                 origin="upper",
             )
             axis.set_title(title)
             axis.set_xlabel("Grid column")
             axis.set_ylabel("Grid row")
-            axis.set_xticks(range(7))
-            axis.set_yticks(range(7))
+            axis.set_xticks(range(grid_width))
+            axis.set_yticks(range(grid_height))
             figure.colorbar(image, ax=axis, shrink=0.82)
 
         figure.suptitle(
@@ -1894,7 +1972,7 @@ def plot_experiment_history(
 
         axes[-1].set_xlabel("Position (row-major raster order)")
         axes[-1].set_xticks(
-            range(49),
+            range(num_positions),
             labels=position_labels,
             rotation=90,
             fontsize=6,
@@ -1978,13 +2056,13 @@ def plot_experiment_history(
         )
         if (
             position_component_means.ndim != 3
-            or position_component_means.shape[0] != 49
+            or position_component_means.shape[0] != num_positions
             or position_component_means.shape[1] != num_components
             or position_component_means.shape[2] == 0
         ):
             raise ValueError(
                 "Spatial component-conditioned recognition means must "
-                "have shape (49, num_components, latent_dim)."
+                "have shape (num_positions, num_components, latent_dim)."
             )
         if not np.isfinite(position_component_means).all():
             raise ValueError(
@@ -1992,9 +2070,10 @@ def plot_experiment_history(
             )
 
         if position_component_means.shape[2] == 2:
+            grid_width = spatial_grid_shape[1]
             position_labels = [
-                f"({position // 7},{position % 7})"
-                for position in range(49)
+                f"({position // grid_width},{position % grid_width})"
+                for position in range(num_positions)
             ]
             figure, axes = plt.subplots(
                 2,
@@ -2023,7 +2102,7 @@ def plot_experiment_history(
                     f"latent dimension {dimension + 1}"
                 )
                 axis.set_yticks(
-                    range(49),
+                    range(num_positions),
                     labels=position_labels,
                     fontsize=5,
                 )
@@ -2077,7 +2156,7 @@ def plot_experiment_history(
             )
             for field, _ in variance_matrices
         }
-        expected_shape = (49, num_components)
+        expected_shape = (num_positions, num_components)
         if any(
             values.ndim != 3
             or values.shape[:2] != expected_shape
@@ -2085,15 +2164,16 @@ def plot_experiment_history(
         ):
             raise ValueError(
                 "Spatial component-conditioned recognition variances must "
-                "have shape (49, num_components, latent_dim)."
+                "have shape (num_positions, num_components, latent_dim)."
             )
 
         latent_dim = next(iter(variance_arrays.values())).shape[2]
         if all(values.shape[2] == latent_dim for values in variance_arrays.values()):
             if latent_dim == 2:
+                grid_width = spatial_grid_shape[1]
                 position_labels = [
-                    f"({position // 7},{position % 7})"
-                    for position in range(49)
+                    f"({position // grid_width},{position % grid_width})"
+                    for position in range(num_positions)
                 ]
                 figure, axes = plt.subplots(
                     len(variance_matrices),
@@ -2117,7 +2197,7 @@ def plot_experiment_history(
                         )
                         axis.set_ylabel("Position (row, column)")
                         axis.set_yticks(
-                            range(49),
+                            range(num_positions),
                             labels=position_labels,
                             fontsize=5,
                         )
@@ -2161,11 +2241,11 @@ def plot_experiment_history(
         )
         if (
             position_means.ndim != 2
-            or position_means.shape[0] != 49
+            or position_means.shape[0] != num_positions
         ):
             raise ValueError(
-                "Spatial recognition posterior means must have 49 "
-                "position rows."
+                "Spatial recognition posterior means must have "
+                "num_positions rows."
             )
         if not np.isfinite(position_means).all():
             raise ValueError(
@@ -2176,7 +2256,7 @@ def plot_experiment_history(
             figure, axes = plt.subplots(1, 2, figsize=(10, 4))
             for dimension, axis in enumerate(axes):
                 image = axis.imshow(
-                    position_means[:, dimension].reshape(7, 7),
+                    position_means[:, dimension].reshape(spatial_grid_shape),
                     interpolation="nearest",
                     origin="upper",
                 )
@@ -2186,8 +2266,8 @@ def plot_experiment_history(
                 )
                 axis.set_xlabel("Grid column")
                 axis.set_ylabel("Grid row")
-                axis.set_xticks(range(7))
-                axis.set_yticks(range(7))
+                axis.set_xticks(range(spatial_grid_shape[1]))
+                axis.set_yticks(range(spatial_grid_shape[0]))
                 figure.colorbar(image, ax=axis, shrink=0.82)
 
             figure.suptitle(
