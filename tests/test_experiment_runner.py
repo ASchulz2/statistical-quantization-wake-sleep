@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import asdict
 from pathlib import Path
 from types import SimpleNamespace
@@ -172,8 +173,16 @@ def test_fresh_run_trains_and_saves_all_best_checkpoints(
     monkeypatch,
     capsys,
 ) -> None:
+    import statistical_wake_sleep.experiment.runner as runner
+
     settings = ExperimentSettings(num_components=2)
     options = ExperimentOptions(epochs=1)
+    clock_values = iter((10.0, 13.25))
+    monkeypatch.setattr(
+        runner.time,
+        "perf_counter",
+        lambda: next(clock_values),
+    )
 
     components, _, saved_checkpoints = install_runner_mocks(
         monkeypatch,
@@ -189,6 +198,18 @@ def test_fresh_run_trains_and_saves_all_best_checkpoints(
     assert result.state.completed_epochs == 1
     assert len(components.trainer.history) == 1
     assert len(result.state.validation_history) == 1
+    assert result.state.epoch_runtime_seconds == [3.25]
+
+    history_payload = json.loads(
+        result.paths.history.read_text(encoding="utf-8")
+    )
+    assert history_payload["epochs"][0]["runtime_seconds"] == 3.25
+    assert (
+        history_payload["runtime_summary"][
+            "total_training_validation_seconds"
+        ]
+        == 3.25
+    )
 
     assert result.paths.latest in saved_checkpoints
     assert result.paths.best_wake in saved_checkpoints
@@ -208,6 +229,8 @@ def test_fresh_run_trains_and_saves_all_best_checkpoints(
     assert "Best validation soft commitment MSE/dim: 0.150000" in output
     assert "Best validation reconstruction NLL (nats/image): 8.000000" in output
     assert "Final validation soft commitment MSE/dim: 0.150000" in output
+    assert "Runtime (training + validation): 00:00:03.25" in output
+    assert "Total measured time:        00:00:03.25" in output
 
 
 def test_resume_recovers_interrupted_best_checkpoint_updates(
