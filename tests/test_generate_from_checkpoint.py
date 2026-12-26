@@ -130,6 +130,7 @@ def test_interactive_generation_prompts_for_additional_rounds(
     assert calls[1]["standard_deviation_scale"] == 0.5
     assert calls[0]["seed"] == 45
     assert calls[1]["seed"] == 46
+    assert calls[0]["image_shape"] == (1, 28, 28)
     assert calls[0]["output_path"] == (
         tmp_path / "generated" / "round_0001_n0002_std1p0.png"
     )
@@ -368,7 +369,6 @@ def test_interactive_generation_uses_spatial_pixelcnn_map_visualization(
         seed=37,
         standard_deviation_scale=0.5,
         device=torch.device("cpu"),
-        image_shape=(3, 32, 32),
     )
 
     assert len(calls) == 1
