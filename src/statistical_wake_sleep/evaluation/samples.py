@@ -1009,7 +1009,6 @@ def plot_component_mean_decodings(
                 )
             else:
                 decoder_latents = means
-            signed_rgb = model.observation_model == "discretized_logistic"
             if signed_rgb:
                 image_outputs = model.generative.decoder.sample(
                     decoder_latents,
