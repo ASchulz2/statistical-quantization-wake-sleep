@@ -29,13 +29,11 @@ class RecognitionModel(nn.Module):
         q_phi(k, z | x) = q_phi(k | x) q_phi(z | x, k).
 
     The global mode predicts one categorical variable and one conditional
-    Gaussian per observation. The spatial mode retains a 7 x 7 convolutional
+    Gaussian per observation. The spatial mode retains the convolutional
     feature map and predicts one categorical variable and one conditional
-    Gaussian per grid position. In spatial mode the output shapes are:
-
-        - categorical logits: (B, 49, M),
-        - Gaussian means: (B, 49, M, d),
-        - diagonal Gaussian variances: (B, 49, M, d).
+    Gaussian per grid position. For a grid of H_g x W_g positions, the outputs
+    are shaped (B, H_g * W_g, M) for categorical logits and
+    (B, H_g * W_g, M, d) for Gaussian means and diagonal variances.
 
     All spatial positions share the same statistical codebook.
 
@@ -148,7 +146,9 @@ class RecognitionModel(nn.Module):
             self.encoder = nn.Sequential(*layers)
         elif codebook_structure == "global":
             convolutional_layers = (
-                nn.Conv2d(resolved_image_shape[0], 32, kernel_size=4, stride=2, padding=1),
+                nn.Conv2d(
+                    resolved_image_shape[0], 32, kernel_size=4, stride=2, padding=1
+                ),
                 nn.Conv2d(32, 64, kernel_size=4, stride=2, padding=1),
             )
 
