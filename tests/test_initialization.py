@@ -351,3 +351,88 @@ def test_load_stage2_checkpoint_rejects_decoder_architecture_mismatch(
 
     with pytest.raises(ValueError, match="decoder_architecture"):
         load_stage2_checkpoint(convolutional_model, path)
+
+
+def _cifar10_warmstart_model():
+    return WakeSleepModel(
+        num_components=64,
+        latent_dim=2,
+        observation_dim=3072,
+        recognition_architecture="conv",
+        decoder_architecture="conv",
+        codebook_structure="spatial",
+        image_shape=(3, 32, 32),
+        observation_model="discretized_logistic",
+        decoder_num_mixtures=5,
+    )
+
+
+@pytest.mark.parametrize(
+    ("checkpoint_kind", "initialization"),
+    [
+        ("warmup", "recognition-only"),
+        ("stage2", "posterior-codebook"),
+    ],
+)
+def test_cifar10_checkpoint_initialization_accepts_matching_rgb_metadata(
+    checkpoint_kind,
+    initialization,
+    tmp_path,
+):
+    from statistical_wake_sleep.initialization import load_stage2_checkpoint
+
+    torch.manual_seed(123)
+    source_model = _cifar10_warmstart_model()
+    target_model = _cifar10_warmstart_model()
+
+    config = {
+        "dataset": "CIFAR10",
+        "seed": 123,
+        "num_components": 64,
+        "codebook_structure": "spatial",
+        "latent_dim": 2,
+        "observation_dim": 3072,
+        "recognition_architecture": "conv",
+        "decoder_architecture": "conv",
+        "observation_model": "discretized_logistic",
+        "decoder_num_mixtures": 5,
+        "categorical_prior": "learned",
+        "mutual_information_weight": 0.5,
+        "initialization": initialization,
+    }
+    checkpoint = {
+        "completed_epochs": 19,
+        "model_state_dict": source_model.state_dict(),
+        "extra_state": {
+            "experiment_config": config,
+            "best_mutual_information_epoch": 19,
+            "best_validation_mutual_information": 2.486393,
+        },
+    }
+    checkpoint_path = tmp_path / f"{checkpoint_kind}_cifar10.pt"
+    torch.save(checkpoint, checkpoint_path)
+
+    if checkpoint_kind == "warmup":
+        result = load_recognition_warmup_checkpoint(
+            target_model,
+            checkpoint_path,
+            dataset="CIFAR10",
+            seed=123,
+        )
+    else:
+        result = load_stage2_checkpoint(
+            target_model,
+            checkpoint_path,
+            dataset="CIFAR10",
+            seed=123,
+        )
+
+    for name, parameter in target_model.state_dict().items():
+        torch.testing.assert_close(
+            parameter,
+            source_model.state_dict()[name],
+        )
+
+    assert result["completed_epochs"] == 19
+    assert target_model.generative.decoder.architecture == "conv"
+    assert target_model.observation_model == "discretized_logistic"
