@@ -44,7 +44,7 @@ SleepComponentSampling = Literal["standard", "stratified"]
 class ExperimentSettings:
     """Fixed architectural and dataset settings for an experiment."""
 
-    dataset: Literal["MNIST", "FashionMNIST"] = "MNIST"
+    dataset: Literal["MNIST", "FashionMNIST", "CIFAR10"] = "MNIST"
     data_dir: Path = Path("data")
     seed: int = 42
     batch_size: int = 128
@@ -90,32 +90,91 @@ class ExperimentSettings:
     codebook_structure: str = "global"
     prior_hidden_channels: int = 32
     prior_layers: int = 5
+    observation_model: Literal["bernoulli", "discretized_logistic"] | None = None
+    decoder_num_mixtures: int = 5
 
     def __post_init__(self) -> None:
+        if self.dataset not in {"MNIST", "FashionMNIST", "CIFAR10"}:
+            raise ValueError(
+                "dataset must be MNIST, FashionMNIST, or CIFAR10."
+            )
+
+        if self.observation_model is None:
+            object.__setattr__(
+                self,
+                "observation_model",
+                (
+                    "discretized_logistic"
+                    if self.dataset == "CIFAR10"
+                    else "bernoulli"
+                ),
+            )
+        if self.observation_model not in {
+            "bernoulli",
+            "discretized_logistic",
+        }:
+            raise ValueError("Invalid observation_model.")
+
+        if (
+            isinstance(self.decoder_num_mixtures, bool)
+            or not isinstance(self.decoder_num_mixtures, int)
+            or self.decoder_num_mixtures <= 0
+        ):
+            raise ValueError("decoder_num_mixtures must be a positive integer.")
+
         if self.codebook_structure not in {"global", "spatial"}:
             raise ValueError("codebook_structure must be 'global' or 'spatial'.")
         for name in ("prior_hidden_channels", "prior_layers"):
             value = getattr(self, name)
             if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
                 raise ValueError(f"{name} must be a positive integer.")
-        if self.codebook_structure == "spatial":
-            if self.recognition_architecture != "conv" or self.decoder_architecture != "conv":
-                raise ValueError(
-                    "A spatial codebook requires both convolutional "
-                    "recognition and decoder networks."
-                )
-            if self.num_components != 49:
-                raise ValueError(
-                    "The current 7 x 7 latent grid requires --num-components 49."
-                )
-            if self.observation_dim != 784:
-                raise ValueError(
-                    "The spatial codebook currently requires "
-                    "28 x 28 grayscale observations (D=784)."
-                )
 
-        if self.dataset not in {"MNIST", "FashionMNIST"}:
-            raise ValueError("dataset must be MNIST or FashionMNIST.")
+        if self.dataset == "CIFAR10":
+            if self.observation_model != "discretized_logistic":
+                raise ValueError(
+                    "CIFAR10 requires the discretized_logistic observation model."
+                )
+            if self.observation_dim != 3072:
+                raise ValueError(
+                    "CIFAR10 requires observation_dim=3072 (3 x 32 x 32 RGB)."
+                )
+            if self.codebook_structure != "spatial":
+                raise ValueError("CIFAR10 requires a spatial 8 x 8 codebook.")
+            if self.num_components != 64:
+                raise ValueError(
+                    "The CIFAR10 8 x 8 latent grid requires --num-components 64."
+                )
+            if (
+                self.recognition_architecture != "conv"
+                or self.decoder_architecture != "conv"
+            ):
+                raise ValueError(
+                    "CIFAR10 requires convolutional recognition and decoder networks."
+                )
+        else:
+            if self.observation_model != "bernoulli":
+                raise ValueError(
+                    "The discretized_logistic observation model is currently "
+                    "reserved for native RGB CIFAR10."
+                )
+            if self.codebook_structure == "spatial":
+                if (
+                    self.recognition_architecture != "conv"
+                    or self.decoder_architecture != "conv"
+                ):
+                    raise ValueError(
+                        "A spatial codebook requires both convolutional "
+                        "recognition and decoder networks."
+                    )
+                if self.num_components != 49:
+                    raise ValueError(
+                        "The 7 x 7 latent grid requires --num-components 49."
+                    )
+                if self.observation_dim != 784:
+                    raise ValueError(
+                        "The spatial MNIST codebook requires "
+                        "28 x 28 grayscale observations (D=784)."
+                    )
 
         for name in (
             "seed",
@@ -149,13 +208,17 @@ class ExperimentSettings:
                 f"Invalid decoder_architecture: {self.decoder_architecture!r}."
             )
 
+        expected_conv_observation_dim = (
+            3072 if self.dataset == "CIFAR10" else 784
+        )
         if (
             self.decoder_architecture == "conv"
-            and self.observation_dim != 784
+            and self.observation_dim != expected_conv_observation_dim
         ):
             raise ValueError(
-                "The convolutional decoder currently requires "
-                "observation_dim=784 (28 x 28 grayscale images)."
+                "The convolutional decoder requires "
+                f"observation_dim={expected_conv_observation_dim} for "
+                f"{self.dataset} images."
             )
 
         if any(width <= 0 for width in (
@@ -169,11 +232,12 @@ class ExperimentSettings:
             )
         if (
             self.recognition_architecture == "conv"
-            and self.observation_dim != 784
+            and self.observation_dim != expected_conv_observation_dim
         ):
             raise ValueError(
                 "The convolutional recognition architecture requires "
-                "observation_dim=784 for 28 x 28 grayscale images."
+                f"observation_dim={expected_conv_observation_dim} for "
+                f"{self.dataset} images."
             )
 
         for name in (
@@ -232,6 +296,16 @@ class ExperimentSettings:
                 raise ValueError(
                     f"{name} must be finite and nonnegative."
                 )
+
+
+    @property
+    def image_shape(self) -> tuple[int, int, int]:
+        """Return the channel-first shape associated with the selected dataset."""
+        return {
+            "MNIST": (1, 28, 28),
+            "FashionMNIST": (1, 28, 28),
+            "CIFAR10": (3, 32, 32),
+        }[self.dataset]
 
 
 @dataclass(frozen=True, slots=True)
