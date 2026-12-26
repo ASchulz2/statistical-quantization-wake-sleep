@@ -1,7 +1,9 @@
-"""Interactively generate MNIST samples from a saved Wake-Sleep checkpoint.
+"""Interactively generate samples from a saved Wake-Sleep checkpoint.
 
-The script loads only the model weights and experiment architecture metadata.
-It does not construct training data loaders or restore optimizer state.
+The script loads model weights and experiment architecture metadata. It
+supports the Bernoulli grayscale models and native RGB discretized-logistic
+CIFAR-10 checkpoints without constructing training data loaders or restoring
+optimizer state.
 """
 
 from __future__ import annotations
@@ -330,8 +332,13 @@ def run_interactive_generation(
                 image_shape=image_shape,
                 checkpoint_label=f"{checkpoint_label} | round {round_number}",
             )
+            output_description = (
+                "RGB prior samples"
+                if model.observation_model == "discretized_logistic"
+                else "sample/probability pairs"
+            )
             print(
-                f"Generated {num_images} sample/probability pairs in round "
+                f"Generated {num_images} {output_description} in round "
                 f"{round_number} (std scale {standard_deviation_scale:g}): "
                 f"{saved_path}"
             )
