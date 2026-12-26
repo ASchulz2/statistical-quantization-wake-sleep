@@ -284,7 +284,7 @@ def _build_experiment_config(
             options.sleep_diagnostics_min_effective_mass
         ),
         "sleep_diagnostics_reference_batch_size": (
-            settings.batch_size * model.num_latent_positions
+            settings.batch_size * trainer.model.num_latent_positions
         ),
         "objective_config": asdict(options.objective_config),
     }
