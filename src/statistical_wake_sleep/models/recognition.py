@@ -8,6 +8,7 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
+from .image_geometry import ImageShape, resolve_image_shape, spatial_grid_shape
 from .networks import (
     ARCHITECTURE_NAMES,
     ActivationName,
@@ -65,6 +66,7 @@ class RecognitionModel(nn.Module):
         head_bias_value: float = 0.0,
         negative_slope: float = 0.01,
         codebook_structure: str = "global",
+        image_shape: ImageShape | None = None,
     ) -> None:
         super().__init__()
 
@@ -74,14 +76,6 @@ class RecognitionModel(nn.Module):
             raise ValueError("codebook_structure must be 'global' or 'spatial'.")
         if codebook_structure == "spatial" and architecture != "conv":
             raise ValueError("A spatial codebook requires the convolutional encoder.")
-        if codebook_structure == "spatial" and num_components != 49:
-            raise ValueError("The 7 x 7 spatial encoder requires 49 codebook components.")
-        if architecture == "conv" and observation_dim != 784:
-            raise ValueError(
-                "The convolutional recognition architecture currently expects "
-                "flattened MNIST observations with observation dimension 784."
-            )
-
         if observation_dim <= 0:
             raise ValueError("observation_dim must be positive.")
         if num_components <= 0:
@@ -95,11 +89,27 @@ class RecognitionModel(nn.Module):
         if initial_variance <= variance_floor:
             raise ValueError("initial_variance must exceed variance_floor.")
 
+        resolved_image_shape = (
+            resolve_image_shape(image_shape, observation_dim)
+            if architecture == "conv"
+            else None
+        )
+        grid_shape = (
+            spatial_grid_shape(resolved_image_shape)
+            if resolved_image_shape is not None
+            else None
+        )
+
         self.observation_dim = observation_dim
         self.architecture = architecture
         self.codebook_structure = codebook_structure
-        self.spatial_shape = (7, 7) if codebook_structure == "spatial" else None
-        self.num_latent_positions = 49 if codebook_structure == "spatial" else 1
+        self.image_shape = resolved_image_shape
+        self.spatial_shape = grid_shape if codebook_structure == "spatial" else None
+        self.num_latent_positions = (
+            grid_shape[0] * grid_shape[1]
+            if codebook_structure == "spatial" and grid_shape is not None
+            else 1
+        )
         self.feature_dim = hidden_dims[-1]
         self.num_components = num_components
         self.latent_dim = latent_dim
@@ -138,7 +148,7 @@ class RecognitionModel(nn.Module):
             self.encoder = nn.Sequential(*layers)
         elif codebook_structure == "global":
             convolutional_layers = (
-                nn.Conv2d(1, 32, kernel_size=4, stride=2, padding=1),
+                nn.Conv2d(resolved_image_shape[0], 32, kernel_size=4, stride=2, padding=1),
                 nn.Conv2d(32, 64, kernel_size=4, stride=2, padding=1),
             )
 
@@ -167,7 +177,7 @@ class RecognitionModel(nn.Module):
             ]
 
             # Two stride-two convolutions map 28x28 images to 7x7 feature maps.
-            dimensions = (64 * 7 * 7, *hidden_dims)
+            dimensions = (64 * grid_shape[0] * grid_shape[1], *hidden_dims)
 
             for in_features, out_features in zip(
                 dimensions[:-1],
@@ -196,7 +206,7 @@ class RecognitionModel(nn.Module):
             self.encoder = nn.Sequential(*layers)
         else:
             convolutional_layers = (
-                nn.Conv2d(1, 32, kernel_size=4, stride=2, padding=1),
+                nn.Conv2d(resolved_image_shape[0], 32, kernel_size=4, stride=2, padding=1),
                 nn.Conv2d(32, 64, kernel_size=4, stride=2, padding=1),
             )
             for convolution in convolutional_layers:
@@ -304,7 +314,7 @@ class RecognitionModel(nn.Module):
 
         if self.architecture == "conv":
             leading_shape = x.shape[:-1]
-            images = x.reshape(-1, 1, 28, 28)
+            images = x.reshape(-1, *self.image_shape)
             features = self.encoder(images)
             if self.codebook_structure == "spatial":
                 batch_size, _, height, width = features.shape
