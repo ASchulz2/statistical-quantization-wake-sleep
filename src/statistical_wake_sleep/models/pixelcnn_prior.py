@@ -51,7 +51,7 @@ class _MaskedConv2d(nn.Conv2d):
 
 
 class PixelCNNCategoricalPrior(nn.Module):
-    """PixelCNN prior p(k) over a row-major 7 x 7 component map.
+    """PixelCNN prior p(k) over a configurable row-major component grid.
 
     The output at each site depends only on component assignments at
     preceding raster positions. The joint log probability is therefore
