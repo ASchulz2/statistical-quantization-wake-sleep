@@ -98,7 +98,6 @@ def test_rgb_reconstructions_prior_samples_and_spatial_maps(
     assert model.training is True
 
 
-
 def test_rgb_generation_comparison_supports_factorized_spatial_prior(
     tmp_path,
 ) -> None:
@@ -118,7 +117,6 @@ def test_rgb_generation_comparison_supports_factorized_spatial_prior(
     assert path.is_file()
     assert path.stat().st_size > 0
     assert model.training is True
-
 
 
 def test_rgb_component_mean_visualizations_create_figures(tmp_path) -> None:
