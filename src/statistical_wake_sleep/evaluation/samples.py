@@ -441,7 +441,12 @@ def plot_generations(
     image_shape: tuple[int, ...] = (1, 28, 28),
     checkpoint_label: str = "Model",
 ) -> Path:
-    """Plot Bernoulli observations sampled from the complete learned prior."""
+    """Plot observations sampled from the complete learned generative prior.
+
+    Grayscale Bernoulli observations are displayed directly. Discretized-
+    logistic RGB samples are converted from the model's [-1, 1] range to the
+    [0, 1] image display range.
+    """
     import matplotlib
 
     matplotlib.use("Agg", force=True)
@@ -981,6 +986,9 @@ def plot_component_mean_decodings(
         model.observation_dim,
     )
 
+    signed_rgb = model.observation_model == "discretized_logistic"
+    generator = torch.Generator(device=_resolve_device(model, device))
+    generator.manual_seed(47)
     was_training = model.training
 
     try:
@@ -1000,9 +1008,16 @@ def plot_component_mean_decodings(
                 )
             else:
                 decoder_latents = means
-            probabilities = (
-                model.generative.decoder.distribution(decoder_latents).probs
-            )
+            signed_rgb = model.observation_model == "discretized_logistic"
+            if signed_rgb:
+                image_outputs = model.generative.decoder.sample(
+                    decoder_latents,
+                    generator=generator,
+                )
+            else:
+                image_outputs = (
+                    model.generative.decoder.distribution(decoder_latents).probs
+                )
 
     finally:
         model.train(was_training)
@@ -1022,8 +1037,9 @@ def plot_component_mean_decodings(
 
         _draw_image(
             axes[row, column],
-            probabilities[index],
+            image_outputs[index],
             normalized_shape,
+            signed_rgb=signed_rgb,
         )
         component_label = (
             f"k={index}"
@@ -1041,10 +1057,13 @@ def plot_component_mean_decodings(
         axes[row, column].axis("off")
 
     mean_description = (
-        "Constant spatial map k_l=k; z_l = mu_k at all 49 sites"
+        f"Constant spatial map k_l=k; z_l = mu_k at all "
+        f"{model.num_latent_positions} sites"
         if model.codebook_structure == "spatial"
         else "Each image is decoded at z = mu_k"
     )
+    if signed_rgb:
+        mean_description += "; quantized RGB samples"
     _finalize_sample_figure(
         figure,
         f"Decoder probabilities at component means – {checkpoint_label}\n"
@@ -1067,8 +1086,8 @@ def plot_spatial_component_mean_decodings(
 ) -> Path:
     """Decode PixelCNN-sampled spatial maps at their codebook component means.
 
-    A complete assignment map k_1,...,k_49 is sampled from the PixelCNN
-    prior. Each spatial latent is fixed to its selected Gaussian mean,
+    A complete assignment map is sampled from the PixelCNN prior. Each
+    spatial latent is fixed to its selected Gaussian mean,
     z_l = mu_{k_l}; no Gaussian noise is added to the latent representation.
     Observation sampling follows the configured observation model.
     The plot pairs each spatial component map with its decoder output.
@@ -1160,7 +1179,11 @@ def plot_spatial_component_mean_decodings(
         axes[rows + row, column].axis("off")
 
     axes[0, 0].set_ylabel("PixelCNN assignment maps")
-    axes[rows, 0].set_ylabel("p(x | z = mu_k)")
+    axes[rows, 0].set_ylabel(
+        "RGB samples at component means"
+        if signed_rgb
+        else "p(x | z = mu_k)"
+    )
 
     _finalize_sample_figure(
         figure,
