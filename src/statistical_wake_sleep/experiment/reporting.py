@@ -16,6 +16,7 @@ from statistical_wake_sleep.evaluation import (
     ComponentDigitAssociations,
     ValidationMetrics,
 )
+from statistical_wake_sleep.experiment.config import ExperimentSettings
 from statistical_wake_sleep.models import WakeSleepModel
 from statistical_wake_sleep.training import EpochMetrics, WakeSleepTrainer
 
@@ -94,6 +95,187 @@ def print_runtime_summary(
             "  Older epochs without timing:"
             f" {len(epoch_runtime_seconds) - len(measured)}"
         )
+
+
+def _trainable_parameter_count(module: torch.nn.Module) -> int:
+    """Return the number of parameters that currently require gradients."""
+    return sum(
+        parameter.numel()
+        for parameter in module.parameters()
+        if parameter.requires_grad
+    )
+
+
+def print_model_specifications(
+    model: WakeSleepModel,
+    settings: ExperimentSettings,
+) -> None:
+    """Print the instantiated model architecture and trainable parameter counts."""
+    channels, height, width = settings.image_shape
+    num_components = settings.num_components
+    latent_dim = settings.latent_dim
+    grid_shape = model.spatial_grid_shape
+    is_spatial = settings.codebook_structure == "spatial"
+
+    print("\\nModel specifications")
+    print(
+        f"  Observation: {channels} x {height} x {width} "
+        f"(D={settings.observation_dim})"
+    )
+    if settings.observation_model == "discretized_logistic":
+        print(
+            "  Input representation: 8-bit RGB mapped to [-1, 1]; "
+            "256 levels/channel"
+        )
+    else:
+        print("  Input representation: Bernoulli observations")
+
+    print(
+        f"  Latent code: {latent_dim} continuous dimensions; "
+        f"{num_components} categorical components"
+    )
+    if is_spatial and grid_shape is not None:
+        print(
+            f"  Spatial layout: {grid_shape[0]} x {grid_shape[1]} "
+            f"({model.num_latent_positions} positions, row-major)"
+        )
+        print(
+            "  Gaussian codebook: shared diagonal Gaussians "
+            f"({num_components} components x {latent_dim} dimensions)"
+        )
+    else:
+        print(
+            "  Gaussian codebook: diagonal Gaussians "
+            f"({num_components} components x {latent_dim} dimensions)"
+        )
+
+    print("\\nRecognition model q_phi(k, z | x)")
+    if settings.recognition_architecture == "conv":
+        encoder_description = (
+            f"  Encoder: Conv2d {channels}->32->64, "
+            "kernel 4 x 4, stride 2"
+        )
+        if is_spatial and grid_shape is not None:
+            print(encoder_description + f"; feature map 64 x {grid_shape[0]} x {grid_shape[1]}")
+            print(
+                "  Heads: 1 x 1 convolutions; "
+                f"{num_components} categorical logits and "
+                f"{num_components * latent_dim} means + "
+                f"{num_components * latent_dim} raw variances per position"
+            )
+        else:
+            print(
+                encoder_description
+                + "; followed by dense hidden dimensions "
+                f"{settings.recognition_hidden_dims}"
+            )
+            print(
+                "  Heads: dense categorical logits and component-conditioned "
+                "Gaussian means/variances"
+            )
+    else:
+        print(
+            f"  Encoder: MLP {settings.observation_dim} -> "
+            f"{' -> '.join(map(str, settings.recognition_hidden_dims))}; "
+            f"activation={settings.recognition_activation}"
+        )
+        print(
+            "  Heads: dense categorical logits and component-conditioned "
+            "Gaussian means/variances"
+        )
+
+    print("\\nGenerative model p(x, z, k)")
+    if model.categorical_prior == "pixelcnn":
+        prior = model.generative.spatial_prior
+        print(
+            "  Categorical prior: row-major PixelCNN; "
+            f"{prior.hidden_channels} hidden channels, "
+            f"{prior.num_layers} masked residual layers, "
+            f"{num_components} categories/site"
+        )
+    else:
+        print(
+            "  Categorical prior: "
+            f"{model.categorical_prior} factorized prior"
+        )
+
+    decoder = model.generative.decoder
+    if settings.observation_model == "discretized_logistic":
+        parameter_channels = 10 * settings.decoder_num_mixtures
+        if is_spatial:
+            print(
+                "  Decoder: spatial convolutional RGB decoder; "
+                f"latent map {latent_dim} x {grid_shape[0]} x {grid_shape[1]} "
+                "-> Conv2d projection (64 channels) "
+                "-> ConvTranspose2d (32 channels) "
+                f"-> {parameter_channels} output parameter channels"
+            )
+        else:
+            print(
+                "  Decoder: convolutional RGB decoder; "
+                f"{parameter_channels} output parameter channels"
+            )
+        print(
+            "  Observation likelihood: discretized mixture of logistics; "
+            f"{settings.decoder_num_mixtures} mixtures/pixel, "
+            "channel-coupled RGB, 256-level discretization"
+        )
+    elif settings.decoder_architecture == "conv":
+        if is_spatial and grid_shape is not None:
+            print(
+                "  Decoder: spatial convolutional Bernoulli decoder; "
+                f"latent map {latent_dim} x {grid_shape[0]} x {grid_shape[1]} "
+                "-> Conv2d projection (64 channels) "
+                "-> ConvTranspose2d (32 channels) "
+                f"-> {channels} output channel(s)"
+            )
+        else:
+            print(
+                "  Decoder: convolutional Bernoulli decoder; "
+                f"{channels} output channel(s)"
+            )
+        print("  Observation likelihood: factorized Bernoulli")
+    else:
+        print(
+            f"  Decoder: MLP {latent_dim} -> "
+            f"{' -> '.join(map(str, settings.decoder_hidden_dims))} "
+            f"-> {settings.observation_dim}; "
+            f"activation={settings.decoder_activation}"
+        )
+        print("  Observation likelihood: factorized Bernoulli")
+
+    recognition = model.recognition
+    generative = model.generative
+    encoder_parameters = _trainable_parameter_count(recognition.encoder)
+    recognition_head_parameters = sum(
+        _trainable_parameter_count(head)
+        for head in (
+            recognition.component_head,
+            recognition.mean_head,
+            recognition.raw_variance_head,
+        )
+    )
+    decoder_parameters = _trainable_parameter_count(decoder)
+    codebook_parameters = _trainable_parameter_count(generative.codebook)
+    prior_parameters = (
+        _trainable_parameter_count(generative.spatial_prior)
+        if generative.spatial_prior is not None
+        else 0
+    )
+    recognition_parameters = _trainable_parameter_count(recognition)
+    generative_parameters = _trainable_parameter_count(generative)
+    total_parameters = _trainable_parameter_count(model)
+
+    print("\\nTrainable parameters")
+    print(f"  Recognition encoder:       {encoder_parameters:,}")
+    print(f"  Recognition heads:         {recognition_head_parameters:,}")
+    print(f"  Recognition total:         {recognition_parameters:,}")
+    print(f"  Observation decoder:       {decoder_parameters:,}")
+    print(f"  Gaussian codebook/prior:   {codebook_parameters:,}")
+    if generative.spatial_prior is not None:
+        print(f"  PixelCNN categorical prior:{prior_parameters:>12,}")
+    print(f"  Generative total:          {generative_parameters:,}")
+    print(f"  Model total:               {total_parameters:,}")
 
 
 def check_finite_values(
