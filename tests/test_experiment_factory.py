@@ -459,3 +459,80 @@ def test_factory_applies_stage1_pixel_bias_for_convolutional_decoder(
         output_bias,
         torch.full_like(output_bias, expected_bias.item()),
     )
+
+
+
+def test_factory_wires_native_cifar10_rgb_pipeline(monkeypatch):
+    captured = {}
+
+    fake_data = SimpleNamespace(
+        pixel_means=torch.full((3072,), 0.4),
+        train=[],
+        validation=[],
+        test=[],
+        codebook_initialization=[],
+    )
+
+    def fake_cifar10_loader(config):
+        captured["config"] = config
+        return fake_data
+
+    monkeypatch.setattr(
+        factory,
+        "create_cifar10_dataloaders",
+        fake_cifar10_loader,
+    )
+    monkeypatch.setattr(factory, "seed_everything", lambda seed: None)
+
+    settings = ExperimentSettings(
+        dataset="CIFAR10",
+        num_components=64,
+        observation_dim=3072,
+        recognition_architecture="conv",
+        decoder_architecture="conv",
+        codebook_structure="spatial",
+        decoder_num_mixtures=7,
+        batch_size=16,
+        data_dir=Path("cifar-data"),
+        download=False,
+    )
+    options = ExperimentOptions(
+        categorical_prior="pixelcnn",
+        initialization="random",
+        mutual_information_weight=0.5,
+    )
+
+    components = factory.create_experiment_components(options, settings)
+
+    assert captured["config"].data_dir == settings.data_dir
+    assert captured["config"].batch_size == settings.batch_size
+    assert captured["config"].seed == settings.seed
+    assert captured["config"].download is False
+
+    assert components.model.image_shape == (3, 32, 32)
+    assert components.model.observation_dim == 3072
+    assert components.model.num_latent_positions == 64
+    assert components.model.observation_model == "discretized_logistic"
+    assert components.model.decoder_num_mixtures == 7
+    assert components.model.generative.spatial_prior is not None
+
+    decoder = components.model.generative.decoder
+    assert decoder.image_shape == (3, 32, 32)
+    assert decoder.num_mixtures == 7
+    assert decoder(torch.randn(2, 64, 2)).shape == (2, 70, 32, 32)
+
+    observations = torch.rand(2, 3072) * 2.0 - 1.0
+    latents = torch.randn(2, 64, 2)
+    log_probability = decoder.log_prob(observations, latents)
+    assert log_probability.shape == (2,)
+    assert torch.isfinite(log_probability).all()
+
+    metadata = components.experiment_config
+    assert metadata["dataset"] == "CIFAR10"
+    assert metadata["image_shape"] == [3, 32, 32]
+    assert metadata["observation_model"] == "discretized_logistic"
+    assert metadata["decoder_num_mixtures"] == 7
+    assert metadata["channel_order"] == "RGB"
+    assert metadata["input_range"] == [-1.0, 1.0]
+    assert metadata["input_quantization_levels"] == 256
+    assert metadata["pixel_mean_initialization_range"] == [0.0, 1.0]
