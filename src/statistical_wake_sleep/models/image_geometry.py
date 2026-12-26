@@ -1,0 +1,62 @@
+"""Shared image geometry for convolutional observation models."""
+
+from __future__ import annotations
+
+from math import prod
+from typing import TypeAlias
+
+ImageShape: TypeAlias = tuple[int, int, int]
+
+
+def resolve_image_shape(
+    image_shape: ImageShape | None,
+    observation_dim: int,
+) -> ImageShape:
+    """Resolve and validate a channel-first image shape.
+
+    Two stride-two convolutions and two stride-two transposed convolutions
+    are used by the convolutional encoder/decoder. Consequently, both
+    spatial dimensions must be divisible by four.
+    """
+    if image_shape is None:
+        if observation_dim != 784:
+            raise ValueError(
+                "A non-default convolutional observation dimension requires "
+                "an explicit image_shape; the default observation dimension "
+                "784 corresponds to (1, 28, 28)."
+            )
+        image_shape = (1, 28, 28)
+
+    if (
+        not isinstance(image_shape, tuple)
+        or len(image_shape) != 3
+        or any(
+            isinstance(dimension, bool)
+            or not isinstance(dimension, int)
+            or dimension <= 0
+            for dimension in image_shape
+        )
+    ):
+        raise ValueError(
+            "image_shape must be a tuple of three positive integers "
+            "(channels, height, width)."
+        )
+
+    if prod(image_shape) != observation_dim:
+        raise ValueError(
+            f"image_shape {image_shape} contains {prod(image_shape)} values, "
+            f"but observation_dim is {observation_dim}."
+        )
+
+    _, height, width = image_shape
+    if height % 4 != 0 or width % 4 != 0:
+        raise ValueError(
+            "Convolutional image height and width must both be divisible by four."
+        )
+
+    return image_shape
+
+
+def spatial_grid_shape(image_shape: ImageShape) -> tuple[int, int]:
+    """Return the feature-map shape after two stride-two convolutions."""
+    return image_shape[1] // 4, image_shape[2] // 4
