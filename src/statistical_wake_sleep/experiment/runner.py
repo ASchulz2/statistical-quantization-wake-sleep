@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
@@ -28,6 +29,7 @@ from statistical_wake_sleep.experiment.reporting import (
     check_finite_values,
     print_component_diagnostics,
     print_epoch_metrics,
+    print_runtime_summary,
     save_history_json,
 )
 from statistical_wake_sleep.experiment.state import ExperimentState
@@ -239,6 +241,7 @@ def _save_history(
         best_reconstruction_nll_epoch=(
             state.best_reconstruction_nll_epoch
         ),
+        epoch_runtime_seconds=state.epoch_runtime_seconds,
     )
 
 
@@ -296,6 +299,14 @@ def _print_experiment_configuration(
         )
         print("  Variance epsilon:  ", options.online_moments_variance_epsilon)
     print("  Checkpoint folder:  ", paths.checkpoint_dir)
+
+
+def _synchronize_device(device: Any) -> None:
+    """Wait for queued CUDA work before measuring wall-clock runtime."""
+    if getattr(device, "type", None) == "cuda":
+        import torch
+
+        torch.cuda.synchronize(device)
 
 
 def run_experiment(
@@ -379,6 +390,9 @@ def run_experiment(
     # Train and validate one epoch at a time. This ensures that every
     # completed epoch has a corresponding resumable checkpoint.
     for _ in range(state.start_epoch, options.epochs):
+        _synchronize_device(components.trainer.device)
+        epoch_start_time = time.perf_counter()
+
         training_metrics = components.trainer.fit(
             components.data.train,
             epochs=1,
@@ -398,12 +412,15 @@ def run_experiment(
             training_metrics,
             validation_metrics,
         )
+        _synchronize_device(components.trainer.device)
+        epoch_runtime_seconds = time.perf_counter() - epoch_start_time
 
         print_epoch_metrics(
             training_metrics,
             validation_metrics,
             categorical_prior=options.categorical_prior,
             codebook_structure=settings.codebook_structure,
+            epoch_runtime_seconds=epoch_runtime_seconds,
         )
 
         (
@@ -414,6 +431,7 @@ def run_experiment(
         ) = state.record_validation(
             validation_metrics,
             training_metrics.epoch,
+            runtime_seconds=epoch_runtime_seconds,
         )
         state.start_epoch = training_metrics.epoch
 
@@ -581,6 +599,7 @@ def run_experiment(
         best_information_label,
         f"{state.best_validation_mutual_information:.6f} nats",
     )
+    print_runtime_summary(state.epoch_runtime_seconds)
 
     print("\nPersistent experiment files")
     print("  Latest:", paths.latest)
