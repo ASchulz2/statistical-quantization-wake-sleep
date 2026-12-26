@@ -381,7 +381,6 @@ def test_factory_forwards_network_settings_and_records_metadata(monkeypatch):
     assert metadata["decoder_output_bias_value"] == 0.15
 
 
-
 def test_factory_wires_convolutional_recognition_architecture(monkeypatch):
     install_fake_data(monkeypatch)
     settings = ExperimentSettings(
@@ -459,7 +458,6 @@ def test_factory_applies_stage1_pixel_bias_for_convolutional_decoder(
         output_bias,
         torch.full_like(output_bias, expected_bias.item()),
     )
-
 
 
 def test_factory_wires_native_cifar10_rgb_pipeline(monkeypatch):
