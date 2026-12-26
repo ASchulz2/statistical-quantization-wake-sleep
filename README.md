@@ -763,7 +763,7 @@ ws-train --dataset CIFAR10 --epochs 100 --batch-size 64 --checkpoint-root .\runs
 
 CIFAR-10 automatically selects the 64-component spatial codebook, convolutional encoder and decoder, discretized-logistic observation model, and PixelCNN prior. These choices can be adjusted where supported; for example, `--categorical-prior learned` selects the factorized learnable prior, and `--num-mixtures 7` changes the number of logistic mixture components. Posterior-codebook and Stage-2 warm-starts require matching CIFAR-10 checkpoints; supply their paths with `--codebook-warmup-checkpoint` or `--stage2-checkpoint`. MNIST checkpoints are rejected when their dataset or model metadata does not match.
 
-Training checkpoints and history are saved normally. Automatic diagnostic artifact generation is currently skipped for CIFAR-10 because the existing reconstruction plot assumes Bernoulli probabilities and the spatial-prior plots assume a 7×7 map. RGB-aware diagnostics are a separate implementation step.
+Training checkpoints, history, and the initial RGB diagnostic figures are saved automatically. The RGB artifact set includes validation inputs with posterior-sampled reconstructions, images sampled from the complete prior, and PixelCNN-sampled 8×8 component maps paired with their generated RGB observations. RGB display values are converted from the model's $[-1,1]$ range to the image display range; generated observations retain the 256-level quantization.
 
 ## Fashion-MNIST PixelCNN comparison
 
@@ -946,8 +946,8 @@ The artifact pipeline generates:
 - Training and validation loss histories.
 - Categorical-prior fit/regularization and codebook diagnostics.
 - Component assignment and component-usage plots.
-- Validation reconstructions.
-- Generations sampled from the complete learned prior.
+- Validation reconstructions (Bernoulli probabilities for grayscale models; posterior-sampled discretized-logistic RGB observations for CIFAR-10).
+- Generations sampled from the complete learned prior, including native RGB samples for CIFAR-10.
 - Component-balanced generations for inspecting individual components.
 - Two-dimensional recognition component-mean geometry, including the global posterior mean and aggregate posterior component masses.
 - Decoder probabilities at component means.
@@ -959,9 +959,11 @@ The artifact pipeline generates:
   latent dimension.
 - Position- and component-conditioned recognition variance heatmaps,
   showing within-component, between-observation, and total posterior variance.
-- PixelCNN spatial prior-map generations and component-mean decodings,
-  pairing sampled 7x7 assignment maps with their corresponding images or
+- PixelCNN spatial prior-map generations and component-mean decodings for
+  grayscale models, pairing sampled 7×7 assignment maps with images or
   decoder probabilities.
+- Native RGB CIFAR-10 PixelCNN prior maps, using the model's 8×8 grid and
+  pairing each sampled assignment map with a discretized-logistic RGB draw.
 
 Figures for the best validation-Wake checkpoint are generated separately from figures for the best validation-mutual-information checkpoint where applicable. Component-balanced generations are diagnostic views of individual components; they are not samples from the complete prior distribution.
 
@@ -970,10 +972,11 @@ The two-dimensional Gaussian visualization shows component means and covariance 
 ### Interactive generation from a saved checkpoint
 
 The interactive generation script loads a trained checkpoint without creating
-MNIST data loaders or restoring optimizer state. It reconstructs the model
+training data loaders or restoring optimizer state. It reconstructs the model
 architecture from the saved experiment configuration, including convolutional
 network choices, activation functions, initialization settings, spatial
-codebook structure, and categorical-prior configuration.
+codebook structure, categorical-prior configuration, and (for CIFAR-10) the
+discretized-logistic observation model, RGB geometry, and mixture count.
 
 A checkpoint must be selected explicitly so that generation never silently
 falls back to an older experiment. Run the script from the repository root:
@@ -1011,12 +1014,14 @@ separate PNG under the checkpoint folder's
 `interactive_generations/` directory. Existing files are not overwritten;
 the script advances to the next unused round number.
 
-For spatial PixelCNN checkpoints, each round produces a three-part figure
-showing the sampled 7×7 component-assignment maps, Bernoulli observations,
-and decoder probabilities for the same latent maps. The latent standard-
-deviation scale is applied to the Gaussian codebook samples before decoding.
-For other prior configurations, each round displays Bernoulli observations
-alongside their decoder probabilities.
+For grayscale spatial PixelCNN checkpoints, each round produces a three-part
+figure showing sampled 7×7 component-assignment maps, Bernoulli observations,
+and decoder probabilities for the same latent maps. For native RGB CIFAR-10
+PixelCNN checkpoints, each round pairs sampled 8×8 assignment maps with
+quantized discretized-logistic RGB observations. CIFAR-10 checkpoints using a
+factorized categorical prior instead produce RGB prior-sample grids. The
+latent standard-deviation scale is applied to the Gaussian codebook samples
+before decoding.
 
 The latent standard-deviation scale (s) is applied as
 `z = mu_k + s * sigma_k * epsilon`, where
@@ -1116,6 +1121,6 @@ This repository is an experimental implementation of a categorical–Gaussian ge
 
 It does not claim that discrete and continuous latent variables, Gaussian-mixture priors, statistical quantization, or Wake–Sleep learning are individually new.
 
-The MNIST and Fashion-MNIST setups provide grayscale diagnostic test beds. Native RGB CIFAR-10 support is experimental: its training pipeline is implemented, while RGB-specific diagnostic artifact generation remains outstanding. Claims about generative quality, component specialization, or comparative performance require controlled experiments, suitable baselines, and repeated runs.
+The MNIST and Fashion-MNIST setups provide grayscale diagnostic test beds. Native RGB CIFAR-10 support is experimental: its training pipeline and initial RGB reconstruction, prior-generation, and 8×8 PixelCNN-map artifacts are implemented. More extensive position-resolved RGB diagnostics and systematic evaluation remain future work. Claims about generative quality, component specialization, or comparative performance require controlled experiments, suitable baselines, and repeated runs.
 
 The goal is to provide a transparent and reproducible foundation for investigating the integration of statistical quantization into Wake–Sleep learning.
