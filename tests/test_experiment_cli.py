@@ -388,26 +388,28 @@ def test_parse_arguments_rejects_incompatible_cifar10_component_count():
         )
 
 
-def test_main_skips_grayscale_artifact_generation_for_cifar10(
+def test_main_generates_rgb_artifacts_for_cifar10(
     monkeypatch,
     capsys,
 ):
     calls = []
+    run = object()
 
     monkeypatch.setattr(
         cli,
         "run_experiment",
-        lambda **kwargs: calls.append(("training", kwargs)) or object(),
+        lambda **kwargs: calls.append(("training", kwargs)) or run,
     )
     monkeypatch.setattr(
         cli,
         "generate_experiment_artifacts",
-        lambda run: calls.append(("artifacts", run)),
+        lambda artifact_run: calls.append(("artifacts", artifact_run)),
     )
 
     cli.main(["--dataset", "CIFAR10"])
 
-    assert len(calls) == 1
+    assert len(calls) == 2
     assert calls[0][0] == "training"
     assert calls[0][1]["settings"].image_shape == (3, 32, 32)
-    assert "Skipping automatic artifact generation" in capsys.readouterr().out
+    assert calls[1] == ("artifacts", run)
+    assert "Experiment completed successfully." in capsys.readouterr().out
