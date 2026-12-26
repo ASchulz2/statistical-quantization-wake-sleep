@@ -309,7 +309,6 @@ class ExperimentSettings:
                     f"{name} must be finite and nonnegative."
                 )
 
-
     @property
     def image_shape(self) -> tuple[int, int, int]:
         """Return the channel-first shape associated with the selected dataset."""
