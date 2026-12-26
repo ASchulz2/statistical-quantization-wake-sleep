@@ -22,12 +22,15 @@ from statistical_wake_sleep.training import EpochMetrics, WakeSleepTrainer
 
 def _format_runtime(seconds: float) -> str:
     """Format elapsed wall-clock seconds as HH:MM:SS.ss."""
-    hours, remainder = divmod(seconds, 3600.0)
-    minutes, remaining_seconds = divmod(remainder, 60.0)
+    total_centiseconds = int(round(seconds * 100.0))
+    hours, remainder = divmod(total_centiseconds, 360_000)
+    minutes, remainder = divmod(remainder, 6_000)
+    whole_seconds, centiseconds = divmod(remainder, 100)
     return (
-        f"{int(hours):02d}:"
-        f"{int(minutes):02d}:"
-        f"{remaining_seconds:05.2f}"
+        f"{hours:02d}:"
+        f"{minutes:02d}:"
+        f"{whole_seconds:02d}."
+        f"{centiseconds:02d}"
     )
 
 
@@ -149,10 +152,17 @@ def print_epoch_metrics(
     categorical_prior: str = "learned",
     codebook_structure: str = "global",
     epoch_runtime_seconds: float | None = None,
+    num_pixels: int = 784,
 ) -> None:
     """Print training and validation metrics for one epoch."""
     print(f"\n{'=' * 65}")
     print(f"Epoch {training_metrics.epoch}")
+    if (
+        isinstance(num_pixels, bool)
+        or not isinstance(num_pixels, int)
+        or num_pixels <= 0
+    ):
+        raise ValueError("num_pixels must be a positive integer.")
     if epoch_runtime_seconds is not None:
         if (
             isinstance(epoch_runtime_seconds, bool)
@@ -194,7 +204,7 @@ def print_epoch_metrics(
     )
     print(
         "  Reconstruction NLL/pixel: "
-        f"{validation_metrics.reconstruction_nll / 784:.6f}"
+        f"{validation_metrics.reconstruction_nll / num_pixels:.6f}"
     )
     validation_soft_commitment = (
         validation_metrics.recognition_soft_commitment_mse_per_dimension
