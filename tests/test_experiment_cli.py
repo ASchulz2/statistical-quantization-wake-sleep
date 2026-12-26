@@ -291,7 +291,6 @@ def test_parse_arguments_accepts_network_initialization_settings():
     assert settings.decoder_output_bias_value == 0.15
 
 
-
 def test_parse_arguments_accepts_convolutional_recognition_architecture():
     config = cli.parse_arguments(
         ["--recognition-architecture", "conv"]
@@ -323,7 +322,6 @@ def test_parse_arguments_accepts_spatial_codebook_configuration() -> None:
     assert config.settings.decoder_architecture == "conv"
 
 
-
 def test_parse_arguments_accepts_spatial_pixelcnn_prior():
     config = cli.parse_arguments(
         [
@@ -348,7 +346,6 @@ def test_parse_arguments_rejects_pixelcnn_for_global_codebook():
 
     with pytest.raises(SystemExit):
         cli.parse_arguments(["--categorical-prior", "pixelcnn"])
-
 
 
 def test_parse_arguments_selects_native_cifar10_rgb_configuration():
@@ -389,7 +386,6 @@ def test_parse_arguments_rejects_incompatible_cifar10_component_count():
                 "--num-components", "49",
             ]
         )
-
 
 
 def test_main_skips_grayscale_artifact_generation_for_cifar10(
