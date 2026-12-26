@@ -135,7 +135,9 @@ class BernoulliDecoder(nn.Module):
             self.network = nn.Sequential(*layers)
         else:
             if codebook_structure == "global":
-                self.projection = nn.Linear(latent_dim, 64 * grid_shape[0] * grid_shape[1])
+                self.projection = nn.Linear(
+                    latent_dim, 64 * grid_shape[0] * grid_shape[1]
+                )
                 initialize_linear_layer(
                     self.projection,
                     activation=activation,
