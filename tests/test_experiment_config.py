@@ -250,7 +250,6 @@ def test_spatial_codebook_requires_matching_convolutional_architectures():
         )
 
 
-
 def test_pixelcnn_prior_requires_standard_sleep_sampling():
     with pytest.raises(ValueError, match="standard Sleep sampling"):
         ExperimentOptions(
@@ -279,7 +278,6 @@ def test_pixelcnn_prior_rejects_factorized_categorical_regularizers():
             categorical_prior="pixelcnn",
             objective_config=objective,
         )
-
 
 
 def make_cifar10_settings(**overrides):
@@ -338,7 +336,6 @@ def test_mnist_settings_retain_bernoulli_observation_defaults():
 
     assert settings.image_shape == (1, 28, 28)
     assert settings.observation_model == "bernoulli"
-
 
 
 def test_cifar10_settings_resolve_rgb_defaults_without_explicit_geometry():
