@@ -20,6 +20,79 @@ from statistical_wake_sleep.models import WakeSleepModel
 from statistical_wake_sleep.training import EpochMetrics, WakeSleepTrainer
 
 
+def _format_runtime(seconds: float) -> str:
+    """Format elapsed wall-clock seconds as HH:MM:SS.ss."""
+    hours, remainder = divmod(seconds, 3600.0)
+    minutes, remaining_seconds = divmod(remainder, 60.0)
+    return (
+        f"{int(hours):02d}:"
+        f"{int(minutes):02d}:"
+        f"{remaining_seconds:05.2f}"
+    )
+
+
+def _normalize_epoch_runtime_seconds(
+    values: list[float | None] | tuple[float | None, ...] | None,
+    expected_length: int,
+) -> list[float | None]:
+    """Validate runtime values and preserve alignment with epoch records."""
+    if values is None:
+        return [None] * expected_length
+
+    if not isinstance(values, (list, tuple)) or len(values) != expected_length:
+        raise ValueError(
+            "Epoch runtime and training histories must have the same length."
+        )
+
+    normalized: list[float | None] = []
+    for epoch, seconds in enumerate(values, start=1):
+        if seconds is None:
+            normalized.append(None)
+            continue
+        if (
+            isinstance(seconds, bool)
+            or not isinstance(seconds, (int, float))
+            or not math.isfinite(seconds)
+            or seconds < 0.0
+        ):
+            raise ValueError(
+                f"Runtime for epoch {epoch} must be finite and nonnegative."
+            )
+        normalized.append(float(seconds))
+
+    return normalized
+
+
+def print_runtime_summary(
+    epoch_runtime_seconds: list[float | None],
+) -> None:
+    """Print cumulative and mean training-plus-validation runtime."""
+    measured = [
+        seconds
+        for seconds in epoch_runtime_seconds
+        if seconds is not None
+    ]
+
+    print("\nRuntime (training + validation)")
+    if not measured:
+        print("  Timing data:                unavailable")
+        return
+
+    total_seconds = sum(measured)
+    mean_seconds = total_seconds / len(measured)
+    print(f"  Total measured time:        {_format_runtime(total_seconds)}")
+    print(f"  Mean epoch time:            {_format_runtime(mean_seconds)}")
+    print(
+        "  Timed epochs:               "
+        f"{len(measured)}/{len(epoch_runtime_seconds)}"
+    )
+    if len(measured) != len(epoch_runtime_seconds):
+        print(
+            "  Older epochs without timing:"
+            f" {len(epoch_runtime_seconds) - len(measured)}"
+        )
+
+
 def check_finite_values(
     model: WakeSleepModel,
     training_metrics: EpochMetrics,
@@ -75,10 +148,25 @@ def print_epoch_metrics(
     *,
     categorical_prior: str = "learned",
     codebook_structure: str = "global",
+    epoch_runtime_seconds: float | None = None,
 ) -> None:
     """Print training and validation metrics for one epoch."""
     print(f"\n{'=' * 65}")
     print(f"Epoch {training_metrics.epoch}")
+    if epoch_runtime_seconds is not None:
+        if (
+            isinstance(epoch_runtime_seconds, bool)
+            or not isinstance(epoch_runtime_seconds, (int, float))
+            or not math.isfinite(epoch_runtime_seconds)
+            or epoch_runtime_seconds < 0.0
+        ):
+            raise ValueError(
+                "epoch_runtime_seconds must be finite and nonnegative."
+            )
+        print(
+            "  Runtime (training + validation): "
+            f"{_format_runtime(epoch_runtime_seconds)}"
+        )
 
     print("\nTraining")
     print(f"  Wake loss:                 {training_metrics.wake_loss:.6f}")
@@ -307,6 +395,7 @@ def save_history_json(
     best_soft_commitment_epoch: int,
     best_validation_reconstruction_nll: float,
     best_reconstruction_nll_epoch: int,
+    epoch_runtime_seconds: list[float | None] | None = None,
 ) -> None:
     """Atomically write human-readable training and validation history."""
     if len(trainer.history) != len(validation_history):
@@ -314,17 +403,42 @@ def save_history_json(
             "Training and validation histories have different lengths."
         )
 
+    runtime_history = _normalize_epoch_runtime_seconds(
+        epoch_runtime_seconds,
+        len(trainer.history),
+    )
     epoch_records = [
         {
             "training": asdict(training_metrics),
             "validation": validation_metrics,
+            "runtime_seconds": runtime_seconds,
         }
-        for training_metrics, validation_metrics in zip(
+        for training_metrics, validation_metrics, runtime_seconds in zip(
             trainer.history,
             validation_history,
+            runtime_history,
             strict=True,
         )
     ]
+
+    measured_runtime = [
+        seconds for seconds in runtime_history if seconds is not None
+    ]
+    total_runtime_seconds = sum(measured_runtime)
+    runtime_summary = {
+        "scope": (
+            "Training and validation; excludes checkpoint serialization "
+            "and diagnostic artifact generation."
+        ),
+        "total_training_validation_seconds": total_runtime_seconds,
+        "mean_epoch_seconds": (
+            total_runtime_seconds / len(measured_runtime)
+            if measured_runtime
+            else None
+        ),
+        "measured_epochs": len(measured_runtime),
+        "unmeasured_epochs": len(runtime_history) - len(measured_runtime),
+    }
 
     payload = {
         "experiment_config": experiment_config,
@@ -343,6 +457,7 @@ def save_history_json(
             best_validation_reconstruction_nll
         ),
         "best_reconstruction_nll_epoch": best_reconstruction_nll_epoch,
+        "runtime_summary": runtime_summary,
         "epochs": epoch_records,
     }
 
