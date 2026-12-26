@@ -7,6 +7,7 @@ import torch
 from torch import nn
 from torch.distributions import Bernoulli
 
+from .image_geometry import ImageShape, resolve_image_shape, spatial_grid_shape
 from .networks import (
     ACTIVATION_NAMES,
     BIAS_INIT_NAMES,
@@ -40,6 +41,7 @@ class BernoulliDecoder(nn.Module):
         negative_slope: float = 0.01,
         architecture: DecoderArchitecture = "mlp",
         codebook_structure: str = "global",
+        image_shape: ImageShape | None = None,
     ) -> None:
         super().__init__()
 
@@ -67,16 +69,26 @@ class BernoulliDecoder(nn.Module):
             or not math.isfinite(output_bias_value)
         ):
             raise ValueError("output_bias_value must be finite.")
-        if architecture == "conv" and observation_dim != 784:
-            raise ValueError(
-                "The convolutional decoder currently requires "
-                "observation_dim=784 (28 x 28 MNIST images)."
-            )
+        resolved_image_shape = (
+            resolve_image_shape(image_shape, observation_dim)
+            if architecture == "conv"
+            else None
+        )
+        grid_shape = (
+            spatial_grid_shape(resolved_image_shape)
+            if resolved_image_shape is not None
+            else None
+        )
 
         self.latent_dim = latent_dim
         self.observation_dim = observation_dim
         self.architecture = architecture
         self.codebook_structure = codebook_structure
+        self.image_shape = resolved_image_shape
+        self.grid_shape = grid_shape
+        self.num_latent_positions = (
+            grid_shape[0] * grid_shape[1] if grid_shape is not None else 1
+        )
 
         if architecture == "mlp":
             dimensions = (latent_dim, *hidden_dims, observation_dim)
@@ -123,7 +135,7 @@ class BernoulliDecoder(nn.Module):
             self.network = nn.Sequential(*layers)
         else:
             if codebook_structure == "global":
-                self.projection = nn.Linear(latent_dim, 64 * 7 * 7)
+                self.projection = nn.Linear(latent_dim, 64 * grid_shape[0] * grid_shape[1])
                 initialize_linear_layer(
                     self.projection,
                     activation=activation,
@@ -162,7 +174,7 @@ class BernoulliDecoder(nn.Module):
             )
             output_layer = nn.ConvTranspose2d(
                 32,
-                1,
+                resolved_image_shape[0],
                 kernel_size=4,
                 stride=2,
                 padding=1,
@@ -195,7 +207,7 @@ class BernoulliDecoder(nn.Module):
             # empirical pixel frequencies before latent-dependent features
             # have learned useful structure.
             self.spatial_output_bias = nn.Parameter(
-                torch.zeros(1, 1, 28, 28)
+                torch.zeros((1, *resolved_image_shape))
             )
             if output_bias_init == "constant":
                 nn.init.constant_(
@@ -326,11 +338,18 @@ class BernoulliDecoder(nn.Module):
             return self.network(z)
 
         if self.codebook_structure == "spatial":
-            if z.ndim != 3 or z.shape[1:] != (49, self.latent_dim):
+            expected_positions = self.grid_shape[0] * self.grid_shape[1]
+            if z.ndim != 3 or z.shape[1:] != (
+                expected_positions,
+                self.latent_dim,
+            ):
                 raise ValueError(
-                    "Spatial latents must have shape (batch_size, 49, latent_dim)."
+                    "Spatial latents must have shape "
+                    f"(batch_size, {expected_positions}, latent_dim)."
                 )
-            features = z.reshape(-1, 7, 7, self.latent_dim).permute(0, 3, 1, 2)
+            features = z.reshape(
+                z.shape[0], *self.grid_shape, self.latent_dim
+            ).permute(0, 3, 1, 2)
             features = self.spatial_projection_activation(
                 self.spatial_projection(features)
             )
@@ -341,7 +360,7 @@ class BernoulliDecoder(nn.Module):
         features = self.projection_activation(
             self.projection(z.reshape(-1, self.latent_dim))
         )
-        features = features.reshape(-1, 64, 7, 7)
+        features = features.reshape(-1, 64, *self.grid_shape)
         logits = self.network(features) + self.spatial_output_bias
 
         return logits.reshape(*leading_shape, self.observation_dim)
