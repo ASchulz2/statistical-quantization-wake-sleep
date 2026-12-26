@@ -4,6 +4,7 @@ import numpy as np
 import torch
 
 from statistical_wake_sleep.evaluation import (
+    plot_generation_comparison,
     plot_generations,
     plot_reconstructions,
     plot_spatial_prior_map_generations,
@@ -12,7 +13,9 @@ from statistical_wake_sleep.evaluation.samples import _image_array
 from statistical_wake_sleep.models import WakeSleepModel
 
 
-def _rgb_spatial_pixelcnn_model() -> WakeSleepModel:
+def _rgb_spatial_pixelcnn_model(
+    categorical_prior: str = "pixelcnn",
+) -> WakeSleepModel:
     return WakeSleepModel(
         num_components=64,
         latent_dim=2,
@@ -21,7 +24,7 @@ def _rgb_spatial_pixelcnn_model() -> WakeSleepModel:
         recognition_architecture="conv",
         decoder_architecture="conv",
         codebook_structure="spatial",
-        categorical_prior="pixelcnn",
+        categorical_prior=categorical_prior,
         prior_hidden_channels=4,
         prior_layers=1,
         image_shape=(3, 32, 32),
@@ -90,4 +93,26 @@ def test_rgb_reconstructions_prior_samples_and_spatial_maps(
         assert path.is_file()
         assert path.stat().st_size > 0
 
+    assert model.training is True
+
+
+
+def test_rgb_generation_comparison_supports_factorized_spatial_prior(
+    tmp_path,
+) -> None:
+    model = _rgb_spatial_pixelcnn_model(categorical_prior="learned")
+
+    path = plot_generation_comparison(
+        model,
+        tmp_path / "rgb_generation_comparison.png",
+        num_images=2,
+        columns=2,
+        seed=29,
+        standard_deviation_scale=0.5,
+        device="cpu",
+        image_shape=(3, 32, 32),
+    )
+
+    assert path.is_file()
+    assert path.stat().st_size > 0
     assert model.training is True
