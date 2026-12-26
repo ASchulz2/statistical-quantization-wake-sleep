@@ -279,3 +279,62 @@ def test_pixelcnn_prior_rejects_factorized_categorical_regularizers():
             categorical_prior="pixelcnn",
             objective_config=objective,
         )
+
+
+
+def make_cifar10_settings(**overrides):
+    values = {
+        "dataset": "CIFAR10",
+        "num_components": 64,
+        "observation_dim": 3072,
+        "recognition_architecture": "conv",
+        "decoder_architecture": "conv",
+        "codebook_structure": "spatial",
+    }
+    values.update(overrides)
+    return ExperimentSettings(**values)
+
+
+def test_cifar10_settings_select_rgb_observation_geometry():
+    settings = make_cifar10_settings()
+
+    assert settings.image_shape == (3, 32, 32)
+    assert settings.observation_dim == 3072
+    assert settings.num_components == 64
+    assert settings.codebook_structure == "spatial"
+    assert settings.recognition_architecture == "conv"
+    assert settings.decoder_architecture == "conv"
+    assert settings.observation_model == "discretized_logistic"
+    assert settings.decoder_num_mixtures == 5
+
+
+@pytest.mark.parametrize(
+    ("overrides", "message"),
+    [
+        ({"num_components": 49}, "requires --num-components 64"),
+        ({"observation_dim": 784}, "observation_dim=3072"),
+        ({"codebook_structure": "global"}, "requires a spatial 8 x 8"),
+        ({"recognition_architecture": "mlp"}, "requires convolutional"),
+        ({"decoder_architecture": "mlp"}, "requires convolutional"),
+        ({"observation_model": "bernoulli"}, "requires the discretized_logistic"),
+    ],
+)
+def test_cifar10_settings_reject_incompatible_model_geometry(
+    overrides,
+    message,
+):
+    with pytest.raises(ValueError, match=message):
+        make_cifar10_settings(**overrides)
+
+
+@pytest.mark.parametrize("num_mixtures", [0, -1, True])
+def test_experiment_settings_reject_invalid_logistic_mixture_count(num_mixtures):
+    with pytest.raises(ValueError, match="decoder_num_mixtures"):
+        ExperimentSettings(decoder_num_mixtures=num_mixtures)
+
+
+def test_mnist_settings_retain_bernoulli_observation_defaults():
+    settings = ExperimentSettings()
+
+    assert settings.image_shape == (1, 28, 28)
+    assert settings.observation_model == "bernoulli"
