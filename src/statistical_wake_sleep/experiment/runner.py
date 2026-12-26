@@ -29,6 +29,7 @@ from statistical_wake_sleep.experiment.reporting import (
     check_finite_values,
     print_component_diagnostics,
     print_epoch_metrics,
+    print_model_specifications,
     print_runtime_summary,
     save_history_json,
 )
@@ -300,6 +301,7 @@ def _print_experiment_configuration(
         )
         print("  Variance epsilon:  ", options.online_moments_variance_epsilon)
     print("  Checkpoint folder:  ", paths.checkpoint_dir)
+    print_model_specifications(components.model, settings)
 
 
 def _synchronize_device(device: Any) -> None:
