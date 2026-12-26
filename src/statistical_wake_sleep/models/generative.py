@@ -57,6 +57,13 @@ class GenerativeModel(nn.Module):
             if resolved_image_shape is not None
             else None
         )
+        if codebook_structure == "spatial":
+            num_positions = grid_shape[0] * grid_shape[1]
+            if num_components != num_positions:
+                raise ValueError(
+                    f"The {grid_shape[0]} x {grid_shape[1]} spatial grid "
+                    f"requires {num_positions} codebook components."
+                )
 
         resolved_prior = categorical_prior or (
             "learned" if learnable_prior else "uniform"
