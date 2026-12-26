@@ -82,6 +82,7 @@ class DiscretizedLogisticMixtureDecoder(nn.Module):
             )
 
         grid_shape = spatial_grid_shape(resolved_image_shape)
+        self.architecture = "conv"
         self.latent_dim = latent_dim
         self.observation_dim = observation_dim
         self.image_shape = resolved_image_shape
