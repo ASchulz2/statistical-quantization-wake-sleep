@@ -387,7 +387,7 @@ def test_rgb_artifact_dispatch_uses_signed_image_geometry_and_spatial_maps(
         def plot(_model, *args, **kwargs):
             output_index = 1 if name == "reconstructions" else 0
             calls[name] = {"output_path": Path(args[output_index]), **kwargs}
-            return Path(args[0])
+            return Path(args[output_index])
         return plot
 
     monkeypatch.setattr(
