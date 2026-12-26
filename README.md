@@ -761,7 +761,7 @@ Run from the repository root:
 ws-train --dataset CIFAR10 --epochs 100 --batch-size 64 --checkpoint-root .\runs\cifar10_rgb_seed42
 ```
 
-CIFAR-10 automatically selects the 64-component spatial codebook, convolutional encoder and decoder, discretized-logistic observation model, and PixelCNN prior. These choices can be adjusted where supported; for example, `--categorical-prior learned` selects the factorized learnable prior, and `--num-mixtures 7` changes the number of logistic mixture components.
+CIFAR-10 automatically selects the 64-component spatial codebook, convolutional encoder and decoder, discretized-logistic observation model, and PixelCNN prior. These choices can be adjusted where supported; for example, `--categorical-prior learned` selects the factorized learnable prior, and `--num-mixtures 7` changes the number of logistic mixture components. Posterior-codebook and Stage-2 warm-starts require matching CIFAR-10 checkpoints; supply their paths with `--codebook-warmup-checkpoint` or `--stage2-checkpoint`. MNIST checkpoints are rejected when their dataset or model metadata does not match.
 
 Training checkpoints and history are saved normally. Automatic diagnostic artifact generation is currently skipped for CIFAR-10 because the existing reconstruction plot assumes Bernoulli probabilities and the spatial-prior plots assume a 7×7 map. RGB-aware diagnostics are a separate implementation step.
 
