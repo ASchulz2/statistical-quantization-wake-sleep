@@ -283,6 +283,7 @@ def _print_experiment_configuration(
     print("  Latent dimension:   ", settings.latent_dim)
     print("  Learning rate:      ", settings.learning_rate)
     print("  Random seed:        ", settings.seed)
+    print("  Mutual information weight:", options.mutual_information_weight)
     print("  Categorical prior:  ", options.categorical_prior)
     if options.categorical_prior == "pixelcnn":
         print("  PixelCNN channels:  ", settings.prior_hidden_channels)
@@ -421,6 +422,7 @@ def run_experiment(
             categorical_prior=options.categorical_prior,
             codebook_structure=settings.codebook_structure,
             epoch_runtime_seconds=epoch_runtime_seconds,
+            num_pixels=settings.image_shape[-2] * settings.image_shape[-1],
         )
 
         (
