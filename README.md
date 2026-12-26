@@ -763,7 +763,7 @@ ws-train --dataset CIFAR10 --epochs 100 --batch-size 64 --checkpoint-root .\runs
 
 CIFAR-10 automatically selects the 64-component spatial codebook, convolutional encoder and decoder, discretized-logistic observation model, and PixelCNN prior. These choices can be adjusted where supported; for example, `--categorical-prior learned` selects the factorized learnable prior, and `--num-mixtures 7` changes the number of logistic mixture components. Posterior-codebook and Stage-2 warm-starts require matching CIFAR-10 checkpoints; supply their paths with `--codebook-warmup-checkpoint` or `--stage2-checkpoint`. MNIST checkpoints are rejected when their dataset or model metadata does not match.
 
-Training checkpoints, history, and the initial RGB diagnostic figures are saved automatically. The RGB artifact set includes validation inputs with posterior-sampled reconstructions, images sampled from the complete prior, and PixelCNN-sampled 8×8 component maps paired with their generated RGB observations. RGB display values are converted from the model's $[-1,1]$ range to the image display range; generated observations retain the 256-level quantization.
+Training checkpoints, history, and RGB diagnostic figures are saved automatically. The RGB artifact set includes validation inputs with posterior-sampled reconstructions, images sampled from the complete prior, PixelCNN-sampled 8×8 component maps paired with generated RGB observations, and 8×8 position-resolved categorical and recognition diagnostics from the training history. RGB display values are converted from the model's $[-1,1]$ range to the image display range; generated observations retain the 256-level quantization.
 
 ## Fashion-MNIST PixelCNN comparison
 
@@ -914,15 +914,17 @@ The validation Wake loss is not a marginal log likelihood. The reconstruction NL
 
 ### Spatial position-resolved diagnostics
 
-For spatial codebooks, validation metrics are also recorded separately for
-each of the 49 positions in the 7x7 latent grid, in row-major order. These
-include hard assignment counts and utilization, aggregate posterior and
-prior marginals, aggregate and conditional posterior entropies, prior
-entropy, marginal mutual information, and posterior-to-prior marginal KL.
+For spatial codebooks, validation metrics are recorded separately for every
+latent-grid position in row-major order: 49 positions on the 7×7 grayscale
+grid, or 64 positions on the 8×8 CIFAR-10 grid. These include hard assignment
+counts and utilization, aggregate posterior and prior marginals, aggregate
+and conditional posterior entropies, prior entropy, marginal mutual
+information, and posterior-to-prior marginal KL.
 
-The evaluation pipeline generates 7x7 maps of position-specific categorical
-statistics and heatmaps showing the evolution of position-wise mutual
-information and posterior-to-prior KL over training epochs.
+The evaluation pipeline derives the grid geometry from the saved experiment
+metadata. It generates position-specific categorical maps and heatmaps
+showing the evolution of position-wise mutual information and
+posterior-to-prior KL over training epochs.
 
 The spatial mutual-information and posterior-prior KL metrics reported as
 scalar values are sums of their position-wise marginal values. They are
@@ -953,8 +955,9 @@ The artifact pipeline generates:
 - Decoder probabilities at component means for Bernoulli models, or
   quantized RGB samples at component means for the discretized-logistic model.
 - Two-dimensional Gaussian codebook visualizations when $d=2$.
-- Position-resolved spatial categorical diagnostics, including 7x7 maps
-  and epoch-by-position heatmaps of marginal information and prior mismatch.
+- Position-resolved spatial categorical diagnostics, including 7×7 grayscale
+  maps, 8×8 CIFAR-10 maps, and epoch-by-position heatmaps of marginal
+  information and prior mismatch.
 - Position-specific posterior-expected recognition mean maps.
 - Position- and component-conditioned recognition mean heatmaps for each
   latent dimension.
@@ -1122,6 +1125,6 @@ This repository is an experimental implementation of a categorical–Gaussian ge
 
 It does not claim that discrete and continuous latent variables, Gaussian-mixture priors, statistical quantization, or Wake–Sleep learning are individually new.
 
-The MNIST and Fashion-MNIST setups provide grayscale diagnostic test beds. Native RGB CIFAR-10 support is experimental: its training pipeline and initial RGB reconstruction, prior-generation, and 8×8 PixelCNN-map artifacts are implemented. More extensive position-resolved RGB diagnostics and systematic evaluation remain future work. Claims about generative quality, component specialization, or comparative performance require controlled experiments, suitable baselines, and repeated runs.
+The MNIST and Fashion-MNIST setups provide grayscale diagnostic test beds. Native RGB CIFAR-10 support is experimental: its training pipeline, RGB reconstruction and prior-generation figures, 8×8 PixelCNN maps, and position-resolved categorical and recognition-history diagnostics are implemented. Broader systematic evaluation remains future work. Claims about generative quality, component specialization, or comparative performance require controlled experiments, suitable baselines, and repeated runs.
 
 The goal is to provide a transparent and reproducible foundation for investigating the integration of statistical quantization into Wake–Sleep learning.
