@@ -153,7 +153,8 @@ def print_model_specifications(
     if settings.recognition_architecture == "conv":
         encoder_description = (
             f"  Encoder: Conv2d {channels}->32->64, "
-            "kernel 4 x 4, stride 2"
+            "kernel 4 x 4, stride 2; "
+            f"activation={settings.recognition_activation}"
         )
         if is_spatial and grid_shape is not None:
             print(encoder_description + f"; feature map 64 x {grid_shape[0]} x {grid_shape[1]}")
@@ -183,6 +184,10 @@ def print_model_specifications(
             "  Heads: dense categorical logits and component-conditioned "
             "Gaussian means/variances"
         )
+    print(
+        "  Posterior: categorical q_phi(k | x) and "
+        "component-conditioned diagonal Gaussian q_phi(z | x, k)"
+    )
 
     print("\nGenerative model p(x, z, k)")
     if model.categorical_prior == "pixelcnn":
@@ -190,7 +195,7 @@ def print_model_specifications(
         print(
             "  Categorical prior: row-major PixelCNN; "
             f"{prior.hidden_channels} hidden channels, "
-            f"{prior.num_layers} masked residual blocks, "
+            f"{prior.num_layers} masked residual blocks with SiLU, "
             f"{num_components} categories/site"
         )
     else:
@@ -208,7 +213,8 @@ def print_model_specifications(
                 f"latent map {latent_dim} x {grid_shape[0]} x {grid_shape[1]} "
                 "-> Conv2d projection (64 channels) "
                 "-> ConvTranspose2d (32 channels) "
-                f"-> {parameter_channels} output parameter channels"
+                f"-> {parameter_channels} output parameter channels; "
+                f"activation={settings.decoder_activation}"
             )
         else:
             print(
@@ -218,7 +224,8 @@ def print_model_specifications(
         print(
             "  Observation likelihood: discretized mixture of logistics; "
             f"{settings.decoder_num_mixtures} mixtures/pixel, "
-            "channel-coupled RGB, 256-level discretization"
+            "channel-coupled RGB, factorized over pixels, "
+            "256-level discretization"
         )
     elif settings.decoder_architecture == "conv":
         if is_spatial and grid_shape is not None:
@@ -227,7 +234,8 @@ def print_model_specifications(
                 f"latent map {latent_dim} x {grid_shape[0]} x {grid_shape[1]} "
                 "-> Conv2d projection (64 channels) "
                 "-> ConvTranspose2d (32 channels) "
-                f"-> {channels} output channel(s)"
+                f"-> {channels} output channel(s); "
+                f"activation={settings.decoder_activation}"
             )
         else:
             print(
