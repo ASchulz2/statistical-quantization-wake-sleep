@@ -190,7 +190,7 @@ def print_model_specifications(
         print(
             "  Categorical prior: row-major PixelCNN; "
             f"{prior.hidden_channels} hidden channels, "
-            f"{prior.num_layers} masked residual layers, "
+            f"{prior.num_layers} masked residual blocks, "
             f"{num_components} categories/site"
         )
     else:
