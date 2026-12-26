@@ -117,7 +117,7 @@ def print_model_specifications(
     grid_shape = model.spatial_grid_shape
     is_spatial = settings.codebook_structure == "spatial"
 
-    print("\\nModel specifications")
+    print("\nModel specifications")
     print(
         f"  Observation: {channels} x {height} x {width} "
         f"(D={settings.observation_dim})"
@@ -149,7 +149,7 @@ def print_model_specifications(
             f"({num_components} components x {latent_dim} dimensions)"
         )
 
-    print("\\nRecognition model q_phi(k, z | x)")
+    print("\nRecognition model q_phi(k, z | x)")
     if settings.recognition_architecture == "conv":
         encoder_description = (
             f"  Encoder: Conv2d {channels}->32->64, "
@@ -184,7 +184,7 @@ def print_model_specifications(
             "Gaussian means/variances"
         )
 
-    print("\\nGenerative model p(x, z, k)")
+    print("\nGenerative model p(x, z, k)")
     if model.categorical_prior == "pixelcnn":
         prior = model.generative.spatial_prior
         print(
@@ -266,14 +266,14 @@ def print_model_specifications(
     generative_parameters = _trainable_parameter_count(generative)
     total_parameters = _trainable_parameter_count(model)
 
-    print("\\nTrainable parameters")
+    print("\nTrainable parameters")
     print(f"  Recognition encoder:       {encoder_parameters:,}")
     print(f"  Recognition heads:         {recognition_head_parameters:,}")
     print(f"  Recognition total:         {recognition_parameters:,}")
     print(f"  Observation decoder:       {decoder_parameters:,}")
-    print(f"  Gaussian codebook/prior:   {codebook_parameters:,}")
+    print(f"  Gaussian codebook:         {codebook_parameters:,}")
     if generative.spatial_prior is not None:
-        print(f"  PixelCNN categorical prior:{prior_parameters:>12,}")
+        print(f"  PixelCNN categorical prior: {prior_parameters:,}")
     print(f"  Generative total:          {generative_parameters:,}")
     print(f"  Model total:               {total_parameters:,}")
 
