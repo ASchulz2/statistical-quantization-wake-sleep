@@ -695,7 +695,7 @@ def parse_arguments(
 
 
 def main(argv: Sequence[str] | None = None) -> None:
-    """Run training and generate the persistent experiment artifacts."""
+    """Run training and generate the supported diagnostic artifacts."""
     config = parse_arguments(argv)
 
     run: ExperimentRun = run_experiment(
