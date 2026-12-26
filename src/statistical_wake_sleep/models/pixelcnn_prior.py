@@ -67,6 +67,7 @@ class PixelCNNCategoricalPrior(nn.Module):
         num_components: int,
         hidden_channels: int = 32,
         num_layers: int = 5,
+        grid_shape: tuple[int, int] = (7, 7),
     ) -> None:
         super().__init__()
 
@@ -76,10 +77,23 @@ class PixelCNNCategoricalPrior(nn.Module):
             raise ValueError("hidden_channels must be positive.")
         if num_layers <= 0:
             raise ValueError("num_layers must be positive.")
+        if (
+            not isinstance(grid_shape, tuple)
+            or len(grid_shape) != 2
+            or any(
+                isinstance(dimension, bool)
+                or not isinstance(dimension, int)
+                or dimension <= 0
+                for dimension in grid_shape
+            )
+        ):
+            raise ValueError("grid_shape must contain two positive integers.")
 
         self.num_components = num_components
         self.hidden_channels = hidden_channels
         self.num_layers = num_layers
+        self.grid_shape = grid_shape
+        self.num_positions = grid_shape[0] * grid_shape[1]
 
         self.input_conv = _MaskedConv2d(
             num_components,
@@ -104,17 +118,17 @@ class PixelCNNCategoricalPrior(nn.Module):
         if component_indices.ndim == 2:
             if component_indices.shape[1] != self.num_positions:
                 raise ValueError(
-                    "Component maps must have shape (batch, 49) or (batch, 7, 7)."
+                    "Flattened component maps must have shape "
+                    f"(batch, {self.num_positions})."
                 )
-            component_indices = component_indices.reshape(
-                -1, self.grid_size, self.grid_size
-            )
-        elif component_indices.ndim != 3 or component_indices.shape[1:] != (
-            self.grid_size,
-            self.grid_size,
+            component_indices = component_indices.reshape(-1, *self.grid_shape)
+        elif (
+            component_indices.ndim != 3
+            or component_indices.shape[1:] != self.grid_shape
         ):
             raise ValueError(
-                "Component maps must have shape (batch, 49) or (batch, 7, 7)."
+                "Component maps must have shape "
+                f"(batch, {self.grid_shape[0]}, {self.grid_shape[1]})."
             )
 
         if component_indices.shape[0] == 0:
@@ -129,7 +143,7 @@ class PixelCNNCategoricalPrior(nn.Module):
         return component_indices
 
     def forward(self, component_indices: Tensor) -> Tensor:
-        """Return logits with shape (batch, 49, num_components)."""
+        """Return logits with shape (batch, num_positions, num_components)."""
         indices = self._normalize_indices(component_indices)
         one_hot = F.one_hot(
             indices,
@@ -144,7 +158,7 @@ class PixelCNNCategoricalPrior(nn.Module):
         return logits.flatten(start_dim=2).transpose(1, 2)
 
     def log_prob(self, component_indices: Tensor) -> Tensor:
-        """Evaluate log p(k_1, ..., k_49), returning one value per map."""
+        """Evaluate the joint log probability, one value per component map."""
         indices = self._normalize_indices(component_indices).flatten(start_dim=1)
         log_probabilities = F.log_softmax(self.forward(indices), dim=-1)
         selected = log_probabilities.gather(
