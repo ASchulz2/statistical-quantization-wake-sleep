@@ -272,6 +272,11 @@ def _print_experiment_configuration(
     print("  Components:         ", settings.num_components)
     print("  Codebook structure: ", settings.codebook_structure)
     print("  Latent positions:   ", components.model.num_latent_positions)
+    if settings.dataset == "CIFAR10":
+        print("  Image shape:        ", settings.image_shape)
+        print("  Observation model:  ", settings.observation_model)
+        print("  Logistic mixtures:  ", settings.decoder_num_mixtures)
+        print("  Input range:        ", "[-1, 1] (256 quantization levels)")
     print("  Latent dimension:   ", settings.latent_dim)
     print("  Learning rate:      ", settings.learning_rate)
     print("  Random seed:        ", settings.seed)
