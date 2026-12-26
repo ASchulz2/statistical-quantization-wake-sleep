@@ -132,7 +132,7 @@ def build_parser() -> argparse.ArgumentParser:
     objective_defaults = options_defaults.objective_config
 
     parser = argparse.ArgumentParser(
-        description="Train the statistical Wake-Sleep MNIST model."
+        description="Train a statistical Wake-Sleep image model."
     )
 
     mode = parser.add_mutually_exclusive_group()
@@ -150,9 +150,11 @@ def build_parser() -> argparse.ArgumentParser:
     # General experiment settings.
     parser.add_argument(
         "--dataset",
-        choices=("MNIST", "FashionMNIST"),
+        choices=("MNIST", "FashionMNIST", "CIFAR10"),
         default=settings_defaults.dataset,
-        help="Dataset used for training: MNIST or FashionMNIST (default: MNIST).",
+        help=(
+            "Dataset used for training: MNIST, FashionMNIST, or native RGB CIFAR10."
+        ),
     )
     parser.add_argument(
         "--data-dir",
@@ -216,7 +218,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--categorical-prior",
         choices=("learned", "uniform", "pixelcnn"),
-        default=options_defaults.categorical_prior,
+        default=None,
         help="Categorical prior: learned/uniform factorized or spatial PixelCNN.",
     )
     parser.add_argument(
@@ -385,14 +387,17 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--num-components",
         type=positive_int,
-        default=settings_defaults.num_components,
-        help="Number of categorical codebook components.",
+        default=None,
+        help=(
+            "Number of categorical codebook components "
+            "(default: 32 for MNIST/Fashion-MNIST, 64 for CIFAR10)."
+        ),
     )
     parser.add_argument(
         "--codebook-structure",
         choices=("global", "spatial"),
-        default=settings_defaults.codebook_structure,
-        help="Latent/codebook structure: one global assignment or a spatial 7x7 grid.",
+        default=None,
+        help="Latent/codebook structure: one global assignment or a spatial grid.",
     )
     parser.add_argument(
         "--prior-hidden-channels",
@@ -416,8 +421,17 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--decoder-architecture",
         choices=("mlp", "conv"),
-        default=settings_defaults.decoder_architecture,
-        help="Decoder architecture: MLP or convolutional MNIST decoder.",
+        default=None,
+        help="Decoder architecture: MLP or convolutional image decoder.",
+    )
+    parser.add_argument(
+        "--num-mixtures",
+        type=positive_int,
+        default=settings_defaults.decoder_num_mixtures,
+        help=(
+            "Number of logistic mixture components per RGB pixel "
+            f"(default: {settings_defaults.decoder_num_mixtures})."
+        ),
     )
     parser.add_argument(
         "--recognition-hidden-dims",
@@ -430,7 +444,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--recognition-architecture",
         choices=ARCHITECTURE_NAMES,
-        default=settings_defaults.recognition_architecture,
+        default=None,
         help="Recognition encoder architecture: mlp or conv.",
     )
     parser.add_argument(
@@ -526,6 +540,20 @@ def parse_arguments(
     parser = build_parser()
     args = parser.parse_args(argv)
 
+    is_cifar10 = args.dataset == "CIFAR10"
+    default_num_components = 64 if is_cifar10 else settings_defaults.num_components
+    default_codebook_structure = (
+        "spatial" if is_cifar10 else settings_defaults.codebook_structure
+    )
+    default_recognition_architecture = (
+        "conv" if is_cifar10 else settings_defaults.recognition_architecture
+    )
+    default_decoder_architecture = (
+        "conv" if is_cifar10 else settings_defaults.decoder_architecture
+    )
+    default_categorical_prior = (
+        "pixelcnn" if is_cifar10 else options_defaults.categorical_prior
+    )
 
     try:
         settings = ExperimentSettings(
@@ -534,17 +562,38 @@ def parse_arguments(
             seed=args.seed,
             batch_size=args.batch_size,
             learning_rate=args.learning_rate,
-            num_components=args.num_components,
+            num_components=(
+                default_num_components
+                if args.num_components is None
+                else args.num_components
+            ),
+            observation_dim=3072 if is_cifar10 else settings_defaults.observation_dim,
             decoder_hidden_dims=tuple(args.decoder_hidden_dims),
-            decoder_architecture=args.decoder_architecture,
-            codebook_structure=args.codebook_structure,
+            decoder_architecture=(
+                default_decoder_architecture
+                if args.decoder_architecture is None
+                else args.decoder_architecture
+            ),
+            codebook_structure=(
+                default_codebook_structure
+                if args.codebook_structure is None
+                else args.codebook_structure
+            ),
+            observation_model=(
+                "discretized_logistic" if is_cifar10 else "bernoulli"
+            ),
+            decoder_num_mixtures=args.num_mixtures,
             prior_hidden_channels=args.prior_hidden_channels,
             prior_layers=args.prior_layers,
             recognition_hidden_dims=tuple(args.recognition_hidden_dims),
             validation_fraction=args.validation_fraction,
             num_posterior_samples=args.num_posterior_samples,
             download=args.download,
-            recognition_architecture=args.recognition_architecture,
+            recognition_architecture=(
+                default_recognition_architecture
+                if args.recognition_architecture is None
+                else args.recognition_architecture
+            ),
             recognition_activation=args.recognition_activation,
             recognition_weight_init=args.recognition_weight_init,
             recognition_bias_init=args.recognition_bias_init,
@@ -601,7 +650,11 @@ def parse_arguments(
             epochs=args.epochs,
             resume=args.resume,
             restart=args.restart,
-            categorical_prior=args.categorical_prior,
+            categorical_prior=(
+                default_categorical_prior
+                if args.categorical_prior is None
+                else args.categorical_prior
+            ),
             objective_config=objective_config,
             initialization=args.initialization,
             codebook_warmup_checkpoint=args.codebook_warmup_checkpoint,
