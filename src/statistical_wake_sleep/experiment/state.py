@@ -13,6 +13,7 @@ class ExperimentState:
     """Mutable state of one experiment and its validation history."""
 
     validation_history: list[dict[str, Any]] = field(default_factory=list)
+    epoch_runtime_seconds: list[float | None] = field(default_factory=list)
 
     best_validation_wake_loss: float = math.inf
     best_validation_soft_commitment_mse_per_dimension: float = math.inf
@@ -43,8 +44,39 @@ class ExperimentState:
         if not isinstance(history, list):
             raise ValueError("Checkpoint validation_history must be a list.")
 
+        runtime_history = extra_state.get("epoch_runtime_seconds")
+        if runtime_history is None:
+            # Older checkpoints predate runtime reporting.
+            runtime_history = [None] * completed_epochs
+        if (
+            not isinstance(runtime_history, list)
+            or len(runtime_history) != completed_epochs
+        ):
+            raise ValueError(
+                "Checkpoint epoch_runtime_seconds length must match "
+                "the completed epoch count."
+            )
+
+        normalized_runtime_history: list[float | None] = []
+        for epoch, seconds in enumerate(runtime_history, start=1):
+            if seconds is None:
+                normalized_runtime_history.append(None)
+                continue
+            if (
+                isinstance(seconds, bool)
+                or not isinstance(seconds, (int, float))
+                or not math.isfinite(seconds)
+                or seconds < 0.0
+            ):
+                raise ValueError(
+                    "Checkpoint epoch runtime for epoch "
+                    f"{epoch} must be finite and nonnegative."
+                )
+            normalized_runtime_history.append(float(seconds))
+
         state = cls(
             validation_history=list(history),
+            epoch_runtime_seconds=normalized_runtime_history,
             best_validation_wake_loss=float(
                 extra_state.get("best_validation_wake_loss", math.inf)
             ),
@@ -165,6 +197,8 @@ class ExperimentState:
         self,
         metrics: ValidationMetrics,
         epoch: int,
+        *,
+        runtime_seconds: float | None = None,
     ) -> tuple[bool, bool, bool, bool]:
         """Append validation metrics and update all checkpoint criteria.
 
@@ -176,6 +210,20 @@ class ExperimentState:
             raise ValueError(
                 "Validation epochs must be recorded consecutively."
             )
+        if len(self.epoch_runtime_seconds) != len(self.validation_history):
+            raise RuntimeError(
+                "Epoch runtime history is not aligned with validation history."
+            )
+        if runtime_seconds is not None:
+            if (
+                isinstance(runtime_seconds, bool)
+                or not isinstance(runtime_seconds, (int, float))
+            ):
+                raise ValueError("runtime_seconds must be a finite nonnegative number.")
+            if not math.isfinite(runtime_seconds) or runtime_seconds < 0.0:
+                raise FloatingPointError(
+                    "runtime_seconds must be finite and nonnegative."
+                )
 
         mutual_information = metrics.mutual_information_x_k_nats
         if mutual_information is None:
@@ -204,6 +252,9 @@ class ExperimentState:
             raise FloatingPointError("Validation mutual information is not finite.")
 
         self.validation_history.append(asdict(metrics))
+        self.epoch_runtime_seconds.append(
+            None if runtime_seconds is None else float(runtime_seconds)
+        )
 
         is_best_wake = (
             metrics.validation_wake_loss < self.best_validation_wake_loss
@@ -256,6 +307,7 @@ class ExperimentState:
         return {
             "experiment_config": experiment_config,
             "validation_history": self.validation_history,
+            "epoch_runtime_seconds": self.epoch_runtime_seconds,
             "best_validation_wake_loss": self.best_validation_wake_loss,
             "best_epoch": self.best_epoch,
             "best_validation_soft_commitment_mse_per_dimension": (
