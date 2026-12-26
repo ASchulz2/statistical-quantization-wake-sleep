@@ -862,6 +862,8 @@ The main files are:
 
 The console reports the training-plus-validation runtime after each epoch and the cumulative and mean epoch runtimes in the experiment summary. Timing covers the training and validation passes; it excludes checkpoint serialization and diagnostic artifact generation. CUDA work is synchronized at the timing boundaries so the reported wall-clock durations include queued GPU operations.
 
+Before training, the runner prints the instantiated model specification: observation and latent shapes, recognition encoder and heads, categorical prior, Gaussian codebook, observation decoder and likelihood, and the trainable parameter counts for each main model section and the complete model. For spatial convolutional models, this reports the active convolutional layers and position-wise heads rather than unused MLP hidden-dimension settings.
+
 The output directory is created automatically. To keep a smoke test separate from the default run:
 
 ```powershell
