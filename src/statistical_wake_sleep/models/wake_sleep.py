@@ -7,6 +7,7 @@ from torch import nn
 
 from .decoder import DecoderArchitecture
 from .generative import GenerativeModel
+from .image_geometry import ImageShape
 from .networks import (
     ActivationName,
     ArchitectureName,
@@ -68,6 +69,7 @@ class WakeSleepModel(nn.Module):
         categorical_prior: str | None = None,
         prior_hidden_channels: int = 32,
         prior_layers: int = 5,
+        image_shape: ImageShape | None = None,
     ) -> None:
         super().__init__()
 
@@ -83,6 +85,7 @@ class WakeSleepModel(nn.Module):
             categorical_prior=categorical_prior,
             prior_hidden_channels=prior_hidden_channels,
             prior_layers=prior_layers,
+            image_shape=image_shape,
             learnable_prior=learnable_prior,
             decoder_activation=decoder_activation,
             decoder_weight_init=decoder_weight_init,
@@ -111,11 +114,13 @@ class WakeSleepModel(nn.Module):
             head_bias_init=recognition_head_bias_init,
             head_bias_value=recognition_head_bias_value,
             negative_slope=recognition_negative_slope,
+            image_shape=image_shape,
         )
 
         self.num_components = num_components
         self.latent_dim = latent_dim
         self.observation_dim = observation_dim
+        self.image_shape = self.generative.image_shape
         self.codebook_structure = codebook_structure
         self.categorical_prior = self.generative.categorical_prior
         self.num_latent_positions = (
