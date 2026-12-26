@@ -122,7 +122,7 @@ class ValidationMetrics:
     prior_marginal_estimation_samples: int = 0
 
     # Position-resolved categorical diagnostics. The position axis follows
-    # row-major raster order for the 7 x 7 spatial latent grid.
+    # row-major raster order for the convolutional spatial latent grid.
     hard_component_counts_by_position: tuple[tuple[int, ...], ...] = ()
     aggregate_posterior_probs_by_position: tuple[
         tuple[float, ...], ...
