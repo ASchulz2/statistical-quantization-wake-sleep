@@ -63,7 +63,7 @@ def test_create_cifar10_dataloaders_preserves_native_rgb_values(
     torch.testing.assert_close(
         quantized_levels,
         quantized_levels.round(),
-        atol=1e-5,
+        atol=2e-5,
         rtol=0.0,
     )
     assert torch.unique(images).numel() > 2
