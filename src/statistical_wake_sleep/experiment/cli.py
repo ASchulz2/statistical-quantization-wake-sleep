@@ -704,6 +704,13 @@ def main(argv: Sequence[str] | None = None) -> None:
         checkpoint_root=config.checkpoint_root,
     )
 
-    generate_experiment_artifacts(run)
+    if config.settings.dataset == "CIFAR10":
+        print(
+            "\nSkipping automatic artifact generation: RGB-specific "
+            "reconstruction and 8 x 8 spatial-prior plots are not yet "
+            "implemented. Training checkpoints and history were saved."
+        )
+    else:
+        generate_experiment_artifacts(run)
 
     print("\nExperiment completed successfully.")
