@@ -304,7 +304,7 @@ def test_print_model_specifications_reports_rgb_pixelcnn_architecture(
     assert "Spatial layout: 8 x 8 (64 positions, row-major)" in output
     assert "Encoder: Conv2d 3->32->64" in output
     assert "feature map 64 x 8 x 8" in output
-    assert "row-major PixelCNN; 4 hidden channels, 1 masked residual blocks" in output
+    assert "row-major PixelCNN; 4 hidden channels, 1 masked residual block with SiLU" in output
     assert "discretized mixture of logistics; 2 mixtures/pixel" in output
     assert "20 output parameter channels" in output
     assert "Recognition total:" in output
