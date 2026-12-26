@@ -121,6 +121,7 @@ class WakeSleepModel(nn.Module):
         self.latent_dim = latent_dim
         self.observation_dim = observation_dim
         self.image_shape = self.generative.image_shape
+        self.spatial_grid_shape = self.generative.spatial_grid_shape
         self.codebook_structure = codebook_structure
         self.categorical_prior = self.generative.categorical_prior
         self.num_latent_positions = (
