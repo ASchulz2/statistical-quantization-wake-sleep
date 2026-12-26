@@ -162,6 +162,8 @@ def _initialize_model(
         warmup_info = load_recognition_warmup_checkpoint(
             model,
             options.codebook_warmup_checkpoint,
+            dataset=settings.dataset,
+            seed=settings.seed,
         )
 
         statistics = collect_posterior_statistics(
@@ -228,6 +230,8 @@ def _initialize_model(
         stage2_info = load_stage2_checkpoint(
             model,
             options.stage2_checkpoint,
+            dataset=settings.dataset,
+            seed=settings.seed,
         )
 
         return {
