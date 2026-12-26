@@ -1096,8 +1096,8 @@ def plot_spatial_component_mean_decodings(
     z_l = mu_{k_l}; no Gaussian noise is added to the latent representation.
     Observation sampling follows the configured observation model.
     The plot pairs each spatial component map with its decoder output.
-    Bernoulli decoders show generated observations and probabilities; the
-    RGB discretized-logistic decoder shows a quantized RGB observation.
+    Bernoulli decoders show conditional probabilities; the RGB discretized-
+    logistic decoder shows a quantized RGB observation.
     """
     import matplotlib
 
