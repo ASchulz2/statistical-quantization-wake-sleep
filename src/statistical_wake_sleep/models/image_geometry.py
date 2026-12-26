@@ -23,7 +23,7 @@ def resolve_image_shape(
             raise ValueError(
                 "A non-default convolutional observation dimension requires "
                 "an explicit image_shape; the default observation dimension "
-                "784 corresponds to (1, 28, 28)."
+                "784 (observation_dim=784) corresponds to (1, 28, 28)."
             )
         image_shape = (1, 28, 28)
 
