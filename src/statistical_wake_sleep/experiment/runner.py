@@ -271,7 +271,7 @@ def _print_experiment_configuration(
     print("  Completed epochs:   ", completed_epochs)
     print("  Components:         ", settings.num_components)
     print("  Codebook structure: ", settings.codebook_structure)
-    print("  Latent positions:   ", 49 if settings.codebook_structure == "spatial" else 1)
+    print("  Latent positions:   ", components.model.num_latent_positions)
     print("  Latent dimension:   ", settings.latent_dim)
     print("  Learning rate:      ", settings.learning_rate)
     print("  Random seed:        ", settings.seed)
