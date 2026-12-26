@@ -234,7 +234,7 @@ def _build_experiment_config(
         "num_workers": settings.num_workers,
         "num_components": settings.num_components,
         "codebook_structure": settings.codebook_structure,
-        "num_latent_positions": 49 if settings.codebook_structure == "spatial" else 1,
+        "num_latent_positions": trainer.model.num_latent_positions,
         "latent_dim": settings.latent_dim,
         "observation_dim": settings.observation_dim,
         "learning_rate": settings.learning_rate,
@@ -284,7 +284,7 @@ def _build_experiment_config(
             options.sleep_diagnostics_min_effective_mass
         ),
         "sleep_diagnostics_reference_batch_size": (
-            settings.batch_size * (49 if settings.codebook_structure == "spatial" else 1)
+            settings.batch_size * model.num_latent_positions
         ),
         "objective_config": asdict(options.objective_config),
     }
@@ -354,7 +354,7 @@ def create_experiment_components(
                 options.online_moments_variance_epsilon
             ),
             online_moments_reference_batch_size=(
-                settings.batch_size * (49 if settings.codebook_structure == "spatial" else 1)
+                settings.batch_size * model.num_latent_positions
             ),
             sleep_component_sampling=options.sleep_component_sampling,
             sleep_diagnostics_decay=options.sleep_diagnostics_decay,
@@ -362,7 +362,7 @@ def create_experiment_components(
                 options.sleep_diagnostics_min_effective_mass
             ),
             sleep_diagnostics_reference_batch_size=(
-                settings.batch_size * (49 if settings.codebook_structure == "spatial" else 1)
+                settings.batch_size * model.num_latent_positions
             ),
             seed=settings.seed,
             device="auto",
