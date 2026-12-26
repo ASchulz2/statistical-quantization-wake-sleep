@@ -138,7 +138,6 @@ def test_interactive_generation_prompts_for_additional_rounds(
     )
 
 
-
 def test_load_generation_model_reconstructs_convolutional_recognition(
     tmp_path: Path,
 ) -> None:
@@ -322,7 +321,6 @@ def test_load_generation_model_reconstructs_spatial_codebook_checkpoint(
     assert observations.shape == (2, 784)
 
 
-
 def test_interactive_generation_uses_spatial_pixelcnn_map_visualization(
     monkeypatch,
     tmp_path: Path,
@@ -461,7 +459,6 @@ def test_load_generation_model_reconstructs_pixelcnn_spatial_checkpoint(
     assert loaded.generative.spatial_prior is not None
     for name, value in original.state_dict().items():
         assert torch.equal(loaded.state_dict()[name], value)
-
 
 
 def test_load_generation_model_reconstructs_native_cifar10_rgb_checkpoint(
