@@ -105,7 +105,7 @@ For native RGB CIFAR-10, the decoder instead parameterizes a discretized mixture
 
 The CIFAR-10 input transform maps each 8-bit channel value $u\in\{0,\ldots,255\}$ to $2u/255-1$. No binarization or random dequantization is applied. The DML decoder returns a log probability mass for the quantized image.
 
-The default decoder is an MLP. An optional convolutional decoder can be
+For MNIST and Fashion-MNIST, the default decoder is an MLP. An optional convolutional decoder can be
 selected with `--decoder-architecture conv`. It projects each latent vector
 to a $64\times7\times7$ feature map, applies transposed-convolution blocks to
 produce a $1\times28\times28$ image, and returns the flattened 784 Bernoulli
@@ -557,14 +557,14 @@ The main options are:
 | --validation-fraction | 0.2 | Fraction of the official training split reserved for validation |
 | --num-posterior-samples | 2 | Posterior samples per observation during validation |
 | --download / --no-download | Enabled | Allow or prevent downloading the selected dataset |
-| --categorical-prior | learned | learned or uniform factorized prior, or pixelcnn for spatial maps |
+| --categorical-prior | learned (MNIST/Fashion-MNIST); pixelcnn (CIFAR10) | learned or uniform factorized prior, or pixelcnn for spatial maps |
 | --mutual-information-weight | 0.0 | Weight beta of the mutual-information term |
 | --initialization | random | Initialization strategy |
 | --recognition-architecture | mlp | Recognition encoder architecture: mlp or conv; CIFAR10 defaults to conv |
 | --decoder-architecture | mlp | Decoder architecture: mlp or conv; CIFAR10 defaults to conv |
-| --codebook-structure | global | global or spatial latent grid; CIFAR10 defaults to 8x8/64 components, MNIST/Fashion-MNIST to 7x7/49 |
-| --prior-hidden-channels | 32 | Hidden channel count of the PixelCNN prior |
-| --prior-layers | 5 | Number of masked residual convolutions in the PixelCNN prior; together with the type-A input layer, this covers the 7x7 map |
+| --codebook-structure | global (MNIST/Fashion-MNIST); spatial (CIFAR10) | global or spatial latent grid; CIFAR10 uses 8x8/64 components, MNIST/Fashion-MNIST uses 7x7/49 |
+| --prior-hidden-channels | 32 | Hidden channel count of the PixelCNN prior |\n| --num-components | 32 (MNIST/Fashion-MNIST); 64 (CIFAR10) | Number of categorical codebook components |\n| --num-mixtures | 5 | Number of per-pixel logistic mixture components for CIFAR10 |
+| --prior-layers | 5 | Number of masked residual convolution layers in the PixelCNN prior |
 | --codebook-warmup-checkpoint | Configured path | Recognition warm-up checkpoint for posterior-codebook initialization |
 | --codebook-shrinkage-strength | 10.0 | Shrinkage pseudo-count for posterior moments |
 | --stage2-checkpoint | Configured path | Stage 2 checkpoint used for Stage 3 initialization |
