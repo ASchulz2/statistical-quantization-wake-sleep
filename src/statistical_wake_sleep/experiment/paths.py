@@ -76,9 +76,11 @@ class ExperimentPaths:
         settings: ExperimentSettings,
         root: Path = Path("checkpoints"),
     ) -> ExperimentPaths:
-        dataset_prefix = (
-            "mnist" if settings.dataset == "MNIST" else "fashion_mnist"
-        )
+        dataset_prefix = {
+            "MNIST": "mnist",
+            "FashionMNIST": "fashion_mnist",
+            "CIFAR10": "cifar10",
+        }[settings.dataset]
 
         if options.categorical_prior == "pixelcnn":
             name = (
