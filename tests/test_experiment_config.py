@@ -338,3 +338,16 @@ def test_mnist_settings_retain_bernoulli_observation_defaults():
 
     assert settings.image_shape == (1, 28, 28)
     assert settings.observation_model == "bernoulli"
+
+
+
+def test_cifar10_settings_resolve_rgb_defaults_without_explicit_geometry():
+    settings = ExperimentSettings(dataset="CIFAR10")
+
+    assert settings.num_components == 64
+    assert settings.observation_dim == 3072
+    assert settings.recognition_architecture == "conv"
+    assert settings.decoder_architecture == "conv"
+    assert settings.codebook_structure == "spatial"
+    assert settings.observation_model == "discretized_logistic"
+    assert settings.image_shape == (3, 32, 32)
