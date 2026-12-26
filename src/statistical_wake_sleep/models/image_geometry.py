@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from math import prod
+
 type ImageShape = tuple[int, int, int]
 
 
