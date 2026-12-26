@@ -277,9 +277,16 @@ def run_interactive_generation(
     seed: int,
     standard_deviation_scale: float = 1.0,
     device: torch.device,
-    image_shape: tuple[int, ...] = (1, 28, 28),
+    image_shape: tuple[int, ...] | None = None,
 ) -> None:
-    """Generate prior samples and prompt for further interactive rounds."""
+    """Generate prior samples and prompt for further interactive rounds.
+
+    Image geometry defaults to the model metadata, with 28 x 28 grayscale
+    retained as the fallback for legacy MLP checkpoints.
+    """
+    if image_shape is None:
+        image_shape = model.image_shape or (1, 28, 28)
+
     output_dir.mkdir(parents=True, exist_ok=True)
     round_number = 1
     num_images = initial_num_images
@@ -489,6 +496,17 @@ def main(argv: list[str] | None = None) -> None:
 
     print(f"Checkpoint: {args.checkpoint}")
     print(f"Completed epochs in checkpoint: {completed_epochs}")
+    print(f"Dataset: {settings.dataset}")
+    print(
+        f"Observation model: {settings.observation_model}; "
+        f"image shape: {settings.image_shape}; "
+        f"observation dimension: {settings.observation_dim}"
+    )
+    if settings.observation_model == "discretized_logistic":
+        print(
+            "Logistic mixture components per pixel: "
+            f"{settings.decoder_num_mixtures}"
+        )
     print(
         f"Model: M={settings.num_components}, "
         f"d_z={settings.latent_dim}, "
