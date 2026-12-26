@@ -539,6 +539,8 @@ def parse_arguments(
     """Parse arguments and construct validated experiment dataclasses."""
     parser = build_parser()
     args = parser.parse_args(argv)
+    settings_defaults = ExperimentSettings()
+    options_defaults = ExperimentOptions()
 
     is_cifar10 = args.dataset == "CIFAR10"
     default_num_components = 64 if is_cifar10 else settings_defaults.num_components
