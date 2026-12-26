@@ -348,3 +348,44 @@ def test_parse_arguments_rejects_pixelcnn_for_global_codebook():
 
     with pytest.raises(SystemExit):
         cli.parse_arguments(["--categorical-prior", "pixelcnn"])
+
+
+
+def test_parse_arguments_selects_native_cifar10_rgb_configuration():
+    config = cli.parse_arguments(["--dataset", "CIFAR10"])
+
+    assert config.settings.dataset == "CIFAR10"
+    assert config.settings.image_shape == (3, 32, 32)
+    assert config.settings.observation_dim == 3072
+    assert config.settings.num_components == 64
+    assert config.settings.codebook_structure == "spatial"
+    assert config.settings.recognition_architecture == "conv"
+    assert config.settings.decoder_architecture == "conv"
+    assert config.settings.observation_model == "discretized_logistic"
+    assert config.settings.decoder_num_mixtures == 5
+    assert config.options.categorical_prior == "pixelcnn"
+
+
+def test_parse_arguments_accepts_custom_cifar10_logistic_mixture_count():
+    config = cli.parse_arguments(
+        [
+            "--dataset", "CIFAR10",
+            "--num-mixtures", "7",
+            "--categorical-prior", "learned",
+        ]
+    )
+
+    assert config.settings.decoder_num_mixtures == 7
+    assert config.options.categorical_prior == "learned"
+
+
+def test_parse_arguments_rejects_incompatible_cifar10_component_count():
+    import pytest
+
+    with pytest.raises(SystemExit):
+        cli.parse_arguments(
+            [
+                "--dataset", "CIFAR10",
+                "--num-components", "49",
+            ]
+        )
