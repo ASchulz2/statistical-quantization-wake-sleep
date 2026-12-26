@@ -22,6 +22,7 @@ from statistical_wake_sleep.experiment.reporting import (
     check_finite_values,
     print_component_diagnostics,
     print_epoch_metrics,
+    print_model_specifications,
     print_runtime_summary,
     save_component_digit_table,
     save_history_json,
