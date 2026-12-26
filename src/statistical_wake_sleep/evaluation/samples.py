@@ -968,10 +968,11 @@ def plot_component_mean_decodings(
     image_shape: tuple[int, ...] = (1, 28, 28),
     checkpoint_label: str = "Model",
 ) -> Path:
-    """Decode every Gaussian component mean as a probability image.
+    """Decode every Gaussian component mean for a component-centre diagnostic.
 
-    The figure contains p_theta(x_j = 1 | z = mu_k) for all components.
-    It is a deterministic component-centre diagnostic, not a prior sample.
+    Bernoulli models display their conditional probabilities. The
+    discretized-logistic RGB model displays a quantized sample conditioned
+    on each component mean; neither view is a sample from the full prior.
     """
     import matplotlib
 
@@ -1022,7 +1023,7 @@ def plot_component_mean_decodings(
     finally:
         model.train(was_training)
 
-    num_components = probabilities.shape[0]
+    num_components = image_outputs.shape[0]
     rows = math.ceil(num_components / columns)
 
     figure, axes = plt.subplots(
@@ -1064,9 +1065,14 @@ def plot_component_mean_decodings(
     )
     if signed_rgb:
         mean_description += "; quantized RGB samples"
+    figure_title = (
+        "RGB samples at component means"
+        if signed_rgb
+        else "Decoder probabilities at component means"
+    )
     _finalize_sample_figure(
         figure,
-        f"Decoder probabilities at component means – {checkpoint_label}\n"
+        f"{figure_title} – {checkpoint_label}\n"
         f"{mean_description}"
     )
 
