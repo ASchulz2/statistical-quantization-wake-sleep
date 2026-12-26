@@ -328,15 +328,18 @@ def test_interactive_generation_uses_spatial_pixelcnn_map_visualization(
     tmp_path: Path,
 ) -> None:
     model = WakeSleepModel(
-        num_components=49,
+        num_components=64,
         latent_dim=2,
-        observation_dim=784,
+        observation_dim=3072,
         recognition_architecture="conv",
         decoder_architecture="conv",
         codebook_structure="spatial",
         categorical_prior="pixelcnn",
-        prior_hidden_channels=8,
-        prior_layers=2,
+        prior_hidden_channels=4,
+        prior_layers=1,
+        image_shape=(3, 32, 32),
+        observation_model="discretized_logistic",
+        decoder_num_mixtures=2,
     )
     calls: list[dict[str, object]] = []
 
@@ -367,6 +370,7 @@ def test_interactive_generation_uses_spatial_pixelcnn_map_visualization(
         seed=37,
         standard_deviation_scale=0.5,
         device=torch.device("cpu"),
+        image_shape=(3, 32, 32),
     )
 
     assert len(calls) == 1
@@ -379,6 +383,7 @@ def test_interactive_generation_uses_spatial_pixelcnn_map_visualization(
     assert calls[0]["columns"] == 2
     assert calls[0]["seed"] == 37
     assert calls[0]["standard_deviation_scale"] == 0.5
+    assert calls[0]["image_shape"] == (3, 32, 32)
 
 
 def test_generation_parser_requires_checkpoint_and_configures_prior_diagnostics() -> None:
@@ -456,3 +461,75 @@ def test_load_generation_model_reconstructs_pixelcnn_spatial_checkpoint(
     assert loaded.generative.spatial_prior is not None
     for name, value in original.state_dict().items():
         assert torch.equal(loaded.state_dict()[name], value)
+
+
+
+def test_load_generation_model_reconstructs_native_cifar10_rgb_checkpoint(
+    tmp_path: Path,
+) -> None:
+    original = WakeSleepModel(
+        num_components=64,
+        latent_dim=2,
+        observation_dim=3072,
+        decoder_hidden_dims=(16,),
+        recognition_hidden_dims=(16,),
+        recognition_architecture="conv",
+        decoder_architecture="conv",
+        codebook_structure="spatial",
+        categorical_prior="pixelcnn",
+        prior_hidden_channels=4,
+        prior_layers=1,
+        image_shape=(3, 32, 32),
+        observation_model="discretized_logistic",
+        decoder_num_mixtures=3,
+    )
+    checkpoint_path = tmp_path / "cifar10_rgb_model.pt"
+    experiment_config = {
+        "dataset": "CIFAR10",
+        "num_components": 64,
+        "latent_dim": 2,
+        "observation_dim": 3072,
+        "decoder_hidden_dims": [16],
+        "recognition_hidden_dims": [16],
+        "recognition_architecture": "conv",
+        "decoder_architecture": "conv",
+        "codebook_structure": "spatial",
+        "num_latent_positions": 64,
+        "categorical_prior": "pixelcnn",
+        "prior_hidden_channels": 4,
+        "prior_layers": 1,
+        "image_shape": [3, 32, 32],
+        "observation_model": "discretized_logistic",
+        "decoder_num_mixtures": 3,
+        "batch_size": 2,
+        "seed": 42,
+    }
+    torch.save(
+        {
+            "completed_epochs": 1,
+            "model_state_dict": original.state_dict(),
+            "extra_state": {"experiment_config": experiment_config},
+        },
+        checkpoint_path,
+    )
+
+    loaded, epoch, settings = generation.load_generation_model(
+        checkpoint_path,
+        torch.device("cpu"),
+    )
+
+    assert epoch == 1
+    assert settings.dataset == "CIFAR10"
+    assert settings.image_shape == (3, 32, 32)
+    assert settings.observation_model == "discretized_logistic"
+    assert settings.decoder_num_mixtures == 3
+    assert loaded.observation_model == "discretized_logistic"
+    assert loaded.generative.decoder.num_mixtures == 3
+
+    component_maps, latent_vectors, observations = loaded.sample_prior(1)
+    assert component_maps.shape == (1, 64)
+    assert latent_vectors.shape == (1, 64, 2)
+    assert observations.shape == (1, 3072)
+    assert torch.isfinite(observations).all()
+    assert observations.min().item() >= -1.0
+    assert observations.max().item() <= 1.0
