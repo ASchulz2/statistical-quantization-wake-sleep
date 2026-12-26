@@ -66,7 +66,7 @@ class FixedBinarizationDataset(Dataset):
 
 @dataclass(frozen=True)
 class MNISTConfig:
-    """Configuration for MNIST or Fashion-MNIST data loading."""
+    """Configuration for the supported 28x28 grayscale image datasets."""
 
     data_dir: str | Path = Path("data")
     batch_size: int = 128
@@ -75,11 +75,13 @@ class MNISTConfig:
     num_workers: int = 0
     download: bool = True
     pin_memory: bool | None = None
-    dataset: Literal["MNIST", "FashionMNIST"] = "MNIST"
+    dataset: Literal["MNIST", "FashionMNIST", "CIFAR10"] = "MNIST"
 
     def __post_init__(self) -> None:
-        if self.dataset not in {"MNIST", "FashionMNIST"}:
-            raise ValueError("dataset must be MNIST or FashionMNIST.")
+        if self.dataset not in {"MNIST", "FashionMNIST", "CIFAR10"}:
+            raise ValueError(
+                "dataset must be MNIST, FashionMNIST, or CIFAR10."
+            )
 
         if (
             isinstance(self.batch_size, bool)
@@ -134,20 +136,31 @@ class MNISTDataLoaders:
 def create_mnist_dataloaders(
     config: MNISTConfig | None = None,
 ) -> MNISTDataLoaders:
-    """Create reproducible MNIST or Fashion-MNIST train, validation, and test loaders.
+    """Create reproducible loaders for MNIST, Fashion-MNIST, or CIFAR-10.
 
-    The selected dataset's official training split is divided into training
-    and validation subsets. Training images use dynamic binarization, while
-    validation and test images use fixed, deterministic binarization.
+    CIFAR-10 images are converted from RGB to grayscale and resized to
+    28x28 before tensor conversion. All datasets then use dynamic Bernoulli
+    binarization for training and fixed, deterministic binarization for
+    validation, test, and codebook initialization.
     """
     config = config or MNISTConfig()
     root = str(config.data_dir)
     dataset_class = {
         "MNIST": datasets.MNIST,
         "FashionMNIST": datasets.FashionMNIST,
+        "CIFAR10": datasets.CIFAR10,
     }[config.dataset]
 
-    transform = transforms.ToTensor()
+    if config.dataset == "CIFAR10":
+        transform = transforms.Compose(
+            [
+                transforms.Grayscale(num_output_channels=1),
+                transforms.Resize((28, 28)),
+                transforms.ToTensor(),
+            ]
+        )
+    else:
+        transform = transforms.ToTensor()
 
     full_train_dataset = dataset_class(
         root=root,

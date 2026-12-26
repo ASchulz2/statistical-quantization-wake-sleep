@@ -1,6 +1,7 @@
 
 import pytest
 import torch
+from PIL import Image
 from torch.utils.data import Dataset
 
 import statistical_wake_sleep.data.mnist as mnist
@@ -24,6 +25,23 @@ class TinyMNIST(Dataset):
     def __getitem__(self, index):
         intensity = (index + 1) / (self.length + 1)
         image = torch.full((1, 28, 28), intensity)
+        return image, index
+
+
+class TinyCIFAR10(Dataset):
+    """Small RGB substitute for torchvision.datasets.CIFAR10."""
+
+    def __init__(self, root, train, download, transform):
+        self.length = 10 if train else 4
+        self.transform = transform
+
+    def __len__(self):
+        return self.length
+
+    def __getitem__(self, index):
+        image = Image.new("RGB", (32, 32), color=(128, 64, 32))
+        if self.transform is not None:
+            image = self.transform(image)
         return image, index
 
 
@@ -107,6 +125,39 @@ def test_create_fashion_mnist_dataloaders(monkeypatch, tmp_path):
         )
     )
 
+    assert len(loaders.train.dataset) == 8
+    assert len(loaders.validation.dataset) == 2
+    assert len(loaders.test.dataset) == 4
+
+
+def test_create_cifar10_dataloaders_preprocesses_rgb_images(
+    monkeypatch,
+    tmp_path,
+):
+    monkeypatch.setattr(mnist.datasets, "CIFAR10", TinyCIFAR10)
+
+    loaders = create_mnist_dataloaders(
+        MNISTConfig(
+            dataset="CIFAR10",
+            data_dir=tmp_path,
+            batch_size=3,
+            validation_fraction=0.2,
+            seed=42,
+            download=False,
+            pin_memory=False,
+        )
+    )
+
+    images, labels = next(iter(loaders.train))
+
+    assert images.shape == (3, 1, 28, 28)
+    assert labels.shape == (3,)
+    assert set(torch.unique(images).tolist()).issubset({0.0, 1.0})
+    assert loaders.pixel_means.shape == (784,)
+    torch.testing.assert_close(
+        loaders.pixel_means,
+        loaders.pixel_means[0].expand(784),
+    )
     assert len(loaders.train.dataset) == 8
     assert len(loaders.validation.dataset) == 2
     assert len(loaders.test.dataset) == 4

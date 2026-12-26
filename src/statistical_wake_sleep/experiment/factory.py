@@ -228,6 +228,21 @@ def _build_experiment_config(
     """Build the established checkpoint-compatible experiment metadata."""
     config: dict[str, Any] = {
         "dataset": settings.dataset,
+        "observation_preprocessing": {
+            "MNIST": (
+                "28x28 grayscale; dynamic Bernoulli binarization during "
+                "training and fixed binarization during validation/test."
+            ),
+            "FashionMNIST": (
+                "28x28 grayscale; dynamic Bernoulli binarization during "
+                "training and fixed binarization during validation/test."
+            ),
+            "CIFAR10": (
+                "RGB to grayscale, resize to 28x28, and convert to tensor; "
+                "dynamic Bernoulli binarization during training and fixed "
+                "binarization during validation/test."
+            ),
+        }[settings.dataset],
         "seed": settings.seed,
         "batch_size": settings.batch_size,
         "validation_fraction": settings.validation_fraction,

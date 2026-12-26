@@ -132,7 +132,7 @@ def build_parser() -> argparse.ArgumentParser:
     objective_defaults = options_defaults.objective_config
 
     parser = argparse.ArgumentParser(
-        description="Train the statistical Wake-Sleep MNIST model."
+        description="Train a statistical Wake-Sleep image model."
     )
 
     mode = parser.add_mutually_exclusive_group()
@@ -150,9 +150,12 @@ def build_parser() -> argparse.ArgumentParser:
     # General experiment settings.
     parser.add_argument(
         "--dataset",
-        choices=("MNIST", "FashionMNIST"),
+        choices=("MNIST", "FashionMNIST", "CIFAR10"),
         default=settings_defaults.dataset,
-        help="Dataset used for training: MNIST or FashionMNIST (default: MNIST).",
+        help=(
+            "Dataset used for training: MNIST, FashionMNIST, or CIFAR10. "
+            "CIFAR10 is converted to grayscale and resized to 28x28."
+        ),
     )
     parser.add_argument(
         "--data-dir",
@@ -417,7 +420,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--decoder-architecture",
         choices=("mlp", "conv"),
         default=settings_defaults.decoder_architecture,
-        help="Decoder architecture: MLP or convolutional MNIST decoder.",
+        help="Decoder architecture: MLP or convolutional 28x28 grayscale decoder.",
     )
     parser.add_argument(
         "--recognition-hidden-dims",

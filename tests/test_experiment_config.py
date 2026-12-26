@@ -93,6 +93,11 @@ def test_fashion_mnist_is_a_supported_experiment_dataset():
     assert settings.dataset == "FashionMNIST"
 
 
+def test_cifar10_is_a_supported_experiment_dataset():
+    settings = ExperimentSettings(dataset="CIFAR10")
+    assert settings.dataset == "CIFAR10"
+
+
 def test_invalid_experiment_settings():
     with pytest.raises(ValueError, match="num_components"):
         ExperimentSettings(num_components=0)

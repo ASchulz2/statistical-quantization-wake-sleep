@@ -30,6 +30,28 @@ def test_parse_arguments_accepts_fashion_mnist() -> None:
     assert config.settings.dataset == "FashionMNIST"
 
 
+def test_parse_arguments_accepts_cifar10() -> None:
+    config = cli.parse_arguments(["--dataset", "CIFAR10"])
+    assert config.settings.dataset == "CIFAR10"
+
+
+def test_parse_arguments_accepts_cifar10_spatial_pixelcnn_configuration():
+    config = cli.parse_arguments(
+        [
+            "--dataset", "CIFAR10",
+            "--categorical-prior", "pixelcnn",
+            "--codebook-structure", "spatial",
+            "--num-components", "49",
+            "--recognition-architecture", "conv",
+            "--decoder-architecture", "conv",
+        ]
+    )
+
+    assert config.settings.dataset == "CIFAR10"
+    assert config.settings.codebook_structure == "spatial"
+    assert config.options.categorical_prior == "pixelcnn"
+
+
 def test_parse_arguments_accepts_general_settings() -> None:
     config = cli.parse_arguments(
         [

@@ -44,7 +44,7 @@ SleepComponentSampling = Literal["standard", "stratified"]
 class ExperimentSettings:
     """Fixed architectural and dataset settings for an experiment."""
 
-    dataset: Literal["MNIST", "FashionMNIST"] = "MNIST"
+    dataset: Literal["MNIST", "FashionMNIST", "CIFAR10"] = "MNIST"
     data_dir: Path = Path("data")
     seed: int = 42
     batch_size: int = 128
@@ -114,8 +114,10 @@ class ExperimentSettings:
                     "28 x 28 grayscale observations (D=784)."
                 )
 
-        if self.dataset not in {"MNIST", "FashionMNIST"}:
-            raise ValueError("dataset must be MNIST or FashionMNIST.")
+        if self.dataset not in {"MNIST", "FashionMNIST", "CIFAR10"}:
+            raise ValueError(
+                "dataset must be MNIST, FashionMNIST, or CIFAR10."
+            )
 
         for name in (
             "seed",
