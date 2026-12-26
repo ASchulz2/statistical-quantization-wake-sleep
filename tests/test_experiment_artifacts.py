@@ -374,7 +374,6 @@ def test_generate_artifacts_requires_best_wake_checkpoint(
         generate_experiment_artifacts(run)
 
 
-
 def test_rgb_artifact_dispatch_uses_signed_image_geometry_and_spatial_maps(
     tmp_path,
     monkeypatch,
