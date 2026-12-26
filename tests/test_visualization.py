@@ -56,17 +56,24 @@ def make_history():
     }
 
 
-def make_spatial_history():
+def make_spatial_history(
+    *,
+    num_components=49,
+    num_positions=49,
+    image_shape=None,
+):
     history = make_history()
     history["experiment_config"].update(
         {
             "codebook_structure": "spatial",
             "categorical_prior": "pixelcnn",
+            "num_latent_positions": num_positions,
         }
     )
 
-    num_components = 49
-    num_positions = 49
+    if image_shape is not None:
+        history["experiment_config"]["image_shape"] = image_shape
+
     num_samples = 20
 
     for epoch, record in enumerate(history["epochs"], start=1):
@@ -141,13 +148,13 @@ def make_spatial_history():
             )
             hard_used_by_position.append(1)
             recognition_means_by_position.append(
-                [position / 49.0, -position / 49.0]
+                [position / num_positions, -position / num_positions]
             )
             recognition_component_means_by_position.append(
                 [
                     [
-                        position / 49.0 + component / 100.0,
-                        -position / 49.0 - component / 100.0,
+                        position / num_positions + component / 100.0,
+                        -position / num_positions - component / 100.0,
                     ]
                     for component in range(num_components)
                 ]
@@ -706,3 +713,29 @@ def test_pixelcnn_history_plots_joint_prior_nll_not_uniform_kl(tmp_path):
     assert "categorical_prior_nll" in paths
     assert "generative_categorical_prior_uniform_kl" not in paths
     assert paths["categorical_prior_nll"].is_file()
+
+
+def test_cifar10_spatial_history_creates_8x8_position_diagnostics(tmp_path):
+    history = make_spatial_history(
+        num_components=64,
+        num_positions=64,
+        image_shape=[3, 32, 32],
+    )
+    history_path = tmp_path / "cifar10_spatial_history.json"
+    history_path.write_text(json.dumps(history), encoding="utf-8")
+
+    paths = plot_experiment_history(history_path)
+
+    expected_names = {
+        "spatial_position_component_usage",
+        "spatial_position_information_maps",
+        "spatial_position_information_history",
+        "spatial_recognition_posterior_mean_maps",
+        "spatial_component_conditioned_recognition_means",
+        "spatial_component_conditioned_recognition_variances",
+    }
+    assert expected_names.issubset(paths)
+
+    for name in expected_names:
+        assert paths[name].is_file()
+        assert paths[name].stat().st_size > 0
