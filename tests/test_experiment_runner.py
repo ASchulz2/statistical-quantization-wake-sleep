@@ -56,6 +56,8 @@ class FakeTrainer:
 class FakeModel(nn.Module):
     def __init__(self, num_components: int) -> None:
         super().__init__()
+        # The default global codebook has one latent position.
+        self.num_latent_positions = 1
         self.generative = SimpleNamespace(
             codebook=SimpleNamespace(
                 variances=torch.ones(num_components, 2)
@@ -202,6 +204,7 @@ def test_fresh_run_trains_and_saves_all_best_checkpoints(
     assert result.paths.history.is_file()
 
     output = capsys.readouterr().out
+    assert "Latent positions:    1" in output
     assert "Best validation soft commitment MSE/dim: 0.150000" in output
     assert "Best validation reconstruction NLL (nats/image): 8.000000" in output
     assert "Final validation soft commitment MSE/dim: 0.150000" in output
