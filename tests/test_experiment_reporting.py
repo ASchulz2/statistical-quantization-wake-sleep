@@ -20,6 +20,7 @@ from statistical_wake_sleep.experiment.reporting import (
     check_finite_values,
     print_component_diagnostics,
     print_epoch_metrics,
+    print_runtime_summary,
     save_component_digit_table,
     save_history_json,
 )
@@ -161,6 +162,7 @@ def test_save_history_json_preserves_expected_schema(tmp_path) -> None:
         best_soft_commitment_epoch=1,
         best_validation_reconstruction_nll=8.0,
         best_reconstruction_nll_epoch=1,
+        epoch_runtime_seconds=[12.5],
     )
 
     payload = json.loads(output_path.read_text(encoding="utf-8"))
@@ -201,6 +203,11 @@ def test_save_history_json_preserves_expected_schema(tmp_path) -> None:
     assert payload["best_reconstruction_nll_epoch"] == 1
     assert payload["epochs"][0]["training"]["epoch"] == 1
     assert payload["epochs"][0]["validation"] == validation_history[0]
+    assert payload["epochs"][0]["runtime_seconds"] == 12.5
+    assert payload["runtime_summary"]["total_training_validation_seconds"] == 12.5
+    assert payload["runtime_summary"]["mean_epoch_seconds"] == 12.5
+    assert payload["runtime_summary"]["measured_epochs"] == 1
+    assert payload["runtime_summary"]["unmeasured_epochs"] == 0
     assert not output_path.with_name(output_path.name + ".tmp").exists()
 
 
@@ -262,11 +269,13 @@ def test_print_epoch_metrics_includes_key_sections(capsys) -> None:
     print_epoch_metrics(
         make_training_metrics(),
         make_validation_metrics(),
+        epoch_runtime_seconds=65.25,
     )
 
     output = capsys.readouterr().out
 
     assert "Epoch 1" in output
+    assert "Runtime (training + validation): 00:01:05.25" in output
     assert "Training" in output
     assert "Validation" in output
     assert "Categorical posterior" in output
@@ -277,6 +286,28 @@ def test_print_epoch_metrics_includes_key_sections(capsys) -> None:
     assert "Posterior-mass-weighted variance decomposition" in output
     assert "Between-component C_q" in output
     assert "Marginal posterior total" in output
+
+
+def test_print_runtime_summary_reports_total_mean_and_untimed_epochs(
+    capsys,
+) -> None:
+    print_runtime_summary([60.2, 120.4, None])
+
+    output = capsys.readouterr().out
+
+    assert "Runtime (training + validation)" in output
+    assert "Total measured time:        00:03:00.60" in output
+    assert "Mean epoch time:            00:01:30.30" in output
+    assert "Timed epochs:               2/3" in output
+    assert "Older epochs without timing: 1" in output
+
+
+def test_print_runtime_summary_handles_no_timing_data(capsys) -> None:
+    print_runtime_summary([None, None])
+
+    output = capsys.readouterr().out
+
+    assert "Timing data:                unavailable" in output
 
 
 def test_check_finite_values_rejects_missing_validation_soft_commitment():
