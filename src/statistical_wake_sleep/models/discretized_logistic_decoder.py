@@ -48,7 +48,11 @@ class DiscretizedLogisticMixtureDecoder(nn.Module):
     ) -> None:
         super().__init__()
 
-        if isinstance(latent_dim, bool) or not isinstance(latent_dim, int) or latent_dim <= 0:
+        if (
+            isinstance(latent_dim, bool)
+            or not isinstance(latent_dim, int)
+            or latent_dim <= 0
+        ):
             raise ValueError("latent_dim must be a positive integer.")
         if (
             isinstance(num_mixtures, bool)
@@ -178,16 +182,25 @@ class DiscretizedLogisticMixtureDecoder(nn.Module):
 
     def forward(self, z: torch.Tensor) -> torch.Tensor:
         """Return raw mixture parameters with shape (B, 10*K, H, W)."""
-        if not isinstance(z, torch.Tensor) or z.shape[-1] != self.latent_dim:
+        if (
+            not isinstance(z, torch.Tensor)
+            or z.ndim == 0
+            or z.shape[-1] != self.latent_dim
+        ):
             raise ValueError(f"Expected latent dimension {self.latent_dim}.")
 
         if self.codebook_structure == "spatial":
+            if z.ndim != 3:
+                raise ValueError(
+                    "Spatial latents must have shape "
+                    f"(batch_size, {self.num_latent_positions}, {self.latent_dim})."
+                )
             expected_shape = (
                 z.shape[0],
                 self.num_latent_positions,
                 self.latent_dim,
             )
-            if z.ndim != 3 or z.shape != expected_shape:
+            if z.shape != expected_shape:
                 raise ValueError(
                     "Spatial latents must have shape "
                     f"(batch_size, {self.num_latent_positions}, {self.latent_dim})."
@@ -221,16 +234,18 @@ class DiscretizedLogisticMixtureDecoder(nn.Module):
         """Evaluate the RGB log probability mass, returning shape (B,)."""
         if not isinstance(x, torch.Tensor):
             raise TypeError("Observations must be a tensor.")
+        parameters = self(z)
+        batch_size = parameters.shape[0]
         if x.ndim == 2:
-            expected_shape = (z.shape[0], self.observation_dim)
+            expected_shape = (batch_size, self.observation_dim)
             if x.shape != expected_shape:
                 raise ValueError(
                     f"Expected flattened observation shape {expected_shape}; "
                     f"received {tuple(x.shape)}."
                 )
-            image = x.reshape(z.shape[0], *self.image_shape)
+            image = x.reshape(batch_size, *self.image_shape)
         elif x.ndim == 4:
-            expected_shape = (z.shape[0], *self.image_shape)
+            expected_shape = (batch_size, *self.image_shape)
             if x.shape != expected_shape:
                 raise ValueError(
                     f"Expected image observation shape {expected_shape}; "
@@ -243,7 +258,11 @@ class DiscretizedLogisticMixtureDecoder(nn.Module):
                 "or (batch, channels, height, width)."
             )
 
-        return self.distribution(z).log_prob(image)
+        distribution = DiscretizedLogisticMixture.from_parameter_tensor(
+            parameters,
+            self.num_mixtures,
+        )
+        return distribution.log_prob(image)
 
     def sample(
         self,
@@ -264,9 +283,19 @@ class DiscretizedLogisticMixtureDecoder(nn.Module):
         output_weight_std: float = 1e-3,
     ) -> None:
         """Initialize mixture means to empirical RGB means in [-1, 1]."""
-        if not math.isfinite(epsilon) or not 0.0 < epsilon < 0.5:
+        if (
+            isinstance(epsilon, bool)
+            or not isinstance(epsilon, (int, float))
+            or not math.isfinite(epsilon)
+            or not 0.0 < epsilon < 0.5
+        ):
             raise ValueError("epsilon must be finite and between 0 and 0.5.")
-        if not math.isfinite(output_weight_std) or output_weight_std <= 0.0:
+        if (
+            isinstance(output_weight_std, bool)
+            or not isinstance(output_weight_std, (int, float))
+            or not math.isfinite(output_weight_std)
+            or output_weight_std <= 0.0
+        ):
             raise ValueError("output_weight_std must be finite and positive.")
 
         pixel_means = torch.as_tensor(
@@ -302,7 +331,12 @@ class DiscretizedLogisticMixtureDecoder(nn.Module):
         epsilon: float = 1e-4,
     ) -> None:
         """Initialize only the RGB mixture means, preserving output weights."""
-        if not math.isfinite(epsilon) or not 0.0 < epsilon < 0.5:
+        if (
+            isinstance(epsilon, bool)
+            or not isinstance(epsilon, (int, float))
+            or not math.isfinite(epsilon)
+            or not 0.0 < epsilon < 0.5
+        ):
             raise ValueError("epsilon must be finite and in (0, 0.5).")
         pixel_means = torch.as_tensor(
             pixel_means,
