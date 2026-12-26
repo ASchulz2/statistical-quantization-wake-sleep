@@ -101,6 +101,50 @@ def test_log_prob_is_finite_for_all_quantization_boundaries() -> None:
     assert torch.isfinite(actual).all()
 
 
+
+def test_mixture_likelihood_factorizes_over_pixel_locations() -> None:
+    raw = _raw_parameters(
+        batch_size=1,
+        num_mixtures=3,
+        height=2,
+        width=2,
+    )
+    distribution = DiscretizedLogisticMixture.from_parameter_tensor(
+        raw,
+        num_mixtures=3,
+    )
+    observation = _quantized_rgb(1, 2, 2)
+
+    joint_log_prob = distribution.log_prob(observation)
+    single_pixel_log_probs = []
+    for row in range(2):
+        for column in range(2):
+            pixel_distribution = DiscretizedLogisticMixture(
+                mixture_logits=distribution.mixture_logits[
+                    :, :, row : row + 1, column : column + 1
+                ],
+                means=distribution.means[
+                    :, :, :, row : row + 1, column : column + 1
+                ],
+                log_scales=distribution.log_scales[
+                    :, :, :, row : row + 1, column : column + 1
+                ],
+                coefficients=distribution.coefficients[
+                    :, :, :, row : row + 1, column : column + 1
+                ],
+            )
+            single_pixel_log_probs.append(
+                pixel_distribution.log_prob(
+                    observation[:, :, row : row + 1, column : column + 1]
+                )
+            )
+
+    torch.testing.assert_close(
+        joint_log_prob,
+        torch.stack(single_pixel_log_probs).sum(dim=0),
+    )
+
+
 def test_log_prob_returns_one_joint_log_probability_per_image() -> None:
     distribution = DiscretizedLogisticMixture.from_parameter_tensor(
         _raw_parameters(batch_size=4, height=3, width=6),
