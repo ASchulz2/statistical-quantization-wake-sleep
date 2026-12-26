@@ -372,3 +372,72 @@ def test_generate_artifacts_requires_best_wake_checkpoint(
 
     with pytest.raises(FileNotFoundError, match="Best-Wake checkpoint"):
         generate_experiment_artifacts(run)
+
+
+
+def test_rgb_artifact_dispatch_uses_signed_image_geometry_and_spatial_maps(
+    tmp_path,
+    monkeypatch,
+) -> None:
+    import statistical_wake_sleep.experiment.artifacts as artifacts
+
+    calls: dict[str, dict[str, object]] = {}
+
+    def record_plot(name: str):
+        def plot(_model, *args, **kwargs):
+            calls[name] = {"output_path": Path(args[0]), **kwargs}
+            return Path(args[0])
+        return plot
+
+    monkeypatch.setattr(
+        artifacts,
+        "plot_reconstructions",
+        record_plot("reconstructions"),
+    )
+    monkeypatch.setattr(
+        artifacts,
+        "plot_generations",
+        record_plot("prior_generations"),
+    )
+    monkeypatch.setattr(
+        artifacts,
+        "plot_spatial_prior_map_generations",
+        record_plot("spatial_prior_maps"),
+    )
+
+    model = SimpleNamespace(
+        observation_model="discretized_logistic",
+        codebook_structure="spatial",
+        categorical_prior="pixelcnn",
+        spatial_grid_shape=(8, 8),
+        num_components=64,
+        num_latent_positions=64,
+    )
+    run = SimpleNamespace(
+        components=SimpleNamespace(
+            experiment_config={
+                "seed": 42,
+                "image_shape": [3, 32, 32],
+            },
+            trainer=SimpleNamespace(device=torch.device("cpu")),
+            data=SimpleNamespace(validation=object()),
+        ),
+        paths=SimpleNamespace(plots=tmp_path),
+    )
+
+    wake_paths = artifacts._plot_best_wake_checkpoint(model, run, 1)
+    mi_paths = artifacts._plot_best_mi_checkpoint(model, run, 1)
+
+    assert set(wake_paths) == {
+        "reconstructions",
+        "prior_generations",
+        "spatial_prior_map_generations",
+    }
+    assert set(mi_paths) == {
+        "prior_generations_best_mi",
+        "spatial_prior_map_generations_best_mi",
+    }
+    assert calls["reconstructions"]["image_shape"] == (3, 32, 32)
+    assert calls["prior_generations"]["image_shape"] == (3, 32, 32)
+    assert calls["spatial_prior_maps"]["image_shape"] == (3, 32, 32)
+    assert "spatial_component_mean_decodings" not in wake_paths
