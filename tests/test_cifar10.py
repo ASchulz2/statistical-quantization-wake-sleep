@@ -1,8 +1,8 @@
 from __future__ import annotations
 
-from PIL import Image
 import pytest
 import torch
+from PIL import Image
 from torch.utils.data import Dataset
 
 import statistical_wake_sleep.data.cifar10 as cifar10
