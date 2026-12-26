@@ -968,8 +968,8 @@ def plot_recognition_component_means(
 def _spatial_grid_shape_from_history(
     experiment_config: dict,
     validation: dict,
-) -> tuple[int, int]:
-    """Resolve spatial grid geometry from saved experiment metadata."""
+) -> tuple[int, int] | None:
+    """Resolve spatial grid geometry when position-wise diagnostics exist."""
     configured_grid = experiment_config.get("spatial_grid_shape")
     if configured_grid is not None:
         if (
@@ -1003,11 +1003,22 @@ def _spatial_grid_shape_from_history(
 
     num_positions = experiment_config.get("num_latent_positions")
     if num_positions is None:
-        position_marginals = validation.get(
-            "aggregate_posterior_probs_by_position"
-        )
-        if isinstance(position_marginals, (list, tuple)):
-            num_positions = len(position_marginals)
+        for field in (
+            "aggregate_posterior_probs_by_position",
+            "hard_component_counts_by_position",
+            "recognition_posterior_mean_vectors_by_position",
+            "recognition_component_mean_vectors_by_position",
+        ):
+            position_values = validation.get(field)
+            if isinstance(position_values, (list, tuple)):
+                num_positions = len(position_values)
+                break
+
+    # Legacy histories may label a run as spatial without storing any of
+    # the position-resolved metrics. Their non-spatial history figures remain
+    # valid, and no grid geometry is needed when all spatial plots are skipped.
+    if num_positions is None:
+        return None
 
     if (
         isinstance(num_positions, bool)
@@ -1015,8 +1026,8 @@ def _spatial_grid_shape_from_history(
         or num_positions <= 0
     ):
         raise ValueError(
-            "Spatial history metadata must identify the number of latent "
-            "positions or the convolutional image shape."
+            "Spatial history metadata must identify a positive number of "
+            "latent positions or the convolutional image shape."
         )
 
     grid_side = math.isqrt(num_positions)
