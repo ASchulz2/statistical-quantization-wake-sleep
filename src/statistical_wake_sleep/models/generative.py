@@ -8,6 +8,7 @@ from torch import nn
 
 from .codebook import StatisticalCodebook
 from .decoder import BernoulliDecoder, DecoderArchitecture
+from .image_geometry import ImageShape, resolve_image_shape, spatial_grid_shape
 from .networks import ActivationName, BiasInitName, WeightInitName
 from .pixelcnn_prior import PixelCNNCategoricalPrior
 
@@ -37,13 +38,25 @@ class GenerativeModel(nn.Module):
         categorical_prior: str | None = None,
         prior_hidden_channels: int = 32,
         prior_layers: int = 5,
+        image_shape: ImageShape | None = None,
     ) -> None:
         super().__init__()
 
         if codebook_structure not in {"global", "spatial"}:
             raise ValueError("codebook_structure must be 'global' or 'spatial'.")
-        if codebook_structure == "spatial" and num_components != 49:
-            raise ValueError("The 7 x 7 spatial latent grid requires 49 codebook components.")
+        if codebook_structure == "spatial" and decoder_architecture != "conv":
+            raise ValueError("A spatial codebook requires the convolutional decoder.")
+
+        resolved_image_shape = (
+            resolve_image_shape(image_shape, observation_dim)
+            if decoder_architecture == "conv"
+            else None
+        )
+        grid_shape = (
+            spatial_grid_shape(resolved_image_shape)
+            if resolved_image_shape is not None
+            else None
+        )
 
         resolved_prior = categorical_prior or (
             "learned" if learnable_prior else "uniform"
@@ -55,7 +68,13 @@ class GenerativeModel(nn.Module):
 
         self.codebook_structure = codebook_structure
         self.categorical_prior = resolved_prior
-        self.num_latent_positions = 49 if codebook_structure == "spatial" else 1
+        self.image_shape = resolved_image_shape
+        self.spatial_grid_shape = grid_shape if codebook_structure == "spatial" else None
+        self.num_latent_positions = (
+            grid_shape[0] * grid_shape[1]
+            if codebook_structure == "spatial" and grid_shape is not None
+            else 1
+        )
 
         self.codebook = StatisticalCodebook(
             num_components=num_components,
@@ -69,6 +88,7 @@ class GenerativeModel(nn.Module):
                 num_components=num_components,
                 hidden_channels=prior_hidden_channels,
                 num_layers=prior_layers,
+                grid_shape=grid_shape,
             )
             if resolved_prior == "pixelcnn"
             else None
@@ -88,6 +108,7 @@ class GenerativeModel(nn.Module):
             output_bias_init=decoder_output_bias_init,
             output_bias_value=decoder_output_bias_value,
             negative_slope=decoder_negative_slope,
+            image_shape=resolved_image_shape,
         )
 
         self.num_components = num_components
