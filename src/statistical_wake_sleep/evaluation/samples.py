@@ -157,10 +157,15 @@ def _collect_observations(
 def _image_array(
     observation: Tensor,
     image_shape: tuple[int, int, int],
+    *,
+    signed_rgb: bool = False,
 ):
     import numpy as np
 
     image = observation.detach().cpu().reshape(image_shape).numpy()
+
+    if signed_rgb and image_shape[0] == 3:
+        image = np.clip((image + 1.0) * 0.5, 0.0, 1.0)
 
     if image_shape[0] == 1:
         return image[0]
@@ -168,7 +173,13 @@ def _image_array(
     return np.transpose(image, (1, 2, 0))
 
 
-def _draw_image(axis, observation: Tensor, image_shape: tuple[int, int, int]):
+def _draw_image(
+    axis,
+    observation: Tensor,
+    image_shape: tuple[int, int, int],
+    *,
+    signed_rgb: bool = False,
+):
     if image_shape[0] == 1:
         axis.imshow(
             _image_array(observation, image_shape),
@@ -178,7 +189,11 @@ def _draw_image(axis, observation: Tensor, image_shape: tuple[int, int, int]):
         )
     else:
         axis.imshow(
-            _image_array(observation, image_shape),
+            _image_array(
+                observation,
+                image_shape,
+                signed_rgb=signed_rgb,
+            ),
             vmin=0.0,
             vmax=1.0,
         )
@@ -187,41 +202,62 @@ def _draw_image(axis, observation: Tensor, image_shape: tuple[int, int, int]):
     axis.set_yticks([])
 
 
-def _validate_spatial_pixelcnn_model(model: WakeSleepModel) -> None:
-    """Require the 7 x 7 spatial codebook with its autoregressive prior."""
+def _validate_spatial_pixelcnn_model(
+    model: WakeSleepModel,
+) -> tuple[int, int]:
+    """Return the validated spatial grid shape for a PixelCNN model."""
+    grid_shape = model.spatial_grid_shape
     if (
         model.codebook_structure != "spatial"
         or model.categorical_prior != "pixelcnn"
-        or model.num_components != 49
-        or model.num_latent_positions != 49
+        or not isinstance(grid_shape, tuple)
+        or len(grid_shape) != 2
+        or any(
+            isinstance(size, bool) or not isinstance(size, int) or size <= 0
+            for size in grid_shape
+        )
+        or model.num_components <= 0
+        or model.num_latent_positions != grid_shape[0] * grid_shape[1]
     ):
         raise ValueError(
-            "Spatial prior-map plots require a 7 x 7 spatial codebook "
-            "with the PixelCNN categorical prior."
+            "Spatial prior-map plots require a spatial codebook with the "
+            "PixelCNN categorical prior and consistent grid geometry."
         )
 
+    return grid_shape
 
-def _draw_component_map(axis, component_indices: Tensor) -> None:
-    """Draw a 7 x 7 component map and annotate every spatial assignment."""
-    if component_indices.numel() != 49:
-        raise ValueError("A spatial component map must contain 49 assignments.")
+
+def _draw_component_map(
+    axis,
+    component_indices: Tensor,
+    *,
+    grid_shape: tuple[int, int],
+    num_components: int,
+) -> None:
+    """Draw and annotate a spatial component map of arbitrary grid size."""
+    expected_positions = grid_shape[0] * grid_shape[1]
+    if component_indices.numel() != expected_positions:
+        raise ValueError(
+            f"A {grid_shape[0]} x {grid_shape[1]} component map must contain "
+            f"{expected_positions} assignments."
+        )
 
     component_map = (
         component_indices.detach()
         .to(device="cpu")
-        .reshape(7, 7)
+        .reshape(grid_shape)
         .numpy()
     )
     axis.imshow(
         component_map,
         cmap="turbo",
         vmin=-0.5,
-        vmax=48.5,
+        vmax=num_components - 0.5,
         interpolation="nearest",
     )
 
-    for row in range(7):
-        for column in range(7):
+    for row in range(grid_shape[0]):
+        for column in range(grid_shape[1]):
             axis.text(
                 column,
                 row,
@@ -288,8 +324,8 @@ def plot_reconstructions(
 ) -> Path:
     """Plot validation observations and posterior-sampled reconstructions.
 
-    Reconstruction images display the Bernoulli decoder probabilities
-    p_theta(x_j = 1 | z), rather than additional Bernoulli draws.
+    Bernoulli models display their decoder probabilities. The discretized
+    logistic RGB model displays a quantized RGB sample from p_theta(x | z).
     """
     import matplotlib
 
@@ -312,6 +348,10 @@ def plot_reconstructions(
     generator = torch.Generator(device=target_device)
     generator.manual_seed(seed)
 
+    signed_rgb = model.observation_model == "discretized_logistic"
+    reconstruction_label = (
+        "Posterior RGB samples" if signed_rgb else "Decoder probabilities"
+    )
     was_training = model.training
 
     try:
@@ -330,9 +370,15 @@ def plot_reconstructions(
                 generator=generator,
             )
 
-            reconstruction_probabilities = (
-                model.generative.decoder.distribution(latent_vectors).probs
-            )
+            if signed_rgb:
+                reconstruction_images = model.generative.decoder.sample(
+                    latent_vectors,
+                    generator=generator,
+                )
+            else:
+                reconstruction_images = (
+                    model.generative.decoder.distribution(latent_vectors).probs
+                )
 
     finally:
         model.train(was_training)
@@ -351,11 +397,13 @@ def plot_reconstructions(
             axes[0, index],
             observations[index],
             normalized_shape,
+            signed_rgb=signed_rgb,
         )
         _draw_image(
             axes[1, index],
-            reconstruction_probabilities[index],
+            reconstruction_images[index],
             normalized_shape,
+            signed_rgb=signed_rgb,
         )
 
         axes[0, index].set_title(f"Input {index + 1}", fontsize=7.5, pad=3)
@@ -371,7 +419,7 @@ def plot_reconstructions(
         )
 
     axes[0, 0].set_ylabel("Validation input")
-    axes[1, 0].set_ylabel("Decoder probabilities")
+    axes[1, 0].set_ylabel(reconstruction_label)
 
     _finalize_sample_figure(
         figure,
@@ -416,6 +464,7 @@ def plot_generations(
     generator = torch.Generator(device=target_device)
     generator.manual_seed(seed)
 
+    signed_rgb = model.observation_model == "discretized_logistic"
     was_training = model.training
 
     try:
@@ -447,6 +496,7 @@ def plot_generations(
             axes[row, column],
             observations[index],
             normalized_shape,
+            signed_rgb=signed_rgb,
         )
 
         assignment_label = (
@@ -673,6 +723,7 @@ def plot_component_generations(
         image_shape,
         model.observation_dim,
     )
+    signed_rgb = model.observation_model == "discretized_logistic"
 
     generator = torch.Generator(device=target_device)
     generator.manual_seed(seed)
@@ -730,6 +781,7 @@ def plot_component_generations(
             axes[row, column],
             observations[index],
             normalized_shape,
+            signed_rgb=signed_rgb,
         )
 
         component_label = (
@@ -748,7 +800,9 @@ def plot_component_generations(
         axes[row, column].axis("off")
 
     generation_description = (
-        "Constant 7 x 7 assignment map k_l=k; categorical prior bypassed"
+        f"Constant {model.spatial_grid_shape[0]} x "
+        f"{model.spatial_grid_shape[1]} assignment map k_l=k; "
+        "categorical prior bypassed"
         if model.codebook_structure == "spatial"
         else "Equal sample count per component; categorical prior bypassed"
     )
@@ -995,7 +1049,9 @@ def plot_spatial_component_mean_decodings(
     A complete assignment map k_1,...,k_49 is sampled from the PixelCNN
     prior. Each spatial latent is then fixed to its selected Gaussian mean,
     z_l = mu_{k_l}; no Gaussian noise or Bernoulli observation noise is used.
-    The plot pairs each 7 x 7 component map with p_theta(x | z).
+    The plot pairs each spatial component map with its decoder output.
+    Bernoulli decoders show generated observations and probabilities; the
+    RGB discretized-logistic decoder shows a quantized RGB observation.
     """
     import matplotlib
 
@@ -1003,7 +1059,7 @@ def plot_spatial_component_mean_decodings(
 
     import matplotlib.pyplot as plt
 
-    _validate_spatial_pixelcnn_model(model)
+    grid_shape = _validate_spatial_pixelcnn_model(model)
     _validate_positive_integer(num_maps, "num_maps")
     _validate_positive_integer(columns, "columns")
 
@@ -1027,9 +1083,18 @@ def plot_spatial_component_mean_decodings(
                 generator=generator,
             )
             latent_means = model.generative.codebook.means[component_maps]
-            probabilities = (
-                model.generative.decoder.distribution(latent_means).probs
-            )
+            signed_rgb = model.observation_model == "discretized_logistic"
+            if signed_rgb:
+                image_outputs = model.generative.decoder.sample(
+                    latent_means,
+                    generator=generator,
+                )
+                image_label = "RGB sample at component means"
+            else:
+                image_outputs = (
+                    model.generative.decoder.distribution(latent_means).probs
+                )
+                image_label = "Decoder probabilities at component means"
     finally:
         model.train(was_training)
 
@@ -1044,7 +1109,12 @@ def plot_spatial_component_mean_decodings(
 
     for index in range(actual_count):
         row, column = divmod(index, columns)
-        _draw_component_map(axes[row, column], component_maps[index])
+        _draw_component_map(
+            axes[row, column],
+            component_maps[index],
+            grid_shape=grid_shape,
+            num_components=model.num_components,
+        )
         axes[row, column].set_title(
             f"Prior map {index + 1}",
             fontsize=7.5,
@@ -1052,11 +1122,12 @@ def plot_spatial_component_mean_decodings(
         )
         _draw_image(
             axes[rows + row, column],
-            probabilities[index],
+            image_outputs[index],
             normalized_shape,
+            signed_rgb=signed_rgb,
         )
         axes[rows + row, column].set_title(
-            "Decoder probabilities at component means",
+            image_label,
             fontsize=7.0,
             pad=3,
         )
@@ -1104,7 +1175,7 @@ def plot_spatial_prior_map_generations(
 
     import matplotlib.pyplot as plt
 
-    _validate_spatial_pixelcnn_model(model)
+    grid_shape = _validate_spatial_pixelcnn_model(model)
     _validate_positive_integer(num_images, "num_images")
     _validate_positive_integer(columns, "columns")
     _validate_standard_deviation_scale(standard_deviation_scale)
@@ -1120,6 +1191,7 @@ def plot_spatial_prior_map_generations(
     generator = torch.Generator(device=target_device)
     generator.manual_seed(seed)
 
+    signed_rgb = model.observation_model == "discretized_logistic"
     was_training = model.training
     try:
         model.eval()
@@ -1130,28 +1202,43 @@ def plot_spatial_prior_map_generations(
                 standard_deviation_scale,
                 generator=generator,
             )
-            probabilities = (
-                model.generative.decoder.distribution(latent_vectors).probs
-            )
-            observations = torch.bernoulli(
-                probabilities,
-                generator=generator,
-            )
+            if signed_rgb:
+                observations = model.generative.decoder.sample(
+                    latent_vectors,
+                    generator=generator,
+                )
+                probabilities = None
+            else:
+                probabilities = (
+                    model.generative.decoder.distribution(latent_vectors).probs
+                )
+                observations = torch.bernoulli(
+                    probabilities,
+                    generator=generator,
+                )
     finally:
         model.train(was_training)
 
     actual_count = observations.shape[0]
     rows = math.ceil(actual_count / columns)
+    image_row_count = 1 if signed_rgb else 2
+    total_rows = (1 + image_row_count) * rows
+    figure_height_per_grid_row = 3.8 if signed_rgb else 5.7
     figure, axes = plt.subplots(
-        3 * rows,
+        total_rows,
         columns,
-        figsize=(2.0 * columns, 5.7 * rows),
+        figsize=(2.0 * columns, figure_height_per_grid_row * rows),
         squeeze=False,
     )
 
     for index in range(actual_count):
         row, column = divmod(index, columns)
-        _draw_component_map(axes[row, column], component_maps[index])
+        _draw_component_map(
+            axes[row, column],
+            component_maps[index],
+            grid_shape=grid_shape,
+            num_components=model.num_components,
+        )
         axes[row, column].set_title(
             f"Prior map {index + 1}",
             fontsize=7.5,
@@ -1162,33 +1249,45 @@ def plot_spatial_prior_map_generations(
             axes[rows + row, column],
             observations[index],
             normalized_shape,
+            signed_rgb=signed_rgb,
         )
         axes[rows + row, column].set_title(
-            "Bernoulli observation",
+            (
+                "Discretized-logistic RGB sample"
+                if signed_rgb
+                else "Bernoulli observation"
+            ),
             fontsize=7.5,
             pad=3,
         )
 
-        _draw_image(
-            axes[2 * rows + row, column],
-            probabilities[index],
-            normalized_shape,
-        )
-        axes[2 * rows + row, column].set_title(
-            "Decoder probabilities",
-            fontsize=7.5,
-            pad=3,
-        )
+        if probabilities is not None:
+            _draw_image(
+                axes[2 * rows + row, column],
+                probabilities[index],
+                normalized_shape,
+            )
+            axes[2 * rows + row, column].set_title(
+                "Decoder probabilities",
+                fontsize=7.5,
+                pad=3,
+            )
 
     for index in range(actual_count, rows * columns):
         row, column = divmod(index, columns)
         axes[row, column].axis("off")
         axes[rows + row, column].axis("off")
-        axes[2 * rows + row, column].axis("off")
+        if probabilities is not None:
+            axes[2 * rows + row, column].axis("off")
 
-    axes[0, 0].set_ylabel("PixelCNN maps")
-    axes[rows, 0].set_ylabel("Generated observations")
-    axes[2 * rows, 0].set_ylabel("Conditional means")
+    axes[0, 0].set_ylabel(
+        f"PixelCNN {grid_shape[0]} x {grid_shape[1]} maps"
+    )
+    axes[rows, 0].set_ylabel(
+        "Generated RGB observations" if signed_rgb else "Generated observations"
+    )
+    if probabilities is not None:
+        axes[2 * rows, 0].set_ylabel("Conditional means")
 
     _finalize_sample_figure(
         figure,
