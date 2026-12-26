@@ -3,9 +3,7 @@
 from __future__ import annotations
 
 from math import prod
-from typing import TypeAlias
-
-ImageShape: TypeAlias = tuple[int, int, int]
+type ImageShape = tuple[int, int, int]
 
 
 def resolve_image_shape(
