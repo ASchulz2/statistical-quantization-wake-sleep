@@ -126,6 +126,23 @@ def _plot_spatial_prior_diagnostics(
     ):
         return {}
 
+    if getattr(model, "observation_model", "bernoulli") == "discretized_logistic":
+        return {
+            f"spatial_prior_map_generations{key_suffix}": (
+                plot_spatial_prior_map_generations(
+                    model,
+                    plots_dir
+                    / f"spatial_prior_map_generations_{filename_suffix}.png",
+                    num_images=16,
+                    columns=4,
+                    seed=seed + 8,
+                    device=device,
+                    image_shape=image_shape,
+                    checkpoint_label=checkpoint_label,
+                )
+            ),
+        }
+
     return {
         f"spatial_component_mean_decodings{key_suffix}": (
             plot_spatial_component_mean_decodings(
@@ -168,7 +185,43 @@ def _plot_best_wake_checkpoint(
     plots_dir = run.paths.plots
 
     label = f"Best validation-Wake checkpoint, epoch {epoch:02d}"
-    image_shape = (1, 28, 28)
+    image_shape = tuple(settings.get("image_shape", (1, 28, 28)))
+
+    if getattr(model, "observation_model", "bernoulli") == "discretized_logistic":
+        plot_paths = {
+            "reconstructions": plot_reconstructions(
+                model,
+                run.components.data.validation,
+                plots_dir / f"reconstructions_best_epoch_{epoch:02d}.png",
+                num_images=8,
+                seed=seed + 2,
+                device=device,
+                image_shape=image_shape,
+                checkpoint_label=label,
+            ),
+            "prior_generations": plot_generations(
+                model,
+                plots_dir / f"generations_prior_best_epoch_{epoch:02d}.png",
+                num_images=32,
+                columns=8,
+                seed=seed + 3,
+                device=device,
+                image_shape=image_shape,
+                checkpoint_label=label,
+            ),
+        }
+        plot_paths.update(
+            _plot_spatial_prior_diagnostics(
+                model,
+                plots_dir,
+                seed=seed,
+                device=device,
+                image_shape=image_shape,
+                checkpoint_label=label,
+                filename_suffix=f"best_epoch_{epoch:02d}",
+            )
+        )
+        return plot_paths
 
     plot_paths = {
         "reconstructions": plot_reconstructions(
@@ -278,7 +331,35 @@ def _plot_best_mi_checkpoint(
     plots_dir = run.paths.plots
 
     label = f"Best validation-MI checkpoint, epoch {epoch:02d}"
-    image_shape = (1, 28, 28)
+    image_shape = tuple(settings.get("image_shape", (1, 28, 28)))
+
+    if getattr(model, "observation_model", "bernoulli") == "discretized_logistic":
+        plot_paths = {
+            "prior_generations_best_mi": plot_generations(
+                model,
+                plots_dir
+                / f"generations_prior_best_mi_epoch_{epoch:02d}.png",
+                num_images=32,
+                columns=8,
+                seed=seed + 3,
+                device=device,
+                image_shape=image_shape,
+                checkpoint_label=label,
+            ),
+        }
+        plot_paths.update(
+            _plot_spatial_prior_diagnostics(
+                model,
+                plots_dir,
+                seed=seed,
+                device=device,
+                image_shape=image_shape,
+                checkpoint_label=label,
+                filename_suffix=f"best_mi_epoch_{epoch:02d}",
+                key_suffix="_best_mi",
+            )
+        )
+        return plot_paths
 
     plot_paths = {
         "prior_generations_best_mi": plot_generations(
