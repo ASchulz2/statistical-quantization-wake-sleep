@@ -16,6 +16,8 @@ from statistical_wake_sleep.evaluation import (
     ComponentDigitAssociations,
     ValidationMetrics,
 )
+from statistical_wake_sleep.experiment.config import ExperimentSettings
+from statistical_wake_sleep.models import WakeSleepModel
 from statistical_wake_sleep.experiment.reporting import (
     check_finite_values,
     print_component_diagnostics,
@@ -263,6 +265,50 @@ def test_save_component_digit_table_writes_expected_csv(tmp_path) -> None:
     ]
     assert rows[1] == ["0", "4", "3", "1", "0.75", "0.25"]
     assert rows[2] == ["1", "4", "1", "3", "0.25", "0.75"]
+
+
+def test_print_model_specifications_reports_rgb_pixelcnn_architecture(
+    capsys,
+) -> None:
+    settings = ExperimentSettings(
+        dataset="CIFAR10",
+        prior_hidden_channels=4,
+        prior_layers=1,
+        decoder_num_mixtures=2,
+    )
+    model = WakeSleepModel(
+        num_components=settings.num_components,
+        latent_dim=settings.latent_dim,
+        observation_dim=settings.observation_dim,
+        decoder_hidden_dims=settings.decoder_hidden_dims,
+        recognition_hidden_dims=settings.recognition_hidden_dims,
+        recognition_architecture=settings.recognition_architecture,
+        decoder_architecture=settings.decoder_architecture,
+        codebook_structure=settings.codebook_structure,
+        categorical_prior="pixelcnn",
+        prior_hidden_channels=settings.prior_hidden_channels,
+        prior_layers=settings.prior_layers,
+        image_shape=settings.image_shape,
+        observation_model=settings.observation_model,
+        decoder_num_mixtures=settings.decoder_num_mixtures,
+        recognition_activation=settings.recognition_activation,
+        decoder_activation=settings.decoder_activation,
+    )
+
+    print_model_specifications(model, settings)
+
+    output = capsys.readouterr().out
+
+    assert "Observation: 3 x 32 x 32 (D=3072)" in output
+    assert "Spatial layout: 8 x 8 (64 positions, row-major)" in output
+    assert "Encoder: Conv2d 3->32->64" in output
+    assert "feature map 64 x 8 x 8" in output
+    assert "row-major PixelCNN; 4 hidden channels, 1 masked residual layers" in output
+    assert "discretized mixture of logistics; 2 mixtures/pixel" in output
+    assert "20 output parameter channels" in output
+    assert "Recognition total:" in output
+    assert "Generative total:" in output
+    assert "Model total:" in output
 
 
 def test_print_epoch_metrics_includes_key_sections(capsys) -> None:
