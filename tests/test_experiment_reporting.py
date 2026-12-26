@@ -288,6 +288,18 @@ def test_print_epoch_metrics_includes_key_sections(capsys) -> None:
     assert "Marginal posterior total" in output
 
 
+def test_print_epoch_metrics_uses_rgb_spatial_pixel_count(capsys) -> None:
+    print_epoch_metrics(
+        make_training_metrics(),
+        make_validation_metrics(),
+        num_pixels=1024,
+    )
+
+    output = capsys.readouterr().out
+
+    assert "Reconstruction NLL/pixel: 0.007812" in output
+
+
 def test_print_runtime_summary_reports_total_mean_and_untimed_epochs(
     capsys,
 ) -> None:
