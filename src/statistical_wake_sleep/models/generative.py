@@ -3,14 +3,19 @@
 
 from __future__ import annotations
 
+from typing import Literal
+
 import torch
 from torch import nn
 
 from .codebook import StatisticalCodebook
 from .decoder import BernoulliDecoder, DecoderArchitecture
+from .discretized_logistic_decoder import DiscretizedLogisticMixtureDecoder
 from .image_geometry import ImageShape, resolve_image_shape, spatial_grid_shape
 from .networks import ActivationName, BiasInitName, WeightInitName
 from .pixelcnn_prior import PixelCNNCategoricalPrior
+
+ObservationModel = Literal["bernoulli", "discretized_logistic"]
 
 
 class GenerativeModel(nn.Module):
@@ -39,11 +44,19 @@ class GenerativeModel(nn.Module):
         prior_hidden_channels: int = 32,
         prior_layers: int = 5,
         image_shape: ImageShape | None = None,
+        observation_model: ObservationModel = "bernoulli",
+        decoder_num_mixtures: int = 5,
     ) -> None:
         super().__init__()
 
         if codebook_structure not in {"global", "spatial"}:
             raise ValueError("codebook_structure must be 'global' or 'spatial'.")
+        if observation_model not in {"bernoulli", "discretized_logistic"}:
+            raise ValueError("observation_model must be bernoulli or discretized_logistic.")
+        if observation_model == "discretized_logistic" and decoder_architecture != "conv":
+            raise ValueError(
+                "The discretized logistic observation model requires a convolutional decoder."
+            )
         if codebook_structure == "spatial" and decoder_architecture != "conv":
             raise ValueError("A spatial codebook requires the convolutional decoder.")
 
@@ -105,21 +118,40 @@ class GenerativeModel(nn.Module):
             else None
         )
 
-        self.decoder = BernoulliDecoder(
-            latent_dim=latent_dim,
-            observation_dim=observation_dim,
-            hidden_dims=decoder_hidden_dims,
-            architecture=decoder_architecture,
-            codebook_structure=codebook_structure,
-            activation=decoder_activation,
-            weight_init=decoder_weight_init,
-            bias_init=decoder_bias_init,
-            bias_value=decoder_bias_value,
-            output_weight_init=decoder_output_weight_init,
-            output_bias_init=decoder_output_bias_init,
-            output_bias_value=decoder_output_bias_value,
-            negative_slope=decoder_negative_slope,
-            image_shape=resolved_image_shape,
+        decoder_arguments = {
+            "latent_dim": latent_dim,
+            "observation_dim": observation_dim,
+            "codebook_structure": codebook_structure,
+            "activation": decoder_activation,
+            "weight_init": decoder_weight_init,
+            "bias_init": decoder_bias_init,
+            "bias_value": decoder_bias_value,
+            "output_weight_init": decoder_output_weight_init,
+            "output_bias_init": decoder_output_bias_init,
+            "output_bias_value": decoder_output_bias_value,
+            "negative_slope": decoder_negative_slope,
+        }
+        if observation_model == "bernoulli":
+            self.decoder = BernoulliDecoder(
+                hidden_dims=decoder_hidden_dims,
+                architecture=decoder_architecture,
+                image_shape=resolved_image_shape,
+                **decoder_arguments,
+            )
+        else:
+            if resolved_image_shape is None:
+                raise ValueError(
+                    "The discretized logistic decoder requires an explicit RGB image shape."
+                )
+            self.decoder = DiscretizedLogisticMixtureDecoder(
+                image_shape=resolved_image_shape,
+                num_mixtures=decoder_num_mixtures,
+                **decoder_arguments,
+            )
+
+        self.observation_model = observation_model
+        self.decoder_num_mixtures = (
+            decoder_num_mixtures if observation_model == "discretized_logistic" else None
         )
 
         self.num_components = num_components
