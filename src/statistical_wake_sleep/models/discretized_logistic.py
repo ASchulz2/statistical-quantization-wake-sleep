@@ -233,7 +233,7 @@ class DiscretizedLogisticMixture:
         )
         log_bin_mass = torch.where(
             cdf_delta > 1e-5,
-            torch.log(cdf_delta.clamp_min(1e-12)),
+            torch.log(cdf_delta.clamp_min(torch.finfo(cdf_delta.dtype).tiny)),
             log_pdf_midpoint - self.log_inverse_bin_width,
         )
 
