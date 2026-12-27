@@ -117,6 +117,47 @@ def test_recognition_pixelcnn_and_dmol_support_independent_geometry():
         + moment_terms.moment_matching_variance_mse
     )
     assert torch.isfinite(moment_loss)
+
+    # PixelCNN has a joint map prior rather than a single factorized
+    # component marginal, so the aggregate moment loss uses batch frequencies.
+    indices = moment_terms.diagnostics.component_indices
+    counts = torch.bincount(indices, minlength=model.num_components)
+    empirical_weights = counts.to(
+        dtype=moment_terms.diagnostics.posterior_means.dtype
+    )
+    empirical_weights = empirical_weights / empirical_weights.sum()
+    means = moment_terms.diagnostics.posterior_means
+    variances = moment_terms.diagnostics.posterior_variances
+    safe_counts = counts.clamp_min(1).to(dtype=means.dtype)
+    recovered_means = means.new_zeros(
+        model.num_components, model.latent_dim
+    ).index_add(0, indices, means) / safe_counts.unsqueeze(-1)
+    recovered_second = (variances + means.square())
+    recovered_second = means.new_zeros(
+        model.num_components, model.latent_dim
+    ).index_add(0, indices, recovered_second) / safe_counts.unsqueeze(-1)
+    recovered_variances = recovered_second - recovered_means.square()
+    expected_mean_mse = (
+        empirical_weights
+        * (recovered_means - moment_terms.diagnostics.codebook_means)
+        .square()
+        .sum(dim=-1)
+    ).sum()
+    expected_variance_mse = (
+        empirical_weights
+        * (recovered_variances - moment_terms.diagnostics.codebook_variances)
+        .square()
+        .sum(dim=-1)
+    ).sum()
+    torch.testing.assert_close(
+        moment_terms.moment_matching_mean_mse,
+        expected_mean_mse,
+    )
+    torch.testing.assert_close(
+        moment_terms.moment_matching_variance_mse,
+        expected_variance_mse,
+    )
+
     moment_loss.backward()
     assert model.recognition.mean_head.weight.grad is not None
     assert model.recognition.raw_variance_head.weight.grad is not None
