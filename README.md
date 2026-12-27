@@ -277,10 +277,17 @@ The moment-matching loss is
 \right],
 \]
 where $\mathcal{K}_B$ contains the components represented in the current
-batch. For factorized priors, $\omega_k$ is the prior probability renormalized
-over represented components. For the PixelCNN joint prior, empirical
-component frequencies provide the weights because no single factorized
-component marginal is defined. The outer coefficient $\lambda_{\mathrm{MM}}$
+batch. Let $A$ be the number of generated component assignments ($B$ for a
+global codebook and $B N$ for a spatial codebook). For standard factorized
+prior sampling, the inclusion probability of component $k$ is
+$\rho_k=1-(1-\pi_k)^A$ and the weight is $\omega_k=\pi_k/\rho_k$ for
+represented components and zero otherwise. This inclusion correction
+estimates the full prior-weighted sum without renormalizing the observed
+subset. For stratified sampling, $\omega_k=\pi_k$ when $A\geq M$; when
+$A<M$, the uniform subset design gives $\omega_k=(M/A)\pi_k$ for represented
+components. For the PixelCNN joint prior, empirical component frequencies
+$n_k/A$ provide the weights because no single factorized component marginal
+is defined. The outer coefficient $\lambda_{\mathrm{MM}}$
 is controlled by **--sleep-moment-matching-weight** and defaults to zero;
 $\lambda_v$ is controlled by **--sleep-moment-matching-variance-weight**.
 The penalty differentiates through recognition posterior means and variances,
@@ -798,15 +805,16 @@ aggregate means and variances and the Gaussian codebook parameters:
 \left\|\widehat{v}^{\mathrm{rec}}_k-v_k\right\|_2^2
 \right],
 \]
-where $\mathcal{K}_B$ is the set of components represented in the batch and
-$\omega_k$ are normalized component weights. The
+where $\mathcal{K}_B$ is the set of components represented in the batch.
+For factorized priors, missing-component handling uses their known inclusion
+probabilities: under standard sampling,
+$\omega_k=\pi_k/[1-(1-\pi_k)^A]$; under stratified sampling,
+$\omega_k=\pi_k$ when $A\geq M$ and $\omega_k=(M/A)\pi_k$ when $A<M$.
+These are Horvitz--Thompson weights for the prior-weighted component sum.
+For PixelCNN, empirical frequencies $n_k/A$ are used because its joint
+autoregressive prior has no single factorized component marginal. The
 variance term is scaled by **--sleep-moment-matching-variance-weight**; the
-complete penalty is scaled by **--sleep-moment-matching-weight**. For
-factorized categorical priors, active components are weighted by their prior
-probabilities and renormalized over components present in the batch. For
-PixelCNN, empirical component frequencies are used because the joint
-autoregressive prior does not define a single factorized component marginal.
-Components absent from the batch do not contribute.
+complete penalty is scaled by **--sleep-moment-matching-weight**.
 
 The objective is disabled by default, preserving the previous training
 objective. To enable it, for example:
