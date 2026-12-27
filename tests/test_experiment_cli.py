@@ -19,6 +19,11 @@ def test_parse_arguments_uses_experiment_defaults() -> None:
     assert config.options.wake_codebook_estimator == "sampled"
     assert config.checkpoint_root.name == "checkpoints"
     assert config.options.objective_config.recognition.commitment_mse == 0.0
+    assert config.options.objective_config.sleep.moment_matching == 0.0
+    assert (
+        config.options.objective_config.sleep.moment_matching_variance_weight
+        == 1.0
+    )
     assert (
         config.options.objective_config.generative_regularizers
         == GenerativeRegularizerWeights()
@@ -205,6 +210,8 @@ def test_parse_arguments_accepts_independent_objective_weights():
             "--wake-codebook-nll-weight", "0.0",
             "--sleep-categorical-posterior-nll-weight", "0.25",
             "--sleep-conditional-gaussian-posterior-nll-weight", "3.0",
+            "--sleep-moment-matching-weight", "0.25",
+            "--sleep-moment-matching-variance-weight", "1.5",
             "--mutual-information-weight", "0.4",
             "--conditional-codebook-kl-weight", "0.15",
             "--commitment-mse-weight", "0.2",
@@ -221,6 +228,8 @@ def test_parse_arguments_accepts_independent_objective_weights():
 
     assert objective.sleep.categorical_posterior_nll == 0.25
     assert objective.sleep.conditional_gaussian_posterior_nll == 3.0
+    assert objective.sleep.moment_matching == 0.25
+    assert objective.sleep.moment_matching_variance_weight == 1.5
 
     assert objective.recognition.mutual_information_reward == 0.4
     assert config.options.mutual_information_weight == 0.4
