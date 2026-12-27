@@ -5,6 +5,7 @@ import torch
 from statistical_wake_sleep.config import TrainingConfig
 from statistical_wake_sleep.models import WakeSleepModel
 from statistical_wake_sleep.objectives import (
+    GenerativeRegularizerWeights,
     ObjectiveConfig,
     RecognitionObjectiveWeights,
     SleepLossWeights,
@@ -1169,10 +1170,24 @@ def test_sleep_moment_matching_contributes_to_recognition_objective(
         moment_matching=0.25,
         moment_matching_variance_weight=1.5,
     )
+    objective_config = ObjectiveConfig(
+        sleep=sleep_weights,
+        recognition=RecognitionObjectiveWeights(
+            mutual_information_reward=0.1,
+            categorical_prior_kl=0.05,
+            conditional_codebook_kl=0.04,
+            commitment_mse=0.03,
+            standard_normal_kl=0.02,
+        ),
+        generative_regularizers=GenerativeRegularizerWeights(
+            categorical_prior_uniform_kl=0.08,
+            codebook_standard_normal_kl=0.07,
+        ),
+    )
     trainer = WakeSleepTrainer(
         model,
         TrainingConfig(
-            objective_config=ObjectiveConfig(sleep=sleep_weights),
+            objective_config=objective_config,
             device="cpu",
         ),
     )
@@ -1185,8 +1200,26 @@ def test_sleep_moment_matching_contributes_to_recognition_objective(
         + 0.25 * metrics.sleep_moment_matching_loss
     )
     assert metrics.sleep_loss == pytest.approx(expected_sleep_loss)
-    assert metrics.recognition_objective == pytest.approx(metrics.sleep_loss)
-    assert metrics.generative_objective == pytest.approx(metrics.wake_loss)
+
+    expected_recognition_objective = (
+        metrics.sleep_loss
+        - 0.1 * metrics.mutual_information
+        + 0.05 * metrics.recognition_categorical_prior_kl
+        + 0.04 * metrics.recognition_conditional_codebook_kl
+        + 0.03 * metrics.recognition_soft_commitment_mse_per_dimension
+        + 0.02 * metrics.recognition_standard_normal_kl
+    )
+    expected_generative_objective = (
+        metrics.wake_loss
+        + 0.08 * metrics.generative_categorical_prior_uniform_kl
+        + 0.07 * metrics.generative_codebook_standard_normal_kl
+    )
+    assert metrics.recognition_objective == pytest.approx(
+        expected_recognition_objective
+    )
+    assert metrics.generative_objective == pytest.approx(
+        expected_generative_objective
+    )
     assert metrics.sleep_moment_matching_loss >= 0.0
     assert metrics.sleep_moment_matching_mean_mse >= 0.0
     assert metrics.sleep_moment_matching_variance_mse >= 0.0
