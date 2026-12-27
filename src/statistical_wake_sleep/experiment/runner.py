@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import time
 from dataclasses import asdict, dataclass
+from math import isqrt
 from pathlib import Path
 from typing import Any
 
@@ -75,6 +76,33 @@ def _prepare_checkpoint_directory(
             )
 
 
+
+def _set_spatial_geometry_defaults(config: dict[str, Any]) -> None:
+    """Infer default grid metadata for checkpoints predating explicit grids."""
+    config.setdefault("spatial_grid_size", None)
+    config.setdefault("spatial_grid_shape", None)
+
+    if config.get("codebook_structure", "global") != "spatial":
+        return
+
+    grid_size = config["spatial_grid_size"]
+    if grid_size is None:
+        image_shape = config.get("image_shape")
+        if isinstance(image_shape, (list, tuple)) and len(image_shape) == 3:
+            grid_size = int(image_shape[1]) // 4
+        else:
+            num_positions = int(config.get("num_latent_positions", 1))
+            inferred_size = isqrt(num_positions)
+            if inferred_size * inferred_size == num_positions:
+                grid_size = inferred_size
+            else:
+                grid_size = 8 if config.get("dataset") == "CIFAR10" else 7
+        config["spatial_grid_size"] = grid_size
+
+    if config["spatial_grid_shape"] is None:
+        config["spatial_grid_shape"] = [grid_size, grid_size]
+
+
 def _validate_resume_configuration(
     saved_extra_state: dict[str, Any],
     current_experiment_config: dict[str, Any],
@@ -94,6 +122,7 @@ def _validate_resume_configuration(
     saved_config.setdefault("online_moments_min_effective_mass", 1.0)
     saved_config.setdefault("online_moments_variance_epsilon", 1e-4)
     saved_config.setdefault("mutual_information_weight", 0.0)
+    _set_spatial_geometry_defaults(saved_config)
 
     # Older checkpoints stored the MI weight separately and had no
     # modular objective configuration.
@@ -115,6 +144,7 @@ def _validate_resume_configuration(
     current_config.setdefault("num_latent_positions", 1)
     current_config.setdefault("prior_hidden_channels", 32)
     current_config.setdefault("prior_layers", 5)
+    _set_spatial_geometry_defaults(current_config)
 
     if saved_config != current_config:
         missing = object()

@@ -8,6 +8,7 @@ from dataclasses import asdict
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
 import torch
 from torch import nn
 
@@ -422,3 +423,74 @@ def test_resume_accepts_legacy_flat_objective_configuration():
         legacy_saved_state,
         current_config,
     )
+
+
+
+def test_resume_accepts_legacy_default_spatial_geometry_metadata():
+    from statistical_wake_sleep.experiment.runner import (
+        _validate_resume_configuration,
+    )
+
+    legacy_config = {
+        "dataset": "CIFAR10",
+        "num_components": 64,
+        "codebook_structure": "spatial",
+        "num_latent_positions": 64,
+        "image_shape": [3, 32, 32],
+        "prior_hidden_channels": 32,
+        "prior_layers": 5,
+        "initialization": "random",
+        "wake_codebook_estimator": "sampled",
+        "codebook_update": "gradient",
+        "online_moments_decay": 0.99,
+        "online_moments_min_effective_mass": 1.0,
+        "online_moments_variance_epsilon": 1e-4,
+        "mutual_information_weight": 0.0,
+        "objective_config": asdict(ObjectiveConfig()),
+    }
+    current_config = {
+        **legacy_config,
+        "spatial_grid_size": 8,
+        "spatial_grid_shape": [8, 8],
+    }
+
+    _validate_resume_configuration(
+        {"experiment_config": legacy_config},
+        current_config,
+    )
+
+
+def test_resume_rejects_a_custom_grid_that_differs_from_legacy_default():
+    from statistical_wake_sleep.experiment.runner import (
+        _validate_resume_configuration,
+    )
+
+    legacy_config = {
+        "dataset": "CIFAR10",
+        "num_components": 64,
+        "codebook_structure": "spatial",
+        "num_latent_positions": 64,
+        "image_shape": [3, 32, 32],
+        "prior_hidden_channels": 32,
+        "prior_layers": 5,
+        "initialization": "random",
+        "wake_codebook_estimator": "sampled",
+        "codebook_update": "gradient",
+        "online_moments_decay": 0.99,
+        "online_moments_min_effective_mass": 1.0,
+        "online_moments_variance_epsilon": 1e-4,
+        "mutual_information_weight": 0.0,
+        "objective_config": asdict(ObjectiveConfig()),
+    }
+    custom_config = {
+        **legacy_config,
+        "num_latent_positions": 25,
+        "spatial_grid_size": 5,
+        "spatial_grid_shape": [5, 5],
+    }
+
+    with pytest.raises(ValueError, match="configuration differs"):
+        _validate_resume_configuration(
+            {"experiment_config": legacy_config},
+            custom_config,
+        )
