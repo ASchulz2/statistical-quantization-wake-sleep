@@ -124,7 +124,7 @@ def test_custom_network_initialization_has_distinct_experiment_path():
     gelu_paths = ExperimentPaths.create(options, gelu_settings)
 
     assert leaky_paths.checkpoint_dir != gelu_paths.checkpoint_dir
-    assert "_netcfg_" in leaky_paths.checkpoint_dir.name
+    assert leaky_paths.checkpoint_dir.name.endswith("_netcfg_4bd104edde")
     assert "_netcfg_" in gelu_paths.checkpoint_dir.name
 
 
