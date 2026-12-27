@@ -8,6 +8,8 @@ import torch
 from statistical_wake_sleep.config import TrainingConfig
 from statistical_wake_sleep.models import WakeSleepModel
 from statistical_wake_sleep.objectives import (
+    ObjectiveConfig,
+    SleepLossWeights,
     sleep_objective_terms,
     wake_objective_terms,
 )
@@ -184,6 +186,12 @@ def test_training_step_supports_independent_geometry_and_codebook_updates(
         epochs=1,
         learning_rate=1e-4,
         codebook_update=codebook_update,
+        objective_config=ObjectiveConfig(
+            sleep=SleepLossWeights(
+                moment_matching=0.1,
+                moment_matching_variance_weight=1.0,
+            )
+        ),
         online_moments_reference_batch_size=batch_size * num_positions,
         sleep_diagnostics_reference_batch_size=batch_size * num_positions,
         device="cpu",
@@ -196,6 +204,8 @@ def test_training_step_supports_independent_geometry_and_codebook_updates(
     assert metrics.batch_size == batch_size
     assert math.isfinite(metrics.wake_loss)
     assert math.isfinite(metrics.sleep_loss)
+    assert math.isfinite(metrics.sleep_moment_matching_loss)
+    assert metrics.sleep_moment_matching_loss >= 0.0
     assert model.num_components == 7
     assert model.num_latent_positions == num_positions
 
