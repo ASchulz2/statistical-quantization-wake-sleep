@@ -154,6 +154,7 @@ def print_model_specifications(
         encoder_description = (
             f"  Encoder: Conv2d {channels}->32->64, "
             "kernel 4 x 4, stride 2; "
+            f"{settings.recognition_conv_layers} convolutional layers total; "
             f"activation={settings.recognition_activation}"
         )
         if is_spatial and grid_shape is not None:
@@ -213,13 +214,16 @@ def print_model_specifications(
                 "  Decoder: spatial convolutional RGB decoder; "
                 f"latent map {latent_dim} x {grid_shape[0]} x {grid_shape[1]} "
                 "-> Conv2d projection (64 channels) "
-                "-> ConvTranspose2d (32 channels) "
+                f"-> {settings.decoder_conv_layers} hidden convolutional block(s) "
+                "(first block upsamples to 32 channels; remaining blocks refine "
+                "the 32-channel feature map) "
                 f"-> {parameter_channels} output parameter channels; "
                 f"activation={settings.decoder_activation}"
             )
         else:
             print(
                 "  Decoder: convolutional RGB decoder; "
+                f"{settings.decoder_conv_layers} hidden convolutional block(s); "
                 f"{parameter_channels} output parameter channels"
             )
         print(
@@ -234,13 +238,16 @@ def print_model_specifications(
                 "  Decoder: spatial convolutional Bernoulli decoder; "
                 f"latent map {latent_dim} x {grid_shape[0]} x {grid_shape[1]} "
                 "-> Conv2d projection (64 channels) "
-                "-> ConvTranspose2d (32 channels) "
+                f"-> {settings.decoder_conv_layers} hidden convolutional block(s) "
+                "(first block upsamples to 32 channels; remaining blocks refine "
+                "the 32-channel feature map) "
                 f"-> {channels} output channel(s); "
                 f"activation={settings.decoder_activation}"
             )
         else:
             print(
                 "  Decoder: convolutional Bernoulli decoder; "
+                f"{settings.decoder_conv_layers} hidden convolutional block(s); "
                 f"{channels} output channel(s)"
             )
         print("  Observation likelihood: factorized Bernoulli")
