@@ -148,10 +148,11 @@ def _sleep_moment_matching_terms(
 ) -> tuple[Tensor, Tensor]:
     """Match recovered batch moments to the generator codebook.
 
-    Absent components contribute zero, with their known sampling inclusion
-    probabilities accounted for in factorized-prior weights. A PixelCNN has
-    no factorized component marginal, so empirical assignment frequencies
-    provide the shared-codebook component weights.
+    Absent components contribute zero. Standard factorized sampling uses
+    inclusion probabilities 1 - (1 - pi_k)**A; stratified sampling uses
+    its uniform-subset inclusion probability when A < M. Thus missing
+    components are corrected without renormalizing the observed subset.
+    PixelCNN instead uses empirical assignment frequencies.
     """
     indices = component_indices.reshape(-1)
     counts = torch.bincount(indices, minlength=model.num_components)
