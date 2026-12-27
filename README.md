@@ -10,17 +10,21 @@ If you are new to the repository, begin with the probabilistic model below, then
 
 - [At a glance](#at-a-glance)
 - [Probabilistic model](#probabilistic-model)
+- [Independent spatial-grid and codebook sizes](#independent-spatial-grid-and-codebook-sizes)
 - [Wake–Sleep learning](#wake-sleep-learning)
 - [Implementation](#implementation)
 - [Initialization strategies](#initialization-strategies)
 - [MNIST experiment](#mnist-experiment)
-- [Native RGB CIFAR-10](#native-rgb-cifar-10-experimental)
+- [Reference experiment: stratified Sleep on MNIST](#reference-experiment-stratified-sleep-on-mnist)
 - [Installation](#installation)
 - [Getting started](#getting-started)
 - [Command-line options](#command-line-options)
+- [Native RGB CIFAR-10 (experimental)](#native-rgb-cifar-10-experimental)
+- [Fashion-MNIST PixelCNN comparison](#fashion-mnist-pixelcnn-comparison)
+- [Spatial statistical codebook](#spatial-statistical-codebook)
 - [Checkpoints and outputs](#checkpoints-and-outputs)
 - [Evaluation and diagnostics](#evaluation-and-diagnostics)
-- [Spatial position-resolved diagnostics](#Spatial-position-resolved-diagnostics)
+  - [Spatial position-resolved diagnostics](#spatial-position-resolved-diagnostics)
 - [Project structure](#project-structure)
 - [Tests and code quality](#tests-and-code-quality)
 - [Research scope](#research-scope)
@@ -250,7 +254,7 @@ An optional batch-level penalty also matches the component-wise aggregate moment
 of the recognition conditional Gaussians to the generator codebook. For each
 component represented in a generated Sleep batch, define
 
-\[
+```math
 \widehat{\mu}^{\mathrm{rec}}_k
 =
 \frac{1}{n_k}\sum_{a:k_a=k}m_\phi(x_a,k),
@@ -261,11 +265,11 @@ component represented in a generated Sleep batch, define
 \left(u_\phi(x_a,k)+m_\phi(x_a,k)^2\right)
 -
 \left(\widehat{\mu}^{\mathrm{rec}}_k\right)^2.
-\]
+```
 
 The moment-matching loss is
 
-\[
+```math
 \mathcal{L}_{\mathrm{MM}}
 =
 \sum_{k\in\mathcal{K}_B}\omega_k
@@ -275,7 +279,7 @@ The moment-matching loss is
 \lambda_v
 \left\|\widehat{v}^{\mathrm{rec}}_k-v_k\right\|_2^2
 \right],
-\]
+```
 where $\mathcal{K}_B$ contains the components represented in the current
 batch. Let $A$ be the number of generated component assignments ($B$ for a
 global codebook and $B N$ for a spatial codebook). For standard factorized
@@ -671,7 +675,9 @@ The main options are:
 | --recognition-architecture | mlp | Recognition encoder architecture: mlp or conv; CIFAR10 defaults to conv |
 | --decoder-architecture | mlp | Decoder architecture: mlp or conv; CIFAR10 defaults to conv |
 | --codebook-structure | global (MNIST/Fashion-MNIST); spatial (CIFAR10) | global or spatial latent grid; CIFAR10 uses 8x8/64 components, MNIST/Fashion-MNIST uses 7x7/49 |
-| --prior-hidden-channels | 32 | Hidden channel count of the PixelCNN prior |\n| --num-components | 32 (MNIST/Fashion-MNIST); 64 (CIFAR10) | Number of categorical codebook components |\n| --num-mixtures | 5 | Number of per-pixel logistic mixture components for CIFAR10 |
+| --prior-hidden-channels | 32 | Hidden channel count of the PixelCNN prior |
+| --num-components | 32 (MNIST/Fashion-MNIST); 64 (CIFAR10) | Number of categorical codebook components |
+| --num-mixtures | 5 | Number of per-pixel logistic mixture components for CIFAR10 |
 | --prior-layers | 5 | Number of masked residual convolution layers in the PixelCNN prior |
 | --codebook-warmup-checkpoint | Configured path | Recognition warm-up checkpoint for posterior-codebook initialization |
 | --codebook-shrinkage-strength | 10.0 | Shrinkage pseudo-count for posterior moments |
@@ -699,19 +705,19 @@ Both codebook update strategies can use the full recognition posterior rather
 than a sampled or argmax component assignment. For each observation and
 assignment position, let
 
-\[
+```math
 r_{n\ell k}=q_\phi(k_\ell=k\mid x_n),\qquad
 q_\phi(z_{n\ell}\mid x_n,k)=\mathcal N(m_{n\ell k},\operatorname{diag}(v_{n\ell k})).
-\]
+```
 
 **Posterior-weighted online moments** (`--codebook-update online-moments`)
 accumulate the soft sufficient statistics
 
-\[
+```math
 \sum r_{n\ell k},\qquad
 \sum r_{n\ell k}m_{n\ell k},\qquad
 \sum r_{n\ell k}(v_{n\ell k}+m_{n\ell k}^2),
-\]
+```
 
 using the configured exponential moving average. Their normalized first and
 second moments directly update each Gaussian component. In the spatial model,
@@ -723,14 +729,14 @@ update.
 --wake-codebook-estimator posterior`) minimizes the exact expected Gaussian
 codebook negative log likelihood
 
-\[
+```math
 \mathcal L_\eta
 =
 -\frac{1}{B}\sum_n\sum_\ell\sum_k
 r_{n\ell k}\,
 \mathbb E_{q_\phi(z_{n\ell}\mid x_n,k)}
 \left[\log p_\eta(z_{n\ell}\mid k)\right].
-\]
+```
 
 This expectation is analytic for diagonal Gaussians, so gradients flow through
 the codebook means and variances without sampling the categorical assignment or
@@ -776,7 +782,9 @@ The mathematical definition and component-weighting rules are given in the
 Sleep-phase section above. The loss is disabled by default. To enable it with
 an outer coefficient of 0.1 and equal mean/variance weighting:
 
+```powershell
 ws-train --sleep-moment-matching-weight 0.1 --sleep-moment-matching-variance-weight 1.0 --epochs 50
+```
 
 The history records the raw mean and variance penalties as well as the actual
 generative and recognition optimizer objectives. Console output reports the
@@ -858,8 +866,6 @@ ws-train --initialization stage2-checkpoint --mutual-information-weight 0.5 --wa
 
 The configuration validates incompatible combinations before training starts.
 
-#
-
 ## Native RGB CIFAR-10 (experimental)
 
 The CIFAR-10 pipeline retains the official 32×32 RGB images and their original 8-bit channel values. The default experiment configuration is resolved automatically when selecting `--dataset CIFAR10`:
@@ -920,10 +926,10 @@ to load as `global`.
 The default `learned` and `uniform` categorical priors retain this
 factorized formulation. The optional `pixelcnn` prior instead models the
 joint component map autoregressively in row-major order:
-[
+```math
 p_\psi(\mathbf{k})=
 \prod_{\ell=1}^{49}p_\psi(k_\ell\mid k_{<\ell}).
-]
+```
 A masked type-A convolution and masked type-B residual convolutions ensure
 that each site's logits depend only on preceding component assignments.
 The Gaussian codebook remains shared across positions and is sampled after
@@ -941,10 +947,10 @@ probability averaged per map.
 
 The existing spatial mutual-information reward remains the sum of the
 position-wise marginal informations
-\[
+```math
 \sum_{\ell=1}^{49}
 \left[H(\bar q_\ell(K))-\mathbb E_x H(q_\ell(K\mid x))\right].
-\]
+```
 It is a local information reward and must not be interpreted as the joint map
 mutual information when aggregate assignments are dependent across positions.
 Likewise, the reported posterior-prior divergence is the sum of position-wise
