@@ -21,8 +21,8 @@ if (-not (Test-Path ".\src\statistical_wake_sleep")) {
 $invariantCulture = [System.Globalization.CultureInfo]::InvariantCulture
 $momentWeightText = $SleepMomentMatchingWeight.ToString("G17", $invariantCulture)
 $varianceWeightText = $SleepMomentMatchingVarianceWeight.ToString("G17", $invariantCulture)
-$momentWeightTag = $SleepMomentMatchingWeight.ToString("0.####", $invariantCulture).Replace(".", "p")
-$varianceWeightTag = $SleepMomentMatchingVarianceWeight.ToString("0.####", $invariantCulture).Replace(".", "p")
+$momentWeightTag = $SleepMomentMatchingWeight.ToString("G", $invariantCulture).Replace(".", "p")
+$varianceWeightTag = $SleepMomentMatchingVarianceWeight.ToString("G", $invariantCulture).Replace(".", "p")
 
 $experimentName = "cifar10_rgb_codebook_update_m64_g8_tanh_bs128_seed{0}_ep{1}_sleepmm{2}_var{3}" -f $Seed, $Epochs, $momentWeightTag, $varianceWeightTag
 $experimentRoot = Join-Path ".\runs" $experimentName
