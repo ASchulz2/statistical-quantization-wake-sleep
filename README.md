@@ -252,11 +252,11 @@ Only the recognition parameters $\phi$ are updated in this phase. Generated obse
 
 An optional batch-level penalty also matches the component-wise aggregate moments
 of the recognition conditional Gaussians to the generator codebook. Let
-$a=1,\ldots,A$ index the generated component assignments. For a spatial
-codebook, an assignment is an image-position pair. Write $k_a$ for its
-generated component and $x_a$ for the associated observation, with the
-position-specific recognition head understood. The number of assignments
-belonging to component $k$ is $n_k$.
+$A$ be the number of generated component assignments, indexed by
+$a=1,\ldots,A$. For a spatial codebook, each assignment is an image-position
+pair. Write $k_a$ for its generated component and $x_a$ for the associated
+observation, with the position-specific recognition head understood. For
+each represented component $k$, let $n_k$ be its number of assignments.
 
 $$
 \begin{aligned}
@@ -287,10 +287,10 @@ $$
 \left\|\widehat{v}^{\mathrm{rec}}_k-v_k\right\|_2^2
 \Big].
 \end{aligned}
-$$
+$
+
 where $\mathcal{K}_B$ contains the components represented in the current
-batch. Here $A$ is the total number of generated component assignments:
-$A=B$ for a global codebook and $A=BN$ for a spatial codebook. For standard factorized
+batch. For a global codebook, $A=B$; for a spatial codebook, $A=BN$. For standard factorized
 prior sampling, the inclusion probability of component $k$ is
 $\rho_k=1-(1-\pi_k)^A$ and the weight is $\omega_k=\pi_k/\rho_k$ for
 represented components and zero otherwise. This inclusion correction
@@ -748,8 +748,9 @@ Gaussian component. In the spatial model, the batch and position axes are
 pooled because the Gaussian codebook is shared across positions. No
 categorical sampling or hard assignment is used for this update.
 
-**Posterior-driven gradient descent** (`--codebook-update gradient
---wake-codebook-estimator posterior`) minimizes the exact expected Gaussian
+**Posterior-driven gradient descent** with
+`--codebook-update gradient` and `--wake-codebook-estimator posterior` minimizes
+the exact expected Gaussian
 codebook negative log likelihood
 
 $$
