@@ -92,6 +92,8 @@ class ExperimentSettings:
     prior_layers: int = 5
     observation_model: Literal["bernoulli", "discretized_logistic"] | None = None
     decoder_num_mixtures: int = 5
+    recognition_conv_layers: int = 2
+    decoder_conv_layers: int = 1
 
     def __post_init__(self) -> None:
         if self.dataset not in {"MNIST", "FashionMNIST", "CIFAR10"}:
@@ -136,10 +138,23 @@ class ExperimentSettings:
 
         if self.codebook_structure not in {"global", "spatial"}:
             raise ValueError("codebook_structure must be 'global' or 'spatial'.")
-        for name in ("prior_hidden_channels", "prior_layers"):
+        for name in (
+            "prior_hidden_channels",
+            "prior_layers",
+            "recognition_conv_layers",
+            "decoder_conv_layers",
+        ):
             value = getattr(self, name)
             if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
                 raise ValueError(f"{name} must be a positive integer.")
+        if self.recognition_architecture == "conv" and self.recognition_conv_layers < 2:
+            raise ValueError(
+                "recognition_conv_layers must be at least 2 for a convolutional encoder."
+            )
+        if self.decoder_architecture == "conv" and self.decoder_conv_layers < 1:
+            raise ValueError(
+                "decoder_conv_layers must be at least 1 for a convolutional decoder."
+            )
 
         if self.dataset == "CIFAR10":
             if self.observation_model != "discretized_logistic":
