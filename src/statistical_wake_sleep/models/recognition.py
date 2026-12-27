@@ -41,7 +41,8 @@ class RecognitionModel(nn.Module):
         observation_dim: Dimension of the flattened observation.
         num_components: Number of categorical components M.
         latent_dim: Dimension d of the continuous latent variable.
-        hidden_dims: Hidden dimensions of the shared encoder.
+        hidden_dims: Hidden dimensions of the MLP or dense feature head.
+        conv_layers: Number of convolutional encoder layers when using conv.
         variance_floor: Strictly positive lower bound for variances.
         initial_variance: Initial value of every conditional variance.
     """
