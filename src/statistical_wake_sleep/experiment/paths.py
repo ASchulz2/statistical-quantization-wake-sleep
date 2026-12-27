@@ -20,6 +20,8 @@ _NETWORK_INITIALIZATION_FIELDS = (
     "recognition_head_weight_init",
     "recognition_head_bias_init",
     "recognition_head_bias_value",
+    "recognition_conv_layers",
+    "decoder_conv_layers",
     "decoder_activation",
     "decoder_weight_init",
     "decoder_bias_init",
