@@ -307,6 +307,21 @@ def test_parse_arguments_accepts_decoder_architecture():
     assert config.settings.decoder_architecture == "conv"
 
 
+def test_parse_arguments_accepts_convolutional_depth_settings():
+    config = cli.parse_arguments(
+        [
+            "--dataset", "CIFAR10",
+            "--recognition-conv-layers", "4",
+            "--decoder-conv-layers", "3",
+        ]
+    )
+
+    assert config.settings.recognition_architecture == "conv"
+    assert config.settings.decoder_architecture == "conv"
+    assert config.settings.recognition_conv_layers == 4
+    assert config.settings.decoder_conv_layers == 3
+
+
 def test_parse_arguments_accepts_spatial_codebook_configuration() -> None:
     config = cli.parse_arguments(
         [
