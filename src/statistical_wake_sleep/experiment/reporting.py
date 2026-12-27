@@ -18,6 +18,7 @@ from statistical_wake_sleep.evaluation import (
 )
 from statistical_wake_sleep.experiment.config import ExperimentSettings
 from statistical_wake_sleep.models import WakeSleepModel
+from statistical_wake_sleep.objectives import ObjectiveConfig
 from statistical_wake_sleep.training import EpochMetrics, WakeSleepTrainer
 
 
@@ -314,6 +315,17 @@ def check_finite_values(
     metrics = {
         "Training Wake loss": training_metrics.wake_loss,
         "Training Sleep loss": training_metrics.sleep_loss,
+        "Training generative objective": training_metrics.generative_objective,
+        "Training recognition objective": training_metrics.recognition_objective,
+        "Training Sleep moment-matching loss": (
+            training_metrics.sleep_moment_matching_loss
+        ),
+        "Training Sleep moment-matching mean MSE": (
+            training_metrics.sleep_moment_matching_mean_mse
+        ),
+        "Training Sleep moment-matching variance MSE": (
+            training_metrics.sleep_moment_matching_variance_mse
+        ),
         "Validation Wake loss": validation_metrics.validation_wake_loss,
         "Validation reconstruction NLL": validation_metrics.reconstruction_nll,
         "Validation soft commitment MSE per dimension": (
@@ -346,6 +358,82 @@ def check_finite_values(
             )
 
 
+def print_objective_configuration(
+    objective_config: ObjectiveConfig,
+) -> None:
+    """Print every configured objective weight, including disabled terms."""
+    print("\nOptimization objective configuration")
+    print("  Generative objective / Wake:")
+    print(f"    Decoder NLL:                       {objective_config.wake.decoder_nll:g}")
+    print(
+        "    Categorical prior NLL:             "
+        f"{objective_config.wake.categorical_prior_nll:g}"
+    )
+    print(f"    Gaussian codebook NLL:              {objective_config.wake.codebook_nll:g}")
+    print("  Recognition objective / Sleep:")
+    print(
+        "    Categorical posterior NLL:         "
+        f"{objective_config.sleep.categorical_posterior_nll:g}"
+    )
+    print(
+        "    Conditional Gaussian posterior NLL:"
+        f" {objective_config.sleep.conditional_gaussian_posterior_nll:g}"
+    )
+    print(
+        "    Aggregate moment matching:         "
+        f"{objective_config.sleep.moment_matching:g}"
+    )
+    print(
+        "    Moment variance coefficient:       "
+        f"{objective_config.sleep.moment_matching_variance_weight:g}"
+    )
+    print("  Additional recognition objectives:")
+    print(
+        "    Mutual-information reward:         "
+        f"{objective_config.recognition.mutual_information_reward:g}"
+    )
+    print(
+        "    Categorical prior KL:               "
+        f"{objective_config.recognition.categorical_prior_kl:g}"
+    )
+    print(
+        "    Conditional codebook KL:            "
+        f"{objective_config.recognition.conditional_codebook_kl:g}"
+    )
+    print(
+        "    Soft commitment MSE:                "
+        f"{objective_config.recognition.commitment_mse:g}"
+    )
+    print(
+        "    Standard-normal KL:                 "
+        f"{objective_config.recognition.standard_normal_kl:g}"
+    )
+    print("  Additional generative regularizers:")
+    print(
+        "    Categorical prior-to-uniform KL:    "
+        f"{objective_config.generative_regularizers.categorical_prior_uniform_kl:g}"
+    )
+    print(
+        "    Codebook-to-standard-normal KL:     "
+        f"{objective_config.generative_regularizers.codebook_standard_normal_kl:g}"
+    )
+
+
+def _print_objective_contribution(
+    name: str,
+    raw_value: float,
+    weight: float,
+    *,
+    sign: float = 1.0,
+) -> None:
+    """Print a raw metric, its configured weight, and its signed contribution."""
+    contribution = sign * weight * raw_value
+    print(
+        f"  {name:<39} raw={raw_value:>12.6f}  "
+        f"weight={weight:>8.4g}  contribution={contribution:>12.6f}"
+    )
+
+
 def print_epoch_metrics(
     training_metrics: EpochMetrics,
     validation_metrics: ValidationMetrics,
@@ -354,8 +442,10 @@ def print_epoch_metrics(
     codebook_structure: str = "global",
     epoch_runtime_seconds: float | None = None,
     num_pixels: int = 784,
+    objective_config: ObjectiveConfig | None = None,
 ) -> None:
-    """Print training and validation metrics for one epoch."""
+    """Print training metrics, effective objectives, and validation metrics."""
+    objective_config = objective_config or ObjectiveConfig()
     print(f"\n{'=' * 65}")
     print(f"Epoch {training_metrics.epoch}")
     if (
@@ -380,8 +470,14 @@ def print_epoch_metrics(
         )
 
     print("\nTraining")
-    print(f"  Wake loss:                 {training_metrics.wake_loss:.6f}")
-    print(f"  Sleep loss:                {training_metrics.sleep_loss:.6f}")
+    print(
+        "  Weighted Wake likelihood:  "
+        f"{training_metrics.wake_loss:.6f}"
+    )
+    print(
+        "  Weighted Sleep objective: "
+        f"{training_metrics.sleep_loss:.6f}"
+    )
     information_label = (
         "Sum position-wise MI:      "
         if codebook_structure == "spatial"
@@ -393,6 +489,91 @@ def print_epoch_metrics(
     )
     print(f"  Samples:                   {training_metrics.num_samples}")
     print(f"  Batches:                   {training_metrics.num_batches}")
+
+    print("\nOptimization objectives (sample-weighted epoch means)")
+    print(
+        "  Generative objective:      "
+        f"{training_metrics.generative_objective:.6f}"
+    )
+    print("  Generative contributions:")
+    _print_objective_contribution(
+        "Wake decoder NLL",
+        training_metrics.wake_decoder_nll,
+        objective_config.wake.decoder_nll,
+    )
+    _print_objective_contribution(
+        "Wake categorical prior NLL",
+        training_metrics.wake_categorical_prior_nll,
+        objective_config.wake.categorical_prior_nll,
+    )
+    _print_objective_contribution(
+        "Wake Gaussian codebook NLL",
+        training_metrics.wake_codebook_nll,
+        objective_config.wake.codebook_nll,
+    )
+    _print_objective_contribution(
+        "Categorical prior-to-uniform KL",
+        training_metrics.generative_categorical_prior_uniform_kl,
+        objective_config.generative_regularizers.categorical_prior_uniform_kl,
+    )
+    _print_objective_contribution(
+        "Codebook-to-standard-normal KL",
+        training_metrics.generative_codebook_standard_normal_kl,
+        objective_config.generative_regularizers.codebook_standard_normal_kl,
+    )
+
+    print(
+        "  Recognition objective:    "
+        f"{training_metrics.recognition_objective:.6f}"
+    )
+    print("  Recognition contributions:")
+    _print_objective_contribution(
+        "Sleep categorical posterior NLL",
+        training_metrics.sleep_categorical_posterior_nll,
+        objective_config.sleep.categorical_posterior_nll,
+    )
+    _print_objective_contribution(
+        "Sleep conditional Gaussian NLL",
+        training_metrics.sleep_conditional_gaussian_posterior_nll,
+        objective_config.sleep.conditional_gaussian_posterior_nll,
+    )
+    _print_objective_contribution(
+        "Sleep moment mean MSE",
+        training_metrics.sleep_moment_matching_mean_mse,
+        objective_config.sleep.moment_matching,
+    )
+    _print_objective_contribution(
+        "Sleep moment variance MSE",
+        training_metrics.sleep_moment_matching_variance_mse,
+        objective_config.sleep.moment_matching
+        * objective_config.sleep.moment_matching_variance_weight,
+    )
+    _print_objective_contribution(
+        "Mutual-information reward",
+        training_metrics.mutual_information,
+        objective_config.recognition.mutual_information_reward,
+        sign=-1.0,
+    )
+    _print_objective_contribution(
+        "Categorical posterior-prior KL",
+        training_metrics.recognition_categorical_prior_kl,
+        objective_config.recognition.categorical_prior_kl,
+    )
+    _print_objective_contribution(
+        "Conditional codebook KL",
+        training_metrics.recognition_conditional_codebook_kl,
+        objective_config.recognition.conditional_codebook_kl,
+    )
+    _print_objective_contribution(
+        "Soft commitment MSE",
+        training_metrics.recognition_soft_commitment_mse_per_dimension,
+        objective_config.recognition.commitment_mse,
+    )
+    _print_objective_contribution(
+        "Standard-normal posterior KL",
+        training_metrics.recognition_standard_normal_kl,
+        objective_config.recognition.standard_normal_kl,
+    )
 
     print("\nValidation")
     print(
