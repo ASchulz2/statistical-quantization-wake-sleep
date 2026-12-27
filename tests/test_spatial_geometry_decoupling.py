@@ -105,6 +105,9 @@ def test_recognition_pixelcnn_and_dmol_support_independent_geometry():
     assert torch.isfinite(sleep_terms.total)
     sleep_terms.total.backward()
     assert model.recognition.component_head.weight.grad is not None
+    assert torch.isfinite(
+        model.recognition.component_head.weight.grad
+    ).all()
 
     model.zero_grad(set_to_none=True)
     moment_terms = sleep_objective_terms(
@@ -166,7 +169,6 @@ def test_recognition_pixelcnn_and_dmol_support_independent_geometry():
         parameter.grad is None
         for parameter in model.generative_parameters()
     )
-    assert torch.isfinite(model.recognition.component_head.weight.grad).all()
 
 
 @pytest.mark.parametrize("codebook_update", ["gradient", "online-moments"])
