@@ -207,6 +207,9 @@ def print_model_specifications(
         )
 
     decoder = model.generative.decoder
+    decoder_block_label = (
+        "block" if settings.decoder_conv_layers == 1 else "blocks"
+    )
     if settings.observation_model == "discretized_logistic":
         parameter_channels = 10 * settings.decoder_num_mixtures
         if is_spatial:
@@ -214,7 +217,7 @@ def print_model_specifications(
                 "  Decoder: spatial convolutional RGB decoder; "
                 f"latent map {latent_dim} x {grid_shape[0]} x {grid_shape[1]} "
                 "-> Conv2d projection (64 channels) "
-                f"-> {settings.decoder_conv_layers} hidden convolutional block(s) "
+                f"-> {settings.decoder_conv_layers} hidden convolutional {decoder_block_label} "
                 "(first block upsamples to 32 channels; remaining blocks refine "
                 "the 32-channel feature map) "
                 f"-> {parameter_channels} output parameter channels; "
@@ -223,7 +226,7 @@ def print_model_specifications(
         else:
             print(
                 "  Decoder: convolutional RGB decoder; "
-                f"{settings.decoder_conv_layers} hidden convolutional block(s); "
+                f"{settings.decoder_conv_layers} hidden convolutional {decoder_block_label}; "
                 f"{parameter_channels} output parameter channels"
             )
         print(
@@ -238,7 +241,7 @@ def print_model_specifications(
                 "  Decoder: spatial convolutional Bernoulli decoder; "
                 f"latent map {latent_dim} x {grid_shape[0]} x {grid_shape[1]} "
                 "-> Conv2d projection (64 channels) "
-                f"-> {settings.decoder_conv_layers} hidden convolutional block(s) "
+                f"-> {settings.decoder_conv_layers} hidden convolutional {decoder_block_label} "
                 "(first block upsamples to 32 channels; remaining blocks refine "
                 "the 32-channel feature map) "
                 f"-> {channels} output channel(s); "
@@ -247,7 +250,7 @@ def print_model_specifications(
         else:
             print(
                 "  Decoder: convolutional Bernoulli decoder; "
-                f"{settings.decoder_conv_layers} hidden convolutional block(s); "
+                f"{settings.decoder_conv_layers} hidden convolutional {decoder_block_label}; "
                 f"{channels} output channel(s)"
             )
         print("  Observation likelihood: factorized Bernoulli")
