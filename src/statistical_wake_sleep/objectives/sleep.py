@@ -143,13 +143,15 @@ def _sleep_moment_matching_terms(
     posterior_variances: Tensor,
     codebook_means: Tensor,
     codebook_variances: Tensor,
+    *,
+    component_sampling: SleepComponentSampling,
 ) -> tuple[Tensor, Tensor]:
-    """Match batch-aggregated recovered moments to the generator codebook.
+    """Match recovered batch moments to the generator codebook.
 
-    Only components represented in the current Sleep batch contribute. For
-    factorized priors, their prior probabilities are renormalized over this
-    active set. A PixelCNN has no factorized component marginal, so empirical
-    assignment frequencies are used as component weights instead.
+    Absent components contribute zero, with their known sampling inclusion
+    probabilities accounted for in factorized-prior weights. A PixelCNN has
+    no factorized component marginal, so empirical assignment frequencies
+    provide the shared-codebook component weights.
     """
     indices = component_indices.reshape(-1)
     counts = torch.bincount(indices, minlength=model.num_components)
@@ -182,21 +184,42 @@ def _sleep_moment_matching_terms(
     )
 
     if model.categorical_prior == "pixelcnn":
+        # Pooling across the spatial map estimates the empirical marginal
+        # component frequencies for the shared codebook.
         component_weights = counts.to(dtype=posterior_means.dtype)
+        component_weights = component_weights / component_weights.sum()
     else:
-        component_weights = (
-            model.generative.codebook.prior_probs.detach().to(
-                device=posterior_means.device,
-                dtype=posterior_means.dtype,
-            )
+        prior_probs = model.generative.codebook.prior_probs.detach().to(
+            device=posterior_means.device,
+            dtype=torch.float64,
         )
+        num_assignments = indices.numel()
+        if component_sampling == "stratified":
+            if num_assignments < model.num_components:
+                # The sampler selects a uniform subset without replacement.
+                component_weights = prior_probs * (
+                    model.num_components / num_assignments
+                )
+            else:
+                # Every component is present in the balanced design.
+                component_weights = prior_probs
+        else:
+            # Standard prior sampling includes component k with probability
+            # 1 - (1 - pi_k)**A. Horvitz-Thompson weights recover the
+            # full prior-weighted sum when a component is represented.
+            inclusion_probs = -torch.expm1(
+                num_assignments * torch.log1p(-prior_probs)
+            )
+            component_weights = prior_probs / inclusion_probs.clamp_min(
+                torch.finfo(prior_probs.dtype).tiny
+            )
 
-    component_weights = component_weights * active.to(
-        dtype=component_weights.dtype
-    )
-    component_weights = component_weights / component_weights.sum().clamp_min(
-        torch.finfo(component_weights.dtype).tiny
-    )
+        component_weights = component_weights.to(
+            dtype=posterior_means.dtype
+        )
+        component_weights = component_weights * active.to(
+            dtype=component_weights.dtype
+        )
 
     mean_squared_error = (
         recovered_means - target_means
@@ -337,6 +360,7 @@ def sleep_objective_terms(
             selected_variances,
             codebook_means,
             codebook_variances,
+            component_sampling=component_sampling,
         )
     )
 
