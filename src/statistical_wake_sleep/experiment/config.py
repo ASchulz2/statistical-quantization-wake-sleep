@@ -151,10 +151,6 @@ class ExperimentSettings:
             raise ValueError(
                 "recognition_conv_layers must be at least 2 for a convolutional encoder."
             )
-        if self.decoder_architecture == "conv" and self.decoder_conv_layers < 1:
-            raise ValueError(
-                "decoder_conv_layers must be at least 1 for a convolutional decoder."
-            )
 
         if self.dataset == "CIFAR10":
             if self.observation_model != "discretized_logistic":
