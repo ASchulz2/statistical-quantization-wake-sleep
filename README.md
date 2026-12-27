@@ -276,17 +276,18 @@ $$
 The squares of vector-valued means are interpreted elementwise.
 The moment-matching loss is
 
-```math
+$$
+\begin{aligned}
 \mathcal{L}_{\mathrm{MM}}
-=
-\sum_{k\in\mathcal{K}_B}\omega_k
-\left[
-\left\|\widehat{\mu}^{\mathrm{rec}}_k-\mu_k\right\|_2^2
-+
-\lambda_v
+&= \sum_{k\in\mathcal{K}_B}\omega_k
+\Big[
+\left\|\widehat{\mu}^{\mathrm{rec}}_k-\mu_k\right\|_2^2 \\
+&\qquad\quad
++ \lambda_v
 \left\|\widehat{v}^{\mathrm{rec}}_k-v_k\right\|_2^2
-\right],
-```
+\Big].
+\end{aligned}
+$$
 where $\mathcal{K}_B$ contains the components represented in the current
 batch. Let $A$ be the number of generated component assignments ($B$ for a
 global codebook and $B N$ for a spatial codebook). For standard factorized
@@ -728,7 +729,7 @@ $$
 For a global codebook, the position index $\ell$ is omitted. For a spatial
 codebook, the batch and position indices are both retained.
 
-**Posterior-weighted online moments** (\`--codebook-update online-moments\`)
+**Posterior-weighted online moments** (`--codebook-update online-moments`)
 accumulate the batch sufficient statistics
 
 $$
@@ -746,8 +747,8 @@ Gaussian component. In the spatial model, the batch and position axes are
 pooled because the Gaussian codebook is shared across positions. No
 categorical sampling or hard assignment is used for this update.
 
-**Posterior-driven gradient descent** (\`--codebook-update gradient
---wake-codebook-estimator posterior\`) minimizes the exact expected Gaussian
+**Posterior-driven gradient descent** (`--codebook-update gradient
+--wake-codebook-estimator posterior`) minimizes the exact expected Gaussian
 codebook negative log likelihood
 
 $$
