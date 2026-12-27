@@ -140,6 +140,19 @@ class ExperimentPaths:
             if geometry != legacy_geometry:
                 name += f"_m{settings.num_components}_g{settings.spatial_grid_size}"
 
+        sleep_moment_weight = (
+            options.objective_config.sleep.moment_matching
+        )
+        if sleep_moment_weight > 0.0:
+            moment_weight = f"{sleep_moment_weight:g}".replace(".", "p")
+            variance_weight = (
+                f"{options.objective_config.sleep.moment_matching_variance_weight:g}"
+                .replace(".", "p")
+            )
+            name += f"_sleepmm_{moment_weight}"
+            if options.objective_config.sleep.moment_matching_variance_weight != 1.0:
+                name += f"_var{variance_weight}"
+
         if options.codebook_update == "online-moments":
             decay = f"{options.online_moments_decay:g}".replace(".", "p")
             min_mass = (
