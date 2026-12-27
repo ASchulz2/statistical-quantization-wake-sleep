@@ -143,12 +143,7 @@ The defaults preserve the original convolutional architectures: two recognition 
 For example, to increase convolutional depth for a CIFAR-10 experiment:
 
 ```powershell
-python -m statistical_wake_sleep.experiment \
-    --dataset CIFAR10 \
-    --recognition-conv-layers 4 \
-    --decoder-conv-layers 3 \
-    --prior-layers 5 \
-    --epochs 10
+python -m statistical_wake_sleep.experiment --dataset CIFAR10 --recognition-conv-layers 4 --decoder-conv-layers 3 --prior-layers 5 --mutual-information-weight 0.5 --epochs 10
 ```
 
 The selected depths are stored in experiment metadata and used when reconstructing a model from its checkpoint.
