@@ -72,6 +72,8 @@ class WakeSleepModel(nn.Module):
         image_shape: ImageShape | None = None,
         observation_model: ObservationModel = "bernoulli",
         decoder_num_mixtures: int = 5,
+        recognition_conv_layers: int = 2,
+        decoder_conv_layers: int = 1,
     ) -> None:
         super().__init__()
 
@@ -90,6 +92,7 @@ class WakeSleepModel(nn.Module):
             image_shape=image_shape,
             observation_model=observation_model,
             decoder_num_mixtures=decoder_num_mixtures,
+            decoder_conv_layers=decoder_conv_layers,
             learnable_prior=learnable_prior,
             decoder_activation=decoder_activation,
             decoder_weight_init=decoder_weight_init,
@@ -119,6 +122,7 @@ class WakeSleepModel(nn.Module):
             head_bias_value=recognition_head_bias_value,
             negative_slope=recognition_negative_slope,
             image_shape=image_shape,
+            conv_layers=recognition_conv_layers,
         )
 
         self.num_components = num_components
