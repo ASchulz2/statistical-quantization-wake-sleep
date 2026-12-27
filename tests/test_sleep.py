@@ -210,13 +210,13 @@ def test_sleep_moment_matching_matches_prior_weighted_batch_moments(model):
     safe_counts = counts.clamp_min(1).to(posterior_means.dtype)
 
     recovered_means = posterior_means.new_zeros(
-        model.num_components, model.latent_dim
+        (model.num_components, model.latent_dim)
     ).index_add(0, indices, posterior_means) / safe_counts.unsqueeze(-1)
     recovered_second = (
         posterior_variances + posterior_means.square()
     )
     recovered_second = posterior_means.new_zeros(
-        model.num_components, model.latent_dim
+        (model.num_components, model.latent_dim)
     ).index_add(0, indices, recovered_second) / safe_counts.unsqueeze(-1)
     recovered_variances = recovered_second - recovered_means.square()
 
