@@ -65,6 +65,7 @@ class RecognitionModel(nn.Module):
         negative_slope: float = 0.01,
         codebook_structure: str = "global",
         image_shape: ImageShape | None = None,
+        conv_layers: int = 2,
     ) -> None:
         super().__init__()
 
@@ -82,6 +83,16 @@ class RecognitionModel(nn.Module):
             raise ValueError("latent_dim must be positive.")
         if not hidden_dims or any(dim <= 0 for dim in hidden_dims):
             raise ValueError("hidden_dims must contain positive dimensions.")
+        if (
+            isinstance(conv_layers, bool)
+            or not isinstance(conv_layers, int)
+            or conv_layers <= 0
+        ):
+            raise ValueError("conv_layers must be a positive integer.")
+        if architecture == "conv" and conv_layers < 2:
+            raise ValueError(
+                "A convolutional recognition encoder requires at least two layers."
+            )
         if variance_floor <= 0:
             raise ValueError("variance_floor must be positive.")
         if initial_variance <= variance_floor:
@@ -118,6 +129,7 @@ class RecognitionModel(nn.Module):
         self.feature_dim = hidden_dims[-1]
         self.num_components = num_components
         self.latent_dim = latent_dim
+        self.conv_layers = conv_layers
         self.variance_floor = float(variance_floor)
 
         # Shared observation encoder. The MLP path preserves the original
@@ -180,8 +192,33 @@ class RecognitionModel(nn.Module):
                     activation,
                     negative_slope=negative_slope,
                 ),
-                nn.Flatten(start_dim=1),
             ]
+            for _ in range(conv_layers - 2):
+                convolution = nn.Conv2d(
+                    64,
+                    64,
+                    kernel_size=3,
+                    stride=1,
+                    padding=1,
+                )
+                initialize_conv2d_layer(
+                    convolution,
+                    activation=activation,
+                    weight_init=weight_init,
+                    bias_init=bias_init,
+                    bias_value=bias_value,
+                    negative_slope=negative_slope,
+                )
+                layers.extend(
+                    (
+                        convolution,
+                        create_activation(
+                            activation,
+                            negative_slope=negative_slope,
+                        ),
+                    )
+                )
+            layers.append(nn.Flatten(start_dim=1))
 
             # Two stride-two convolutions map 28x28 images to 7x7 feature maps.
             dimensions = (64 * grid_shape[0] * grid_shape[1], *hidden_dims)
@@ -227,12 +264,38 @@ class RecognitionModel(nn.Module):
                     bias_value=bias_value,
                     negative_slope=negative_slope,
                 )
-            self.encoder = nn.Sequential(
+            layers = [
                 convolutional_layers[0],
                 create_activation(activation, negative_slope=negative_slope),
                 convolutional_layers[1],
                 create_activation(activation, negative_slope=negative_slope),
-            )
+            ]
+            for _ in range(conv_layers - 2):
+                convolution = nn.Conv2d(
+                    64,
+                    64,
+                    kernel_size=3,
+                    stride=1,
+                    padding=1,
+                )
+                initialize_conv2d_layer(
+                    convolution,
+                    activation=activation,
+                    weight_init=weight_init,
+                    bias_init=bias_init,
+                    bias_value=bias_value,
+                    negative_slope=negative_slope,
+                )
+                layers.extend(
+                    (
+                        convolution,
+                        create_activation(
+                            activation,
+                            negative_slope=negative_slope,
+                        ),
+                    )
+                )
+            self.encoder = nn.Sequential(*layers)
 
         feature_dim = self.feature_dim
 
