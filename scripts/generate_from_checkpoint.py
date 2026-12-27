@@ -515,11 +515,21 @@ def main(argv: list[str] | None = None) -> None:
         f"positions={model.num_latent_positions}, "
         f"codebook={settings.codebook_structure}"
     )
+    recognition_depth = (
+        f"conv_layers={settings.recognition_conv_layers}"
+        if settings.recognition_architecture == "conv"
+        else f"hidden_layers={len(settings.recognition_hidden_dims)}"
+    )
+    decoder_depth = (
+        f"conv_layers={settings.decoder_conv_layers}"
+        if settings.decoder_architecture == "conv"
+        else f"hidden_layers={len(settings.decoder_hidden_dims)}"
+    )
     print(
         "Recognition network: "
         f"{settings.recognition_architecture}, "
         f"hidden={settings.recognition_hidden_dims}, "
-        f"conv_layers={settings.recognition_conv_layers}, "
+        f"{recognition_depth}, "
         f"activation={settings.recognition_activation}, "
         f"weight_init={settings.recognition_weight_init}, "
         f"bias_init={settings.recognition_bias_init}, "
@@ -530,7 +540,7 @@ def main(argv: list[str] | None = None) -> None:
         "Generative decoder: "
         f"{settings.decoder_architecture}, "
         f"hidden={settings.decoder_hidden_dims}, "
-        f"conv_layers={settings.decoder_conv_layers}, "
+        f"{decoder_depth}, "
         f"activation={settings.decoder_activation}, "
         f"weight_init={settings.decoder_weight_init}, "
         f"bias_init={settings.decoder_bias_init}, "
