@@ -144,6 +144,23 @@ def test_network_configuration_path_is_deterministic():
     assert first.checkpoint_dir == second.checkpoint_dir
 
 
+def test_convolutional_depth_changes_experiment_path():
+    options = ExperimentOptions()
+    defaults = ExperimentSettings(dataset="CIFAR10")
+    deeper = ExperimentSettings(
+        dataset="CIFAR10",
+        recognition_conv_layers=4,
+        decoder_conv_layers=3,
+    )
+
+    default_path = ExperimentPaths.create(options, defaults)
+    deeper_path = ExperimentPaths.create(options, deeper)
+
+    assert default_path.checkpoint_dir != deeper_path.checkpoint_dir
+    assert "_netcfg_" not in default_path.checkpoint_dir.name
+    assert "_netcfg_" in deeper_path.checkpoint_dir.name
+
+
 def test_default_network_configuration_has_no_path_suffix():
     paths = ExperimentPaths.create(
         ExperimentOptions(),
