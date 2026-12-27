@@ -10,17 +10,21 @@ If you are new to the repository, begin with the probabilistic model below, then
 
 - [At a glance](#at-a-glance)
 - [Probabilistic model](#probabilistic-model)
-- [Wake–Sleep learning](#wake-sleep-learning)
+- [Independent spatial-grid and codebook sizes](#independent-spatial-grid-and-codebook-sizes)
+- [Wake–Sleep learning](#wakesleep-learning)
 - [Implementation](#implementation)
 - [Initialization strategies](#initialization-strategies)
 - [MNIST experiment](#mnist-experiment)
-- [Native RGB CIFAR-10](#native-rgb-cifar-10-experimental)
+- [Reference experiment: stratified Sleep on MNIST](#reference-experiment-stratified-sleep-on-mnist)
 - [Installation](#installation)
 - [Getting started](#getting-started)
 - [Command-line options](#command-line-options)
+- [Native RGB CIFAR-10 (experimental)](#native-rgb-cifar-10-experimental)
+- [Fashion-MNIST PixelCNN comparison](#fashion-mnist-pixelcnn-comparison)
+- [Spatial statistical codebook](#spatial-statistical-codebook)
 - [Checkpoints and outputs](#checkpoints-and-outputs)
 - [Evaluation and diagnostics](#evaluation-and-diagnostics)
-- [Spatial position-resolved diagnostics](#Spatial-position-resolved-diagnostics)
+  - [Spatial position-resolved diagnostics](#spatial-position-resolved-diagnostics)
 - [Project structure](#project-structure)
 - [Tests and code quality](#tests-and-code-quality)
 - [Research scope](#research-scope)
@@ -247,38 +251,46 @@ Only the recognition parameters $\phi$ are updated in this phase. Generated obse
 ### Aggregate moment matching
 
 An optional batch-level penalty also matches the component-wise aggregate moments
-of the recognition conditional Gaussians to the generator codebook. For each
-component represented in a generated Sleep batch, define
+of the recognition conditional Gaussians to the generator codebook. Let
+$A$ be the number of generated component assignments, indexed by
+$a=1,\ldots,A$. For a spatial codebook, each assignment is an image-position
+pair. Write $k_a$ for its generated component and $x_a$ for the associated
+observation, with the position-specific recognition head understood. For
+each represented component $k$, let $n_k$ be its number of assignments.
 
-\[
+$$
+\begin{aligned}
+n_k
+&= \sum_{a=1}^{A}\mathbf{1}\{k_a=k\}, \\
 \widehat{\mu}^{\mathrm{rec}}_k
-=
-\frac{1}{n_k}\sum_{a:k_a=k}m_\phi(x_a,k),
-\qquad
+&= \frac{1}{n_k}
+   \sum_{a=1}^{A}\mathbf{1}\{k_a=k\}m_\phi(x_a,k), \\
 \widehat{v}^{\mathrm{rec}}_k
-=
-\frac{1}{n_k}\sum_{a:k_a=k}
-\left(u_\phi(x_a,k)+m_\phi(x_a,k)^2\right)
--
-\left(\widehat{\mu}^{\mathrm{rec}}_k\right)^2.
-\]
+&= \frac{1}{n_k}
+   \sum_{a=1}^{A}\mathbf{1}\{k_a=k\}
+   \left(u_\phi(x_a,k)+m_\phi(x_a,k)^2\right)
+   -\left(\widehat{\mu}^{\mathrm{rec}}_k\right)^2.
+\end{aligned}
+$$
 
+The squares of vector-valued means are interpreted elementwise.
 The moment-matching loss is
 
-\[
+$$
+\begin{aligned}
 \mathcal{L}_{\mathrm{MM}}
-=
-\sum_{k\in\mathcal{K}_B}\omega_k
-\left[
-\left\|\widehat{\mu}^{\mathrm{rec}}_k-\mu_k\right\|_2^2
-+
-\lambda_v
+&= \sum_{k\in\mathcal{K}_B}\omega_k
+\Big[
+\left\|\widehat{\mu}^{\mathrm{rec}}_k-\mu_k\right\|_2^2 \\
+&\qquad\quad
++ \lambda_v
 \left\|\widehat{v}^{\mathrm{rec}}_k-v_k\right\|_2^2
-\right],
-\]
+\Big].
+\end{aligned}
+$$
+
 where $\mathcal{K}_B$ contains the components represented in the current
-batch. Let $A$ be the number of generated component assignments ($B$ for a
-global codebook and $B N$ for a spatial codebook). For standard factorized
+batch. For a global codebook, $A=B$; for a spatial codebook, $A=BN$. For standard factorized
 prior sampling, the inclusion probability of component $k$ is
 $\rho_k=1-(1-\pi_k)^A$ and the weight is $\omega_k=\pi_k/\rho_k$ for
 represented components and zero otherwise. This inclusion correction
@@ -338,7 +350,7 @@ Three modes are implemented for the Gaussian codebook contribution to the Wake o
 - **Analytic:** integrates the Gaussian codebook log density over the recognition posterior, conditional on its categorical responsibilities and component-conditioned Gaussian parameters.
 - **Disabled:** omits the Gaussian codebook log density from the Wake objective. The categorical prior and decoder likelihood remain part of the objective.
 
-For a batch of size \(B\), define
+For a batch of size $B$, define
 
 ```math
 r_{nk}=q_\phi(k\mid x_n),
@@ -671,7 +683,9 @@ The main options are:
 | --recognition-architecture | mlp | Recognition encoder architecture: mlp or conv; CIFAR10 defaults to conv |
 | --decoder-architecture | mlp | Decoder architecture: mlp or conv; CIFAR10 defaults to conv |
 | --codebook-structure | global (MNIST/Fashion-MNIST); spatial (CIFAR10) | global or spatial latent grid; CIFAR10 uses 8x8/64 components, MNIST/Fashion-MNIST uses 7x7/49 |
-| --prior-hidden-channels | 32 | Hidden channel count of the PixelCNN prior |\n| --num-components | 32 (MNIST/Fashion-MNIST); 64 (CIFAR10) | Number of categorical codebook components |\n| --num-mixtures | 5 | Number of per-pixel logistic mixture components for CIFAR10 |
+| --prior-hidden-channels | 32 | Hidden channel count of the PixelCNN prior |
+| --num-components | 32 (MNIST/Fashion-MNIST); 64 (CIFAR10) | Number of categorical codebook components |
+| --num-mixtures | 5 | Number of per-pixel logistic mixture components for CIFAR10 |
 | --prior-layers | 5 | Number of masked residual convolution layers in the PixelCNN prior |
 | --codebook-warmup-checkpoint | Configured path | Recognition warm-up checkpoint for posterior-codebook initialization |
 | --codebook-shrinkage-strength | 10.0 | Shrinkage pseudo-count for posterior moments |
@@ -696,41 +710,61 @@ ws-train --initialization random --codebook-update gradient --wake-codebook-esti
 ### Posterior-driven codebook updates
 
 Both codebook update strategies can use the full recognition posterior rather
-than a sampled or argmax component assignment. For each observation and
-assignment position, let
+than a sampled or argmax component assignment. For observation $x_n$ and
+assignment position $\ell$, define the categorical responsibility and
+conditional Gaussian posterior by
 
-\[
-r_{n\ell k}=q_\phi(k_\ell=k\mid x_n),\qquad
-q_\phi(z_{n\ell}\mid x_n,k)=\mathcal N(m_{n\ell k},\operatorname{diag}(v_{n\ell k})).
-\]
+$$
+\begin{aligned}
+r_{n\ell k}
+&= q_\phi(k_\ell=k\mid x_n), \\
+q_\phi(z_{n\ell}\mid x_n,k)
+&= \mathcal{N}\!\left(
+m_{n\ell k},
+\operatorname{diag}(v_{n\ell k})
+\right).
+\end{aligned}
+$$
+
+For a global codebook, omit the position index $\ell$ and the corresponding
+sum over positions. For a spatial codebook, retain both batch and position
+indices and sum over all image-position assignments.
 
 **Posterior-weighted online moments** (`--codebook-update online-moments`)
-accumulate the soft sufficient statistics
+accumulate the batch sufficient statistics
 
-\[
-\sum r_{n\ell k},\qquad
-\sum r_{n\ell k}m_{n\ell k},\qquad
-\sum r_{n\ell k}(v_{n\ell k}+m_{n\ell k}^2),
-\]
+$$
+\begin{aligned}
+S_k^{(0)} &= \sum_{n,\ell} r_{n\ell k}, \\
+S_k^{(1)} &= \sum_{n,\ell} r_{n\ell k}m_{n\ell k}, \\
+S_k^{(2)} &= \sum_{n,\ell}
+r_{n\ell k}\left(v_{n\ell k}+m_{n\ell k}^2\right).
+\end{aligned}
+$$
 
-using the configured exponential moving average. Their normalized first and
-second moments directly update each Gaussian component. In the spatial model,
-the batch and position axes are pooled because the Gaussian codebook is shared
-across positions. No categorical sampling or hard assignment is used for this
-update.
+The configured exponential moving average is applied to these sufficient
+statistics. Their normalized first and second moments directly update each
+Gaussian component. In the spatial model, the batch and position axes are
+pooled because the Gaussian codebook is shared across positions. No
+categorical sampling or hard assignment is used for this update.
 
-**Posterior-driven gradient descent** (`--codebook-update gradient
---wake-codebook-estimator posterior`) minimizes the exact expected Gaussian
+**Posterior-driven gradient descent** with
+`--codebook-update gradient` and `--wake-codebook-estimator posterior` minimizes
+the exact expected Gaussian
 codebook negative log likelihood
 
-\[
-\mathcal L_\eta
-=
--\frac{1}{B}\sum_n\sum_\ell\sum_k
-r_{n\ell k}\,
-\mathbb E_{q_\phi(z_{n\ell}\mid x_n,k)}
-\left[\log p_\eta(z_{n\ell}\mid k)\right].
-\]
+$$
+\begin{aligned}
+\mathcal{L}_\eta
+&= -\frac{1}{B}
+   \sum_n\sum_\ell\sum_k
+   r_{n\ell k}\,
+   \mathbb{E}_{q_\phi(z_{n\ell}\mid x_n,k)}
+   \left[
+   \log p_\eta(z_{n\ell}\mid k)
+   \right].
+\end{aligned}
+$$
 
 This expectation is analytic for diagonal Gaussians, so gradients flow through
 the codebook means and variances without sampling the categorical assignment or
@@ -776,7 +810,9 @@ The mathematical definition and component-weighting rules are given in the
 Sleep-phase section above. The loss is disabled by default. To enable it with
 an outer coefficient of 0.1 and equal mean/variance weighting:
 
+```powershell
 ws-train --sleep-moment-matching-weight 0.1 --sleep-moment-matching-variance-weight 1.0 --epochs 50
+```
 
 The history records the raw mean and variance penalties as well as the actual
 generative and recognition optimizer objectives. Console output reports the
@@ -858,8 +894,6 @@ ws-train --initialization stage2-checkpoint --mutual-information-weight 0.5 --wa
 
 The configuration validates incompatible combinations before training starts.
 
-#
-
 ## Native RGB CIFAR-10 (experimental)
 
 The CIFAR-10 pipeline retains the official 32×32 RGB images and their original 8-bit channel values. The default experiment configuration is resolved automatically when selecting `--dataset CIFAR10`:
@@ -920,10 +954,10 @@ to load as `global`.
 The default `learned` and `uniform` categorical priors retain this
 factorized formulation. The optional `pixelcnn` prior instead models the
 joint component map autoregressively in row-major order:
-[
+```math
 p_\psi(\mathbf{k})=
 \prod_{\ell=1}^{49}p_\psi(k_\ell\mid k_{<\ell}).
-]
+```
 A masked type-A convolution and masked type-B residual convolutions ensure
 that each site's logits depend only on preceding component assignments.
 The Gaussian codebook remains shared across positions and is sampled after
@@ -941,10 +975,10 @@ probability averaged per map.
 
 The existing spatial mutual-information reward remains the sum of the
 position-wise marginal informations
-\[
+```math
 \sum_{\ell=1}^{49}
 \left[H(\bar q_\ell(K))-\mathbb E_x H(q_\ell(K\mid x))\right].
-\]
+```
 It is a local information reward and must not be interpreted as the joint map
 mutual information when aggregate assignments are dependent across positions.
 Likewise, the reported posterior-prior divergence is the sum of position-wise
