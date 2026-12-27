@@ -289,8 +289,8 @@ $$
 \end{aligned}
 $$
 where $\mathcal{K}_B$ contains the components represented in the current
-batch. Let $A$ be the number of generated component assignments ($B$ for a
-global codebook and $B N$ for a spatial codebook). For standard factorized
+batch. Here $A$ is the total number of generated component assignments:
+$A=B$ for a global codebook and $A=BN$ for a spatial codebook. For standard factorized
 prior sampling, the inclusion probability of component $k$ is
 $\rho_k=1-(1-\pi_k)^A$ and the weight is $\omega_k=\pi_k/\rho_k$ for
 represented components and zero otherwise. This inclusion correction
@@ -726,8 +726,9 @@ m_{n\ell k},
 \end{aligned}
 $$
 
-For a global codebook, the position index $\ell$ is omitted. For a spatial
-codebook, the batch and position indices are both retained.
+For a global codebook, omit the position index $\ell$ and the corresponding
+sum over positions. For a spatial codebook, retain both batch and position
+indices and sum over all image-position assignments.
 
 **Posterior-weighted online moments** (`--codebook-update online-moments`)
 accumulate the batch sufficient statistics
