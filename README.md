@@ -770,54 +770,11 @@ count. If `B < M`, a uniformly selected subset of distinct components is
 sampled and the Horvitz-Thompson weight `M * p_pi(k)` is used. Both estimators
 target the same prior-weighted Sleep objective as ordinary sampling.
 
-### Aggregate Sleep moment matching
+### Enabling aggregate Sleep moment matching
 
-The ordinary Sleep objective trains the recognition model to recover each
-generated component assignment and latent sample. An optional auxiliary term
-also matches the aggregate conditional posterior moments for each component
-represented in the current Sleep batch. For component $k$, the generated
-assignments provide the batch moments
-
-\[
-\widehat{\mu}^{\mathrm{rec}}_k
-=
-\frac{1}{n_k}\sum_{a:k_a=k}m_\phi(x_a,k),
-\qquad
-\widehat{v}^{\mathrm{rec}}_k
-=
-\frac{1}{n_k}\sum_{a:k_a=k}
-\left(u_\phi(x_a,k)+m_\phi(x_a,k)^2\right)
--
-\left(\widehat{\mu}^{\mathrm{rec}}_k\right)^2.
-\]
-
-The auxiliary penalty is the component-weighted squared error between these
-aggregate means and variances and the Gaussian codebook parameters:
-
-\[
-\mathcal{L}_{\mathrm{MM}}
-=
-\sum_{k\in\mathcal{K}_B}\omega_k
-\left[
-\left\|\widehat{\mu}^{\mathrm{rec}}_k-\mu_k\right\|_2^2
-+
-\lambda_v
-\left\|\widehat{v}^{\mathrm{rec}}_k-v_k\right\|_2^2
-\right],
-\]
-where $\mathcal{K}_B$ is the set of components represented in the batch.
-For factorized priors, missing-component handling uses their known inclusion
-probabilities: under standard sampling,
-$\omega_k=\pi_k/[1-(1-\pi_k)^A]$; under stratified sampling,
-$\omega_k=\pi_k$ when $A\geq M$ and $\omega_k=(M/A)\pi_k$ when $A<M$.
-These are Horvitz--Thompson weights for the prior-weighted component sum.
-For PixelCNN, empirical frequencies $n_k/A$ are used because its joint
-autoregressive prior has no single factorized component marginal. The
-variance term is scaled by **--sleep-moment-matching-variance-weight**; the
-complete penalty is scaled by **--sleep-moment-matching-weight**.
-
-The objective is disabled by default, preserving the previous training
-objective. To enable it, for example:
+The mathematical definition and component-weighting rules are given in the
+Sleep-phase section above. The loss is disabled by default. To enable it with
+an outer coefficient of 0.1 and equal mean/variance weighting:
 
 ws-train --sleep-moment-matching-weight 0.1 --sleep-moment-matching-variance-weight 1.0 --epochs 50
 
