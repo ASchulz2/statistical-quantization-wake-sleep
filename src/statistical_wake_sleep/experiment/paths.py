@@ -46,6 +46,10 @@ def _network_configuration_suffix(settings: ExperimentSettings) -> str:
     configuration = {
         field: getattr(settings, field)
         for field in _NETWORK_CONFIGURATION_FIELDS
+        if (
+            field not in {"recognition_conv_layers", "decoder_conv_layers"}
+            or getattr(settings, field) != getattr(defaults, field)
+        )
     }
 
     # Include architecture dimensions once a non-default network configuration is used.
