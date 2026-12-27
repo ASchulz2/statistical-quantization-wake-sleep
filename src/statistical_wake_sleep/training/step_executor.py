@@ -327,6 +327,11 @@ class TrainingStepExecutor:
             codebook_variances=sleep_terms.diagnostics.codebook_variances,
         )
 
+        sleep_moment_matching_loss = (
+            sleep_terms.moment_matching_mean_mse
+            + sleep_weights.moment_matching_variance_weight
+            * sleep_terms.moment_matching_variance_mse
+        )
         sleep_loss = (
             self._weighted_term(
                 sleep_terms.categorical_posterior_nll,
@@ -335,6 +340,10 @@ class TrainingStepExecutor:
             + self._weighted_term(
                 sleep_terms.conditional_gaussian_posterior_nll,
                 sleep_weights.conditional_gaussian_posterior_nll,
+            )
+            + self._weighted_term(
+                sleep_moment_matching_loss,
+                sleep_weights.moment_matching,
             )
         )
 
@@ -414,6 +423,17 @@ class TrainingStepExecutor:
         return StepMetrics(
             wake_loss=float(wake_loss.detach().item()),
             sleep_loss=float(sleep_loss.detach().item()),
+            generative_objective=float(generative_loss.detach().item()),
+            recognition_objective=float(recognition_loss.detach().item()),
+            sleep_moment_matching_loss=float(
+                sleep_moment_matching_loss.detach().item()
+            ),
+            sleep_moment_matching_mean_mse=float(
+                sleep_terms.moment_matching_mean_mse.detach().item()
+            ),
+            sleep_moment_matching_variance_mse=float(
+                sleep_terms.moment_matching_variance_mse.detach().item()
+            ),
             mutual_information=float(mutual_information.detach().item()),
             batch_size=batch_size,
             wake_decoder_nll=float(wake_terms.decoder_nll.detach().item()),
