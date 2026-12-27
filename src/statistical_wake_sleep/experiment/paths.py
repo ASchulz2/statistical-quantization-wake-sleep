@@ -11,7 +11,7 @@ from statistical_wake_sleep.experiment.config import (
     ExperimentSettings,
 )
 
-_NETWORK_INITIALIZATION_FIELDS = (
+_NETWORK_CONFIGURATION_FIELDS = (
     "recognition_activation",
     "recognition_weight_init",
     "recognition_bias_init",
@@ -34,18 +34,18 @@ _NETWORK_INITIALIZATION_FIELDS = (
 
 
 def _network_configuration_suffix(settings: ExperimentSettings) -> str:
-    """Return a stable suffix for non-default network initialization."""
+    """Return a stable suffix for non-default network configuration."""
     defaults = ExperimentSettings()
 
     if all(
         getattr(settings, field) == getattr(defaults, field)
-        for field in _NETWORK_INITIALIZATION_FIELDS
+        for field in _NETWORK_CONFIGURATION_FIELDS
     ):
         return ""
 
     configuration = {
         field: getattr(settings, field)
-        for field in _NETWORK_INITIALIZATION_FIELDS
+        for field in _NETWORK_CONFIGURATION_FIELDS
     }
 
     # Include architecture dimensions once a custom initialization is used.
