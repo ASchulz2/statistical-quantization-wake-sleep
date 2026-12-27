@@ -28,7 +28,8 @@ class DiscretizedLogisticMixtureDecoder(nn.Module):
     The decoder returns raw parameter maps with 10 * num_mixtures channels.
     Its public observation interface uses flattened channel-first images;
     the distribution itself receives (batch, 3, height, width) tensors in
-    the interval [-1, 1].
+    the interval [-1, 1]. The ``conv_layers`` argument controls the hidden
+    convolutional blocks between the latent projection and the output layer.
     """
 
     def __init__(
