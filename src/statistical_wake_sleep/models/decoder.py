@@ -25,7 +25,12 @@ DECODER_ARCHITECTURES = ("mlp", "conv")
 
 
 class BernoulliDecoder(nn.Module):
-    """Decoder defining p_theta(x | z) with flattened Bernoulli observations."""
+    """Decoder defining p_theta(x | z) with flattened Bernoulli observations.
+
+    For convolutional architectures, ``conv_layers`` counts hidden
+    convolutional blocks between the latent projection and the output layer.
+    The first block upsamples the feature map; additional blocks refine it.
+    """
 
     def __init__(
         self,
