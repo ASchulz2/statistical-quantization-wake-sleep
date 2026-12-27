@@ -133,11 +133,11 @@ def test_recognition_pixelcnn_and_dmol_support_independent_geometry():
     variances = moment_terms.diagnostics.posterior_variances
     safe_counts = counts.clamp_min(1).to(dtype=means.dtype)
     recovered_means = means.new_zeros(
-        model.num_components, model.latent_dim
+        (model.num_components, model.latent_dim)
     ).index_add(0, indices, means) / safe_counts.unsqueeze(-1)
     recovered_second = (variances + means.square())
     recovered_second = means.new_zeros(
-        model.num_components, model.latent_dim
+        (model.num_components, model.latent_dim)
     ).index_add(0, indices, recovered_second) / safe_counts.unsqueeze(-1)
     recovered_variances = recovered_second - recovered_means.square()
     expected_mean_mse = (
