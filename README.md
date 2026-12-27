@@ -244,6 +244,49 @@ The recognition model is trained to recover the latent variables used to generat
 
 Only the recognition parameters $\phi$ are updated in this phase. Generated observations and latent variables are treated as fixed targets.
 
+### Aggregate moment matching
+
+An optional batch-level penalty also matches the component-wise aggregate moments
+of the recognition conditional Gaussians to the generator codebook. For each
+component represented in a generated Sleep batch, define
+
+\[
+\widehat{\mu}^{\mathrm{rec}}_k
+=
+\frac{1}{n_k}\sum_{a:k_a=k}m_\phi(x_a,k),
+\qquad
+\widehat{v}^{\mathrm{rec}}_k
+=
+\frac{1}{n_k}\sum_{a:k_a=k}
+\left(u_\phi(x_a,k)+m_\phi(x_a,k)^2\right)
+-
+\left(\widehat{\mu}^{\mathrm{rec}}_k\right)^2.
+\]
+
+The moment-matching loss is
+
+\[
+\mathcal{L}_{\mathrm{MM}}
+=
+\sum_{k\in\mathcal{K}_B}\omega_k
+\left[
+\left\|\widehat{\mu}^{\mathrm{rec}}_k-\mu_k\right\|_2^2
++
+\lambda_v
+\left\|\widehat{v}^{\mathrm{rec}}_k-v_k\right\|_2^2
+\right],
+\]
+where $\mathcal{K}_B$ contains the components represented in the current
+batch. For factorized priors, $\omega_k$ is the prior probability renormalized
+over represented components. For the PixelCNN joint prior, empirical
+component frequencies provide the weights because no single factorized
+component marginal is defined. The outer coefficient $\lambda_{\mathrm{MM}}$
+is controlled by **--sleep-moment-matching-weight** and defaults to zero;
+$\lambda_v$ is controlled by **--sleep-moment-matching-variance-weight**.
+The penalty differentiates through recognition posterior means and variances,
+while the generated samples, assignments, and codebook targets are treated
+as fixed.
+
 ### Mutual-information regularization
 
 An optional term encourages categorical assignments to retain information about observations. The recognition objective becomes
@@ -252,6 +295,8 @@ An optional term encourages categorical assignments to retain information about 
 \mathcal{L}_{\mathrm{recognition}}
 =
 \mathcal{L}_{\mathrm{S}}
++
+\lambda_{\mathrm{MM}}\mathcal{L}_{\mathrm{MM}}
 -
 \beta I_q(X;K),
 ```
@@ -1024,7 +1069,7 @@ Sleep diagnostics are recorded in the same epoch history:
 - **EMA log-variance RMSE:** root-mean-square difference between their log variances.
 - **EMA recovered within/between variance:** decomposition of recognition-recovered variance into average conditional posterior variance and variation between posterior means.
 
-The Sleep EMA is diagnostic-only. It does not update the generative codebook and does not add a regularization term to the Sleep objective. Its sufficient statistics are stored in resumable checkpoints.
+The Sleep EMA itself is diagnostic-only: its detached statistics do not enter the optimization objective or update the generative codebook. The optional aggregate moment-matching term described above is a separate differentiable recognition loss. The EMA sufficient statistics are stored in resumable checkpoints.
 
 The validation Wake loss is not a marginal log likelihood. The reconstruction NLL is evaluated using posterior latent samples and should not be interpreted as an exact marginal data likelihood.
 
