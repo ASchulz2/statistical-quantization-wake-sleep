@@ -287,7 +287,8 @@ $$
 \left\|\widehat{v}^{\mathrm{rec}}_k-v_k\right\|_2^2
 \Big].
 \end{aligned}
-$
+$$
+
 
 where $\mathcal{K}_B$ contains the components represented in the current
 batch. For a global codebook, $A=B$; for a spatial codebook, $A=BN$. For standard factorized
