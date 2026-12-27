@@ -27,6 +27,12 @@ from statistical_wake_sleep.experiment.reporting import (
     save_history_json,
 )
 from statistical_wake_sleep.models import WakeSleepModel
+from statistical_wake_sleep.objectives import (
+    ObjectiveConfig,
+    RecognitionObjectiveWeights,
+    SleepLossWeights,
+    WakeLossWeights,
+)
 from statistical_wake_sleep.training import EpochMetrics
 
 
@@ -498,3 +504,72 @@ def test_save_component_digit_table_supports_class_labels(tmp_path) -> None:
         "class_0_count",
         "class_1_count",
     ]
+
+
+def test_print_epoch_metrics_reports_used_objectives_and_weighted_terms(
+    capsys,
+) -> None:
+    objective_config = ObjectiveConfig(
+        wake=WakeLossWeights(
+            decoder_nll=2.0,
+            categorical_prior_nll=0.5,
+            codebook_nll=0.25,
+        ),
+        sleep=SleepLossWeights(
+            categorical_posterior_nll=1.5,
+            conditional_gaussian_posterior_nll=0.75,
+            moment_matching=0.2,
+            moment_matching_variance_weight=3.0,
+        ),
+        recognition=RecognitionObjectiveWeights(
+            mutual_information_reward=0.4,
+            categorical_prior_kl=0.1,
+        ),
+    )
+    training_metrics = replace(
+        make_training_metrics(),
+        generative_objective=12.0,
+        recognition_objective=8.0,
+        wake_decoder_nll=1.0,
+        wake_categorical_prior_nll=2.0,
+        wake_codebook_nll=4.0,
+        sleep_categorical_posterior_nll=2.0,
+        sleep_conditional_gaussian_posterior_nll=4.0,
+        sleep_moment_matching_mean_mse=3.0,
+        sleep_moment_matching_variance_mse=5.0,
+        mutual_information=0.5,
+        recognition_categorical_prior_kl=0.75,
+    )
+
+    print_epoch_metrics(
+        training_metrics,
+        make_validation_metrics(),
+        objective_config=objective_config,
+    )
+    output = capsys.readouterr().out
+
+    assert "Generative objective:      12.000000" in output
+    assert "Recognition objective:    8.000000" in output
+    assert "Sleep moment mean MSE" in output
+    assert "raw=    3.000000" in output
+    assert "contribution=    0.600000" in output
+    assert "Mutual-information reward" in output
+    assert "contribution=   -0.200000" in output
+
+
+def test_print_objective_configuration_includes_all_sleep_weights(capsys):
+    from statistical_wake_sleep.experiment.reporting import (
+        print_objective_configuration,
+    )
+
+    objective_config = ObjectiveConfig(
+        sleep=SleepLossWeights(
+            moment_matching=0.15,
+            moment_matching_variance_weight=2.5,
+        )
+    )
+    print_objective_configuration(objective_config)
+    output = capsys.readouterr().out
+
+    assert "Aggregate moment matching:         0.15" in output
+    assert "Moment variance coefficient:       2.5" in output
