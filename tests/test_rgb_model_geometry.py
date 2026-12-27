@@ -43,6 +43,31 @@ def test_rgb_spatial_recognition_uses_an_eight_by_eight_feature_map():
     assert torch.isfinite(model.encoder[0].weight.grad).all()
 
 
+def test_rgb_spatial_recognition_supports_additional_convolutional_layers():
+    model = RecognitionModel(
+        observation_dim=3 * 32 * 32,
+        num_components=64,
+        latent_dim=2,
+        architecture="conv",
+        codebook_structure="spatial",
+        image_shape=(3, 32, 32),
+        conv_layers=4,
+    )
+
+    logits, means, variances = model(torch.rand(2, 3 * 32 * 32))
+    encoder_convolutions = [
+        layer for layer in model.encoder if isinstance(layer, nn.Conv2d)
+    ]
+
+    assert len(encoder_convolutions) == 4
+    assert [layer.out_channels for layer in encoder_convolutions] == [
+        32, 64, 64, 64
+    ]
+    assert logits.shape == (2, 64, 64)
+    assert means.shape == (2, 64, 64, 2)
+    assert variances.shape == (2, 64, 64, 2)
+
+
 def test_rgb_convolutional_decoder_maps_64_latents_to_flattened_rgb():
     decoder = BernoulliDecoder(
         latent_dim=3,
@@ -79,6 +104,7 @@ def test_discretized_logistic_decoder_uses_rgb_parameter_maps_and_log_prob():
         image_shape=(3, 32, 32),
         num_mixtures=4,
         codebook_structure="spatial",
+        conv_layers=3,
     )
     latent_vectors = torch.randn(2, 64, 3, requires_grad=True)
     observations = torch.rand(2, 3 * 32 * 32) * 2.0 - 1.0
@@ -91,6 +117,13 @@ def test_discretized_logistic_decoder_uses_rgb_parameter_maps_and_log_prob():
     )
 
     assert parameters.shape == (2, 40, 32, 32)
+    decoder_convolutions = [
+        layer
+        for layer in decoder.network
+        if isinstance(layer, (nn.Conv2d, nn.ConvTranspose2d))
+    ]
+    assert decoder.conv_layers == 3
+    assert len(decoder_convolutions) == 4
     assert log_prob.shape == (2,)
     assert torch.isfinite(log_prob).all()
     assert samples.shape == (2, 3 * 32 * 32)
