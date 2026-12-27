@@ -46,6 +46,7 @@ class GenerativeModel(nn.Module):
         image_shape: ImageShape | None = None,
         observation_model: ObservationModel = "bernoulli",
         decoder_num_mixtures: int = 5,
+        decoder_conv_layers: int = 1,
     ) -> None:
         super().__init__()
 
@@ -136,6 +137,7 @@ class GenerativeModel(nn.Module):
             "output_bias_init": decoder_output_bias_init,
             "output_bias_value": decoder_output_bias_value,
             "negative_slope": decoder_negative_slope,
+            "conv_layers": decoder_conv_layers,
         }
         if observation_model == "bernoulli":
             self.decoder = BernoulliDecoder(
