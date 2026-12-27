@@ -297,6 +297,8 @@ def test_factory_wires_objective_config(monkeypatch):
         "sleep": {
             "categorical_posterior_nll": 0.25,
             "conditional_gaussian_posterior_nll": 3.0,
+            "moment_matching": 0.0,
+            "moment_matching_variance_weight": 1.0,
         },
         "recognition": {
             "mutual_information_reward": 0.4,
