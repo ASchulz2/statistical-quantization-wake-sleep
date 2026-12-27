@@ -79,6 +79,8 @@ def _create_model(
         categorical_prior=categorical_prior,
         prior_hidden_channels=settings.prior_hidden_channels,
         prior_layers=settings.prior_layers,
+        recognition_conv_layers=settings.recognition_conv_layers,
+        decoder_conv_layers=settings.decoder_conv_layers,
         image_shape=settings.image_shape,
         observation_model=settings.observation_model,
         decoder_num_mixtures=settings.decoder_num_mixtures,
@@ -517,6 +519,7 @@ def main(argv: list[str] | None = None) -> None:
         "Recognition network: "
         f"{settings.recognition_architecture}, "
         f"hidden={settings.recognition_hidden_dims}, "
+        f"conv_layers={settings.recognition_conv_layers}, "
         f"activation={settings.recognition_activation}, "
         f"weight_init={settings.recognition_weight_init}, "
         f"bias_init={settings.recognition_bias_init}, "
@@ -527,6 +530,7 @@ def main(argv: list[str] | None = None) -> None:
         "Generative decoder: "
         f"{settings.decoder_architecture}, "
         f"hidden={settings.decoder_hidden_dims}, "
+        f"conv_layers={settings.decoder_conv_layers}, "
         f"activation={settings.decoder_activation}, "
         f"weight_init={settings.decoder_weight_init}, "
         f"bias_init={settings.decoder_bias_init}, "
