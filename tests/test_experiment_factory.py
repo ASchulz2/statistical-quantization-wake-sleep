@@ -373,12 +373,42 @@ def test_factory_forwards_network_settings_and_records_metadata(monkeypatch):
     metadata = components.experiment_config
 
     assert metadata["recognition_activation"] == "leaky_relu"
+    assert metadata["recognition_conv_layers"] == settings.recognition_conv_layers
+    assert metadata["decoder_conv_layers"] == settings.decoder_conv_layers
     assert metadata["recognition_weight_init"] == "kaiming_normal"
     assert metadata["recognition_head_bias_value"] == 0.15
     assert metadata["decoder_activation"] == "gelu"
     assert metadata["decoder_weight_init"] == "xavier_normal"
     assert metadata["decoder_output_weight_init"] == "orthogonal"
     assert metadata["decoder_output_bias_value"] == 0.15
+
+
+def test_factory_forwards_configurable_convolutional_depth():
+    settings = ExperimentSettings(
+        dataset="CIFAR10",
+        recognition_conv_layers=4,
+        decoder_conv_layers=3,
+        prior_hidden_channels=4,
+        prior_layers=1,
+    )
+    model = factory._create_model(
+        settings,
+        ExperimentOptions(categorical_prior="pixelcnn"),
+    )
+
+    recognition_convolutions = [
+        layer for layer in model.recognition.encoder if isinstance(layer, nn.Conv2d)
+    ]
+    decoder_convolutions = [
+        layer
+        for layer in model.generative.decoder.network
+        if isinstance(layer, (nn.Conv2d, nn.ConvTranspose2d))
+    ]
+
+    assert len(recognition_convolutions) == 4
+    assert model.recognition.conv_layers == 4
+    assert model.generative.decoder.conv_layers == 3
+    assert len(decoder_convolutions) == 4
 
 
 def test_factory_wires_convolutional_recognition_architecture(monkeypatch):
