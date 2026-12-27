@@ -740,7 +740,21 @@ assignments provide the batch moments
 \]
 
 The auxiliary penalty is the component-weighted squared error between these
-aggregate means and variances and the Gaussian codebook parameters. The
+aggregate means and variances and the Gaussian codebook parameters:
+
+\[
+\mathcal{L}_{\mathrm{MM}}
+=
+\sum_{k\in\mathcal{K}_B}\omega_k
+\left[
+\left\|\widehat{\mu}^{\mathrm{rec}}_k-\mu_k\right\|_2^2
++
+\lambda_v
+\left\|\widehat{v}^{\mathrm{rec}}_k-v_k\right\|_2^2
+\right],
+\]
+where $\mathcal{K}_B$ is the set of components represented in the batch and
+$\omega_k$ are normalized component weights. The
 variance term is scaled by **--sleep-moment-matching-variance-weight**; the
 complete penalty is scaled by **--sleep-moment-matching-weight**. For
 factorized categorical priors, active components are weighted by their prior
