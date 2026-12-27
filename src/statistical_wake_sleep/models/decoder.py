@@ -64,8 +64,6 @@ class BernoulliDecoder(nn.Module):
             or conv_layers <= 0
         ):
             raise ValueError("conv_layers must be a positive integer.")
-        if architecture == "conv" and conv_layers < 1:
-            raise ValueError("A convolutional decoder requires at least one hidden layer.")
         if codebook_structure not in {"global", "spatial"}:
             raise ValueError("codebook_structure must be 'global' or 'spatial'.")
         if codebook_structure == "spatial" and architecture != "conv":
