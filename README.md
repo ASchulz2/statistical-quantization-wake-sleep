@@ -11,7 +11,7 @@ If you are new to the repository, begin with the probabilistic model below, then
 - [At a glance](#at-a-glance)
 - [Probabilistic model](#probabilistic-model)
 - [Independent spatial-grid and codebook sizes](#independent-spatial-grid-and-codebook-sizes)
-- [Wake–Sleep learning](#wake-sleep-learning)
+- [Wake–Sleep learning](#wakesleep-learning)
 - [Implementation](#implementation)
 - [Initialization strategies](#initialization-strategies)
 - [MNIST experiment](#mnist-experiment)
@@ -342,7 +342,7 @@ Three modes are implemented for the Gaussian codebook contribution to the Wake o
 - **Analytic:** integrates the Gaussian codebook log density over the recognition posterior, conditional on its categorical responsibilities and component-conditioned Gaussian parameters.
 - **Disabled:** omits the Gaussian codebook log density from the Wake objective. The categorical prior and decoder likelihood remain part of the objective.
 
-For a batch of size \(B\), define
+For a batch of size $B$, define
 
 ```math
 r_{nk}=q_\phi(k\mid x_n),
