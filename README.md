@@ -108,9 +108,11 @@ The CIFAR-10 input transform maps each 8-bit channel value $u\in\{0,\ldots,255\}
 
 For MNIST and Fashion-MNIST, the default decoder is an MLP. An optional convolutional decoder can be
 selected with `--decoder-architecture conv`. It projects each latent vector
-to a $64\times7\times7$ feature map, applies transposed-convolution blocks to
-produce a $1\times28\times28$ image, and returns the flattened 784 Bernoulli
-logits expected by the likelihood and training objectives. The statistical
+to a $64\times7\times7$ feature map, upsamples the feature map with a
+transposed convolution, optionally applies same-resolution 3x3 refinement
+convolutions, and uses a final transposed convolution to produce a
+$1\times28\times28$ image. It returns the flattened 784 Bernoulli logits
+expected by the likelihood and training objectives. The statistical
 codebook and Wake–Sleep objectives are unchanged. The convolutional decoder
 requires a single-channel $28\times28$ observation, which is shared by MNIST
 and Fashion-MNIST. Its per-pixel output bias also preserves the existing
