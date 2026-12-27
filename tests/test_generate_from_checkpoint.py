@@ -479,6 +479,8 @@ def test_load_generation_model_reconstructs_native_cifar10_rgb_checkpoint(
         image_shape=(3, 32, 32),
         observation_model="discretized_logistic",
         decoder_num_mixtures=3,
+        recognition_conv_layers=4,
+        decoder_conv_layers=3,
     )
     checkpoint_path = tmp_path / "cifar10_rgb_model.pt"
     experiment_config = {
@@ -498,6 +500,8 @@ def test_load_generation_model_reconstructs_native_cifar10_rgb_checkpoint(
         "image_shape": [3, 32, 32],
         "observation_model": "discretized_logistic",
         "decoder_num_mixtures": 3,
+        "recognition_conv_layers": 4,
+        "decoder_conv_layers": 3,
         "batch_size": 2,
         "seed": 42,
     }
@@ -520,8 +524,12 @@ def test_load_generation_model_reconstructs_native_cifar10_rgb_checkpoint(
     assert settings.image_shape == (3, 32, 32)
     assert settings.observation_model == "discretized_logistic"
     assert settings.decoder_num_mixtures == 3
+    assert settings.recognition_conv_layers == 4
+    assert settings.decoder_conv_layers == 3
     assert loaded.observation_model == "discretized_logistic"
+    assert loaded.recognition.conv_layers == 4
     assert loaded.generative.decoder.num_mixtures == 3
+    assert loaded.generative.decoder.conv_layers == 3
 
     component_maps, latent_vectors, observations = loaded.sample_prior(1)
     assert component_maps.shape == (1, 64)
