@@ -1,0 +1,147 @@
+from __future__ import annotations
+
+import math
+
+import pytest
+import torch
+
+from statistical_wake_sleep.config import TrainingConfig
+from statistical_wake_sleep.models import WakeSleepModel
+from statistical_wake_sleep.objectives import (
+    sleep_objective_terms,
+    wake_objective_terms,
+)
+from statistical_wake_sleep.training import WakeSleepTrainer
+
+
+def make_independent_geometry_model() -> WakeSleepModel:
+    return WakeSleepModel(
+        num_components=7,
+        latent_dim=2,
+        observation_dim=3 * 32 * 32,
+        recognition_architecture="conv",
+        decoder_architecture="conv",
+        codebook_structure="spatial",
+        categorical_prior="pixelcnn",
+        prior_hidden_channels=4,
+        prior_layers=1,
+        image_shape=(3, 32, 32),
+        observation_model="discretized_logistic",
+        decoder_num_mixtures=2,
+        recognition_conv_layers=3,
+        decoder_conv_layers=2,
+        spatial_grid_size=5,
+    )
+
+
+def test_recognition_pixelcnn_and_dmol_support_independent_geometry():
+    torch.manual_seed(91)
+    model = make_independent_geometry_model()
+    observations = torch.rand(2, 3 * 32 * 32) * 2.0 - 1.0
+
+    logits, means, variances = model.recognition(observations)
+    assert model.num_components == 7
+    assert model.num_latent_positions == 25
+    assert model.spatial_grid_shape == (5, 5)
+    assert logits.shape == (2, 25, 7)
+    assert means.shape == (2, 25, 7, 2)
+    assert variances.shape == (2, 25, 7, 2)
+
+    component_maps, latent_vectors, generated = model.sample_prior(
+        2,
+        generator=torch.Generator().manual_seed(92),
+    )
+    prior_logits = model.generative.spatial_prior(component_maps)
+    prior_log_prob = model.generative.spatial_prior.log_prob(component_maps)
+    decoder_parameters = model.generative.decoder(latent_vectors)
+    decoder_log_prob = model.generative.decoder.log_prob(
+        observations,
+        latent_vectors,
+    )
+
+    assert component_maps.shape == (2, 25)
+    assert torch.all((component_maps >= 0) & (component_maps < 7))
+    assert prior_logits.shape == (2, 25, 7)
+    assert prior_log_prob.shape == (2,)
+    assert latent_vectors.shape == (2, 25, 2)
+    assert decoder_parameters.shape == (2, 20, 32, 32)
+    assert generated.shape == (2, 3072)
+    assert decoder_log_prob.shape == (2,)
+    assert torch.isfinite(prior_log_prob).all()
+    assert torch.isfinite(decoder_log_prob).all()
+    assert torch.isfinite(generated).all()
+
+    wake_terms = wake_objective_terms(
+        model,
+        observations,
+        generator=torch.Generator().manual_seed(93),
+        codebook_estimator="analytic",
+    )
+    assert all(
+        torch.isfinite(term)
+        for term in (
+            wake_terms.decoder_nll,
+            wake_terms.categorical_prior_nll,
+            wake_terms.codebook_nll,
+            wake_terms.total,
+        )
+    )
+    wake_terms.total.backward()
+    assert model.generative.spatial_prior.output_conv.weight.grad is not None
+    assert torch.isfinite(
+        model.generative.spatial_prior.output_conv.weight.grad
+    ).all()
+    assert model.generative.decoder.network[-1].weight.grad is not None
+    assert torch.isfinite(
+        model.generative.decoder.network[-1].weight.grad
+    ).all()
+
+    model.zero_grad(set_to_none=True)
+    sleep_terms = sleep_objective_terms(
+        model,
+        batch_size=2,
+        generator=torch.Generator().manual_seed(94),
+    )
+    assert torch.isfinite(sleep_terms.total)
+    sleep_terms.total.backward()
+    assert model.recognition.component_head.weight.grad is not None
+    assert torch.isfinite(model.recognition.component_head.weight.grad).all()
+
+
+@pytest.mark.parametrize("codebook_update", ["gradient", "online-moments"])
+def test_training_step_supports_independent_geometry_and_codebook_updates(
+    codebook_update: str,
+):
+    torch.manual_seed(95)
+    model = make_independent_geometry_model()
+    batch_size = 2
+    num_positions = 25
+    observations = torch.rand(batch_size, 3072) * 2.0 - 1.0
+    config = TrainingConfig(
+        epochs=1,
+        learning_rate=1e-4,
+        codebook_update=codebook_update,
+        online_moments_reference_batch_size=batch_size * num_positions,
+        sleep_diagnostics_reference_batch_size=batch_size * num_positions,
+        device="cpu",
+        seed=96,
+    )
+    trainer = WakeSleepTrainer(model, config)
+
+    metrics = trainer.train_step(observations)
+
+    assert metrics.batch_size == batch_size
+    assert math.isfinite(metrics.wake_loss)
+    assert math.isfinite(metrics.sleep_loss)
+    assert model.num_components == 7
+    assert model.num_latent_positions == num_positions
+
+    if codebook_update == "online-moments":
+        assert trainer.codebook_moment_updater is not None
+        assert trainer.codebook_moment_updater.num_updates == 1
+        assert not model.generative.codebook.means.requires_grad
+        assert not model.generative.codebook.raw_variances.requires_grad
+    else:
+        assert trainer.codebook_moment_updater is None
+        assert model.generative.codebook.means.requires_grad
+        assert model.generative.codebook.raw_variances.requires_grad

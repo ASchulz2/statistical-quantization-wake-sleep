@@ -94,6 +94,7 @@ class ExperimentSettings:
     decoder_num_mixtures: int = 5
     recognition_conv_layers: int = 2
     decoder_conv_layers: int = 1
+    spatial_grid_size: int | None = None
 
     def __post_init__(self) -> None:
         if self.dataset not in {"MNIST", "FashionMNIST", "CIFAR10"}:
@@ -138,6 +139,21 @@ class ExperimentSettings:
 
         if self.codebook_structure not in {"global", "spatial"}:
             raise ValueError("codebook_structure must be 'global' or 'spatial'.")
+        if self.codebook_structure == "spatial":
+            grid_size = self.spatial_grid_size
+            if grid_size is None:
+                grid_size = self.image_shape[1] // 4
+                object.__setattr__(self, "spatial_grid_size", grid_size)
+            elif (
+                isinstance(grid_size, bool)
+                or not isinstance(grid_size, int)
+                or grid_size <= 0
+            ):
+                raise ValueError("spatial_grid_size must be a positive integer.")
+        elif self.spatial_grid_size is not None:
+            raise ValueError(
+                "spatial_grid_size can only be set for a spatial codebook."
+            )
         for name in (
             "prior_hidden_channels",
             "prior_layers",
@@ -162,11 +178,7 @@ class ExperimentSettings:
                     "CIFAR10 requires observation_dim=3072 (3 x 32 x 32 RGB)."
                 )
             if self.codebook_structure != "spatial":
-                raise ValueError("CIFAR10 requires a spatial 8 x 8 codebook.")
-            if self.num_components != 64:
-                raise ValueError(
-                    "The CIFAR10 8 x 8 latent grid requires --num-components 64."
-                )
+                raise ValueError("CIFAR10 requires a spatial codebook.")
             if (
                 self.recognition_architecture != "conv"
                 or self.decoder_architecture != "conv"
@@ -188,10 +200,6 @@ class ExperimentSettings:
                     raise ValueError(
                         "A spatial codebook requires both convolutional "
                         "recognition and decoder networks."
-                    )
-                if self.num_components != 49:
-                    raise ValueError(
-                        "The 7 x 7 latent grid requires --num-components 49."
                     )
                 if self.observation_dim != 784:
                     raise ValueError(

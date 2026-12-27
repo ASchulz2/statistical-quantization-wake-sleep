@@ -8,7 +8,12 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-from .image_geometry import ImageShape, resolve_image_shape, spatial_grid_shape
+from .image_geometry import (
+    ImageShape,
+    resolve_image_shape,
+    resolve_spatial_grid_shape,
+    spatial_grid_shape,
+)
 from .networks import (
     ARCHITECTURE_NAMES,
     ActivationName,
@@ -67,6 +72,7 @@ class RecognitionModel(nn.Module):
         codebook_structure: str = "global",
         image_shape: ImageShape | None = None,
         conv_layers: int = 2,
+        spatial_grid_size: int | None = None,
     ) -> None:
         super().__init__()
 
@@ -74,6 +80,10 @@ class RecognitionModel(nn.Module):
             raise ValueError(f"Unsupported recognition architecture: {architecture!r}.")
         if codebook_structure not in {"global", "spatial"}:
             raise ValueError("codebook_structure must be 'global' or 'spatial'.")
+        if codebook_structure != "spatial" and spatial_grid_size is not None:
+            raise ValueError(
+                "spatial_grid_size can only be set for a spatial codebook."
+            )
         if codebook_structure == "spatial" and architecture != "conv":
             raise ValueError("A spatial codebook requires the convolutional encoder.")
         if observation_dim <= 0:
@@ -105,17 +115,14 @@ class RecognitionModel(nn.Module):
             else None
         )
         grid_shape = (
-            spatial_grid_shape(resolved_image_shape)
-            if resolved_image_shape is not None
-            else None
+            resolve_spatial_grid_shape(resolved_image_shape, spatial_grid_size)
+            if resolved_image_shape is not None and codebook_structure == "spatial"
+            else (
+                spatial_grid_shape(resolved_image_shape)
+                if resolved_image_shape is not None
+                else None
+            )
         )
-        if codebook_structure == "spatial":
-            num_positions = grid_shape[0] * grid_shape[1]
-            if num_components != num_positions:
-                raise ValueError(
-                    f"The {grid_shape[0]} x {grid_shape[1]} spatial encoder "
-                    f"requires {num_positions} codebook components."
-                )
 
         self.observation_dim = observation_dim
         self.architecture = architecture
@@ -390,6 +397,13 @@ class RecognitionModel(nn.Module):
             images = x.reshape(-1, *self.image_shape)
             features = self.encoder(images)
             if self.codebook_structure == "spatial":
+                if tuple(features.shape[-2:]) != self.spatial_shape:
+                    features = F.interpolate(
+                        features,
+                        size=self.spatial_shape,
+                        mode="bilinear",
+                        align_corners=False,
+                    )
                 batch_size, _, height, width = features.shape
                 logits = self.component_head(features).permute(0, 2, 3, 1)
                 logits = logits.reshape(batch_size, height * width, self.num_components)

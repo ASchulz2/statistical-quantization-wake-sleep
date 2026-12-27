@@ -400,6 +400,15 @@ def build_parser() -> argparse.ArgumentParser:
         help="Latent/codebook structure: one global assignment or a spatial grid.",
     )
     parser.add_argument(
+        "--spatial-grid-size",
+        type=positive_int,
+        default=None,
+        help=(
+            "Side length of the square spatial latent grid. Defaults to "
+            "image height divided by four for spatial codebooks."
+        ),
+    )
+    parser.add_argument(
         "--prior-hidden-channels",
         type=positive_int,
         default=settings_defaults.prior_hidden_channels,
@@ -600,6 +609,7 @@ def parse_arguments(
                 if args.codebook_structure is None
                 else args.codebook_structure
             ),
+            spatial_grid_size=args.spatial_grid_size,
             observation_model=(
                 "discretized_logistic" if is_cifar10 else "bernoulli"
             ),

@@ -59,3 +59,19 @@ def resolve_image_shape(
 def spatial_grid_shape(image_shape: ImageShape) -> tuple[int, int]:
     """Return the feature-map shape after two stride-two convolutions."""
     return image_shape[1] // 4, image_shape[2] // 4
+
+
+def resolve_spatial_grid_shape(
+    image_shape: ImageShape,
+    grid_size: int | None = None,
+) -> tuple[int, int]:
+    """Resolve a square latent grid independently of the image dimensions."""
+    if grid_size is None:
+        return spatial_grid_shape(image_shape)
+    if (
+        isinstance(grid_size, bool)
+        or not isinstance(grid_size, int)
+        or grid_size <= 0
+    ):
+        raise ValueError("spatial_grid_size must be a positive integer.")
+    return grid_size, grid_size

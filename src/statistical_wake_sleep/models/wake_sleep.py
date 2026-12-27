@@ -74,6 +74,7 @@ class WakeSleepModel(nn.Module):
         decoder_num_mixtures: int = 5,
         recognition_conv_layers: int = 2,
         decoder_conv_layers: int = 1,
+        spatial_grid_size: int | None = None,
     ) -> None:
         super().__init__()
 
@@ -93,6 +94,7 @@ class WakeSleepModel(nn.Module):
             observation_model=observation_model,
             decoder_num_mixtures=decoder_num_mixtures,
             decoder_conv_layers=decoder_conv_layers,
+            spatial_grid_size=spatial_grid_size,
             learnable_prior=learnable_prior,
             decoder_activation=decoder_activation,
             decoder_weight_init=decoder_weight_init,
@@ -123,6 +125,7 @@ class WakeSleepModel(nn.Module):
             negative_slope=recognition_negative_slope,
             image_shape=image_shape,
             conv_layers=recognition_conv_layers,
+            spatial_grid_size=spatial_grid_size,
         )
 
         self.num_components = num_components

@@ -130,6 +130,16 @@ class ExperimentPaths:
             elif options.wake_codebook_estimator == "disabled":
                 name += "_wake_disabled"
 
+        if settings.codebook_structure == "spatial":
+            legacy_geometry = (
+                (64, 8)
+                if settings.dataset == "CIFAR10"
+                else (49, 7)
+            )
+            geometry = (settings.num_components, settings.spatial_grid_size)
+            if geometry != legacy_geometry:
+                name += f"_m{settings.num_components}_g{settings.spatial_grid_size}"
+
         if options.codebook_update == "online-moments":
             decay = f"{options.online_moments_decay:g}".replace(".", "p")
             min_mass = (

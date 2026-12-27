@@ -538,3 +538,69 @@ def test_load_generation_model_reconstructs_native_cifar10_rgb_checkpoint(
     assert torch.isfinite(observations).all()
     assert observations.min().item() >= -1.0
     assert observations.max().item() <= 1.0
+
+
+def test_load_generation_model_reconstructs_independent_rgb_grid_geometry(
+    tmp_path: Path,
+) -> None:
+    original = WakeSleepModel(
+        num_components=7,
+        latent_dim=2,
+        observation_dim=3072,
+        recognition_architecture="conv",
+        decoder_architecture="conv",
+        codebook_structure="spatial",
+        categorical_prior="pixelcnn",
+        prior_hidden_channels=4,
+        prior_layers=1,
+        image_shape=(3, 32, 32),
+        observation_model="discretized_logistic",
+        decoder_num_mixtures=2,
+        spatial_grid_size=5,
+    )
+    checkpoint_path = tmp_path / "independent_grid_model.pt"
+    experiment_config = {
+        "dataset": "CIFAR10",
+        "num_components": 7,
+        "latent_dim": 2,
+        "observation_dim": 3072,
+        "decoder_architecture": "conv",
+        "recognition_architecture": "conv",
+        "codebook_structure": "spatial",
+        "spatial_grid_size": 5,
+        "spatial_grid_shape": [5, 5],
+        "num_latent_positions": 25,
+        "categorical_prior": "pixelcnn",
+        "prior_hidden_channels": 4,
+        "prior_layers": 1,
+        "observation_model": "discretized_logistic",
+        "decoder_num_mixtures": 2,
+    }
+    torch.save(
+        {
+            "completed_epochs": 1,
+            "model_state_dict": original.state_dict(),
+            "extra_state": {"experiment_config": experiment_config},
+        },
+        checkpoint_path,
+    )
+
+    loaded, epoch, settings = generation.load_generation_model(
+        checkpoint_path,
+        torch.device("cpu"),
+    )
+    components, latents, observations = loaded.sample_prior(
+        2,
+        generator=torch.Generator().manual_seed(71),
+    )
+
+    assert epoch == 1
+    assert settings.num_components == 7
+    assert settings.spatial_grid_size == 5
+    assert loaded.num_components == 7
+    assert loaded.num_latent_positions == 25
+    assert loaded.spatial_grid_shape == (5, 5)
+    assert components.shape == (2, 25)
+    assert latents.shape == (2, 25, 2)
+    assert observations.shape == (2, 3072)
+    assert torch.isfinite(observations).all()

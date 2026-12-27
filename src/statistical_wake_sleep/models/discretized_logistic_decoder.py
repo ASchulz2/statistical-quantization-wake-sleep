@@ -6,9 +6,15 @@ import math
 
 import torch
 from torch import nn
+from torch.nn import functional as F
 
 from .discretized_logistic import DiscretizedLogisticMixture
-from .image_geometry import ImageShape, resolve_image_shape, spatial_grid_shape
+from .image_geometry import (
+    ImageShape,
+    resolve_image_shape,
+    resolve_spatial_grid_shape,
+    spatial_grid_shape,
+)
 from .networks import (
     ACTIVATION_NAMES,
     BIAS_INIT_NAMES,
@@ -48,6 +54,7 @@ class DiscretizedLogisticMixtureDecoder(nn.Module):
         output_bias_value: float = 0.0,
         negative_slope: float = 0.01,
         conv_layers: int = 1,
+        spatial_grid_size: int | None = None,
     ) -> None:
         super().__init__()
 
@@ -71,6 +78,10 @@ class DiscretizedLogisticMixtureDecoder(nn.Module):
             raise ValueError("conv_layers must be a positive integer.")
         if codebook_structure not in {"global", "spatial"}:
             raise ValueError("codebook_structure must be 'global' or 'spatial'.")
+        if codebook_structure != "spatial" and spatial_grid_size is not None:
+            raise ValueError(
+                "spatial_grid_size can only be set for a spatial codebook."
+            )
         if activation not in ACTIVATION_NAMES:
             raise ValueError(f"Unsupported decoder activation: {activation!r}.")
         if output_bias_init not in BIAS_INIT_NAMES:
@@ -90,12 +101,21 @@ class DiscretizedLogisticMixtureDecoder(nn.Module):
                 "The discretized logistic mixture decoder requires three RGB channels."
             )
 
-        grid_shape = spatial_grid_shape(resolved_image_shape)
+        decoder_grid_shape = spatial_grid_shape(resolved_image_shape)
+        grid_shape = (
+            resolve_spatial_grid_shape(resolved_image_shape, spatial_grid_size)
+            if codebook_structure == "spatial"
+            else decoder_grid_shape
+        )
         self.architecture = "conv"
         self.latent_dim = latent_dim
         self.observation_dim = observation_dim
         self.image_shape = resolved_image_shape
         self.grid_shape = grid_shape
+        self.decoder_grid_shape = decoder_grid_shape
+        self.spatial_grid_size = (
+            grid_shape[0] if codebook_structure == "spatial" else None
+        )
         self.num_latent_positions = grid_shape[0] * grid_shape[1]
         self.num_mixtures = num_mixtures
         self.num_parameter_channels = 10 * num_mixtures
@@ -250,6 +270,13 @@ class DiscretizedLogisticMixtureDecoder(nn.Module):
             features = self.spatial_projection_activation(
                 self.spatial_projection(features)
             )
+            if tuple(features.shape[-2:]) != self.decoder_grid_shape:
+                features = F.interpolate(
+                    features,
+                    size=self.decoder_grid_shape,
+                    mode="bilinear",
+                    align_corners=False,
+                )
         else:
             if z.ndim != 2:
                 raise ValueError(

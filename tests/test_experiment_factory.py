@@ -514,7 +514,8 @@ def test_factory_wires_native_cifar10_rgb_pipeline(monkeypatch):
 
     settings = ExperimentSettings(
         dataset="CIFAR10",
-        num_components=64,
+        num_components=7,
+        spatial_grid_size=5,
         observation_dim=3072,
         recognition_architecture="conv",
         decoder_architecture="conv",
@@ -539,7 +540,9 @@ def test_factory_wires_native_cifar10_rgb_pipeline(monkeypatch):
 
     assert components.model.image_shape == (3, 32, 32)
     assert components.model.observation_dim == 3072
-    assert components.model.num_latent_positions == 64
+    assert components.model.num_components == 7
+    assert components.model.num_latent_positions == 25
+    assert components.model.spatial_grid_shape == (5, 5)
     assert components.model.observation_model == "discretized_logistic"
     assert components.model.decoder_num_mixtures == 7
     assert components.model.generative.spatial_prior is not None
@@ -551,7 +554,7 @@ def test_factory_wires_native_cifar10_rgb_pipeline(monkeypatch):
     # The factory places the model on the trainer's selected device. Match
     # every direct decoder input to that device (CUDA when available).
     device = next(decoder.parameters()).device
-    latents = torch.randn(2, 64, 2, device=device)
+    latents = torch.randn(2, 25, 2, device=device)
     assert decoder(latents).shape == (2, 70, 32, 32)
 
     observations = torch.rand(2, 3072, device=device) * 2.0 - 1.0
@@ -562,6 +565,10 @@ def test_factory_wires_native_cifar10_rgb_pipeline(monkeypatch):
     metadata = components.experiment_config
     assert metadata["dataset"] == "CIFAR10"
     assert metadata["image_shape"] == [3, 32, 32]
+    assert metadata["num_components"] == 7
+    assert metadata["num_latent_positions"] == 25
+    assert metadata["spatial_grid_size"] == 5
+    assert metadata["spatial_grid_shape"] == [5, 5]
     assert metadata["observation_model"] == "discretized_logistic"
     assert metadata["decoder_num_mixtures"] == 7
     assert metadata["channel_order"] == "RGB"

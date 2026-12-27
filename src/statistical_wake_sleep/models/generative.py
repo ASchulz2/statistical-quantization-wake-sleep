@@ -11,7 +11,12 @@ from torch import nn
 from .codebook import StatisticalCodebook
 from .decoder import BernoulliDecoder, DecoderArchitecture
 from .discretized_logistic_decoder import DiscretizedLogisticMixtureDecoder
-from .image_geometry import ImageShape, resolve_image_shape, spatial_grid_shape
+from .image_geometry import (
+    ImageShape,
+    resolve_image_shape,
+    resolve_spatial_grid_shape,
+    spatial_grid_shape,
+)
 from .networks import ActivationName, BiasInitName, WeightInitName
 from .pixelcnn_prior import PixelCNNCategoricalPrior
 
@@ -47,6 +52,7 @@ class GenerativeModel(nn.Module):
         observation_model: ObservationModel = "bernoulli",
         decoder_num_mixtures: int = 5,
         decoder_conv_layers: int = 1,
+        spatial_grid_size: int | None = None,
     ) -> None:
         super().__init__()
 
@@ -72,18 +78,19 @@ class GenerativeModel(nn.Module):
             if decoder_architecture == "conv"
             else None
         )
+        if codebook_structure != "spatial" and spatial_grid_size is not None:
+            raise ValueError(
+                "spatial_grid_size can only be set for a spatial codebook."
+            )
         grid_shape = (
-            spatial_grid_shape(resolved_image_shape)
-            if resolved_image_shape is not None
-            else None
+            resolve_spatial_grid_shape(resolved_image_shape, spatial_grid_size)
+            if resolved_image_shape is not None and codebook_structure == "spatial"
+            else (
+                spatial_grid_shape(resolved_image_shape)
+                if resolved_image_shape is not None
+                else None
+            )
         )
-        if codebook_structure == "spatial":
-            num_positions = grid_shape[0] * grid_shape[1]
-            if num_components != num_positions:
-                raise ValueError(
-                    f"The {grid_shape[0]} x {grid_shape[1]} spatial grid "
-                    f"requires {num_positions} codebook components."
-                )
 
         resolved_prior = categorical_prior or (
             "learned" if learnable_prior else "uniform"
@@ -138,6 +145,7 @@ class GenerativeModel(nn.Module):
             "output_bias_value": decoder_output_bias_value,
             "negative_slope": decoder_negative_slope,
             "conv_layers": decoder_conv_layers,
+            "spatial_grid_size": spatial_grid_size,
         }
         if observation_model == "bernoulli":
             self.decoder = BernoulliDecoder(

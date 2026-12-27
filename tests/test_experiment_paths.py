@@ -205,3 +205,35 @@ def test_cifar10_pixelcnn_paths_are_dataset_specific():
         "cifar10_ws_seed42_spatial_codebook_pixelcnn"
     )
     assert "fashion_mnist" not in paths.checkpoint_dir.name
+
+
+
+def test_custom_spatial_components_and_grid_have_distinct_checkpoint_paths():
+    options = ExperimentOptions(categorical_prior="pixelcnn")
+    defaults = ExperimentSettings(dataset="CIFAR10")
+    custom_components = ExperimentSettings(
+        dataset="CIFAR10",
+        num_components=49,
+    )
+    custom_grid = ExperimentSettings(
+        dataset="CIFAR10",
+        spatial_grid_size=5,
+    )
+    custom_both = ExperimentSettings(
+        dataset="CIFAR10",
+        num_components=49,
+        spatial_grid_size=5,
+    )
+
+    default_path = ExperimentPaths.create(options, defaults).checkpoint_dir
+    components_path = ExperimentPaths.create(
+        options,
+        custom_components,
+    ).checkpoint_dir
+    grid_path = ExperimentPaths.create(options, custom_grid).checkpoint_dir
+    both_path = ExperimentPaths.create(options, custom_both).checkpoint_dir
+
+    assert len({default_path, components_path, grid_path, both_path}) == 4
+    assert "_m49_g8" in components_path.name
+    assert "_m64_g5" in grid_path.name
+    assert "_m49_g5" in both_path.name

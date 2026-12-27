@@ -86,6 +86,7 @@ def _create_model(
         prior_layers=settings.prior_layers,
         recognition_conv_layers=settings.recognition_conv_layers,
         decoder_conv_layers=settings.decoder_conv_layers,
+        spatial_grid_size=settings.spatial_grid_size,
         image_shape=settings.image_shape,
         observation_model=settings.observation_model,
         decoder_num_mixtures=settings.decoder_num_mixtures,
@@ -261,6 +262,12 @@ def _build_experiment_config(
         "num_components": settings.num_components,
         "codebook_structure": settings.codebook_structure,
         "num_latent_positions": trainer.model.num_latent_positions,
+        "spatial_grid_size": settings.spatial_grid_size,
+        "spatial_grid_shape": (
+            list(trainer.model.spatial_grid_shape)
+            if trainer.model.spatial_grid_shape is not None
+            else None
+        ),
         "latent_dim": settings.latent_dim,
         "observation_dim": settings.observation_dim,
         "learning_rate": settings.learning_rate,

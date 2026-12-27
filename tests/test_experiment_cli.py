@@ -371,6 +371,7 @@ def test_parse_arguments_selects_native_cifar10_rgb_configuration():
     assert config.settings.observation_dim == 3072
     assert config.settings.num_components == 64
     assert config.settings.codebook_structure == "spatial"
+    assert config.settings.spatial_grid_size == 8
     assert config.settings.recognition_architecture == "conv"
     assert config.settings.decoder_architecture == "conv"
     assert config.settings.observation_model == "discretized_logistic"
@@ -391,16 +392,17 @@ def test_parse_arguments_accepts_custom_cifar10_logistic_mixture_count():
     assert config.options.categorical_prior == "learned"
 
 
-def test_parse_arguments_rejects_incompatible_cifar10_component_count():
-    import pytest
+def test_parse_arguments_accepts_independent_cifar10_components_and_grid():
+    config = cli.parse_arguments(
+        [
+            "--dataset", "CIFAR10",
+            "--num-components", "49",
+            "--spatial-grid-size", "5",
+        ]
+    )
 
-    with pytest.raises(SystemExit):
-        cli.parse_arguments(
-            [
-                "--dataset", "CIFAR10",
-                "--num-components", "49",
-            ]
-        )
+    assert config.settings.num_components == 49
+    assert config.settings.spatial_grid_size == 5
 
 
 def test_main_generates_rgb_artifacts_for_cifar10(

@@ -148,6 +148,44 @@ python -m statistical_wake_sleep.experiment --dataset CIFAR10 --recognition-conv
 
 The selected depths are stored in experiment metadata and used when reconstructing a model from its checkpoint.
 
+## Independent spatial-grid and codebook sizes
+
+For a spatial codebook, the number of categorical components $M$ is independent
+of the number of latent grid positions $N$. The command-line option
+`--num-components M` sets the number of shared Gaussian codebook entries and
+the number of categories predicted at every spatial position. The option
+`--spatial-grid-size G` sets a square $G\times G$ latent grid, so
+$N=G^2$. The default grid is the image feature-map size after the two initial
+stride-two encoder convolutions: $7\times7$ for 28×28 grayscale images and
+$8\times8$ for CIFAR-10.
+
+For example, the following CIFAR-10 configuration uses 32 categorical
+components at each of 25 latent positions:
+
+```powershell
+python -m statistical_wake_sleep.experiment `
+    --dataset CIFAR10 `
+    --num-components 32 `
+    --spatial-grid-size 5 `
+    --categorical-prior pixelcnn
+```
+
+The convolutional recognition encoder maps its feature map to the requested
+latent grid before producing position-wise categorical logits and
+component-conditioned Gaussian parameters. PixelCNN models a map with
+$G^2$ positions and $M$ categories per position. The spatial generative
+decoder accepts the corresponding $G^2$ latent vectors, projects them to
+features, and resamples those features to the image decoder's native internal
+resolution before its upsampling trunk. The observation geometry and DMoL
+output remain 32×32 RGB, with $10K$ parameter channels for $K$ logistic
+mixtures. The same geometry interface is used by spatial Bernoulli decoders.
+
+Default MNIST/Fashion-MNIST (49 components on a 7×7 grid) and CIFAR-10
+(64 components on an 8×8 grid) retain their established checkpoint paths.
+Non-default component/grid combinations are recorded in experiment metadata
+and receive distinct checkpoint directories. Checkpoint-based generation
+reconstructs both values from that metadata.
+
 ## Wake–Sleep learning
 
 Training alternates between two phases. The Wake phase updates the generative model, while the Sleep phase updates the recognition model.

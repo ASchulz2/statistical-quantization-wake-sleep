@@ -81,6 +81,7 @@ def _create_model(
         prior_layers=settings.prior_layers,
         recognition_conv_layers=settings.recognition_conv_layers,
         decoder_conv_layers=settings.decoder_conv_layers,
+        spatial_grid_size=settings.spatial_grid_size,
         image_shape=settings.image_shape,
         observation_model=settings.observation_model,
         decoder_num_mixtures=settings.decoder_num_mixtures,
