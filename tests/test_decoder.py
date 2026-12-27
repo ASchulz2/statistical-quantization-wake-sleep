@@ -392,6 +392,27 @@ def test_decoder_rejects_unknown_architecture():
 
 
 
+def test_convolutional_decoder_supports_configurable_hidden_depth():
+    decoder = BernoulliDecoder(
+        latent_dim=2,
+        observation_dim=784,
+        architecture="conv",
+        conv_layers=3,
+    )
+
+    logits = decoder(torch.randn(4, 2))
+    convolutional_layers = [
+        layer
+        for layer in decoder.network
+        if isinstance(layer, (nn.Conv2d, nn.ConvTranspose2d))
+    ]
+
+    assert decoder.conv_layers == 3
+    assert len(convolutional_layers) == 4
+    assert logits.shape == (4, 784)
+    assert torch.isfinite(logits).all()
+
+
 def test_default_mlp_decoder_preserves_legacy_state_dict_keys():
     decoder = BernoulliDecoder(
         latent_dim=2,
