@@ -364,12 +364,18 @@ def print_objective_configuration(
     """Print every configured objective weight, including disabled terms."""
     print("\nOptimization objective configuration")
     print("  Generative objective / Wake:")
-    print(f"    Decoder NLL:                       {objective_config.wake.decoder_nll:g}")
+    print(
+        "    Decoder NLL:                       "
+        f"{objective_config.wake.decoder_nll:g}"
+    )
     print(
         "    Categorical prior NLL:             "
         f"{objective_config.wake.categorical_prior_nll:g}"
     )
-    print(f"    Gaussian codebook NLL:              {objective_config.wake.codebook_nll:g}")
+    print(
+        "    Gaussian codebook NLL:              "
+        f"{objective_config.wake.codebook_nll:g}"
+    )
     print("  Recognition objective / Sleep:")
     print(
         "    Categorical posterior NLL:         "
