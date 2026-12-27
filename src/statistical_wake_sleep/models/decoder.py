@@ -15,6 +15,7 @@ from .networks import (
     BiasInitName,
     WeightInitName,
     create_activation,
+    initialize_conv2d_layer,
     initialize_conv_transpose2d_layer,
     initialize_linear_layer,
 )
@@ -42,6 +43,7 @@ class BernoulliDecoder(nn.Module):
         architecture: DecoderArchitecture = "mlp",
         codebook_structure: str = "global",
         image_shape: ImageShape | None = None,
+        conv_layers: int = 1,
     ) -> None:
         super().__init__()
 
@@ -51,6 +53,14 @@ class BernoulliDecoder(nn.Module):
             raise ValueError("observation_dim must be positive.")
         if not hidden_dims or any(dim <= 0 for dim in hidden_dims):
             raise ValueError("hidden_dims must contain positive dimensions.")
+        if (
+            isinstance(conv_layers, bool)
+            or not isinstance(conv_layers, int)
+            or conv_layers <= 0
+        ):
+            raise ValueError("conv_layers must be a positive integer.")
+        if architecture == "conv" and conv_layers < 1:
+            raise ValueError("A convolutional decoder requires at least one hidden layer.")
         if codebook_structure not in {"global", "spatial"}:
             raise ValueError("codebook_structure must be 'global' or 'spatial'.")
         if codebook_structure == "spatial" and architecture != "conv":
@@ -83,6 +93,7 @@ class BernoulliDecoder(nn.Module):
         self.latent_dim = latent_dim
         self.observation_dim = observation_dim
         self.architecture = architecture
+        self.conv_layers = conv_layers
         self.codebook_structure = codebook_structure
         self.image_shape = resolved_image_shape
         self.grid_shape = grid_shape
@@ -196,14 +207,40 @@ class BernoulliDecoder(nn.Module):
                 weight_init=output_weight_init,
                 bias_init="zeros",
             )
-            self.network = nn.Sequential(
+            layers = [
                 first_upsample,
                 create_activation(
                     activation,
                     negative_slope=negative_slope,
                 ),
-                output_layer,
-            )
+            ]
+            for _ in range(conv_layers - 1):
+                convolution = nn.Conv2d(
+                    32,
+                    32,
+                    kernel_size=3,
+                    stride=1,
+                    padding=1,
+                )
+                initialize_conv2d_layer(
+                    convolution,
+                    activation=activation,
+                    weight_init=weight_init,
+                    bias_init=bias_init,
+                    bias_value=bias_value,
+                    negative_slope=negative_slope,
+                )
+                layers.extend(
+                    (
+                        convolution,
+                        create_activation(
+                            activation,
+                            negative_slope=negative_slope,
+                        ),
+                    )
+                )
+            layers.append(output_layer)
+            self.network = nn.Sequential(*layers)
 
             # A spatial output bias is needed to represent independent
             # empirical pixel frequencies before latent-dependent features
