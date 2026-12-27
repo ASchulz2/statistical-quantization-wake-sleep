@@ -31,6 +31,7 @@ from statistical_wake_sleep.experiment.reporting import (
     print_component_diagnostics,
     print_epoch_metrics,
     print_model_specifications,
+    print_objective_configuration,
     print_runtime_summary,
     save_history_json,
 )
@@ -135,6 +136,17 @@ def _validate_resume_configuration(
         "objective_config",
         legacy_objective_config,
     )
+    # New Sleep moment-matching weights default to the legacy objective when
+    # loading checkpoints written before this objective was introduced.
+    saved_objectives = saved_config.get("objective_config")
+    if isinstance(saved_objectives, dict):
+        saved_sleep_weights = saved_objectives.setdefault("sleep", {})
+        if isinstance(saved_sleep_weights, dict):
+            saved_sleep_weights.setdefault("moment_matching", 0.0)
+            saved_sleep_weights.setdefault(
+                "moment_matching_variance_weight",
+                1.0,
+            )
 
     # Lightweight test factories and older callers may omit fields that were
     # introduced with the spatial codebook. Interpret them as the legacy
@@ -332,6 +344,7 @@ def _print_experiment_configuration(
         print("  Variance epsilon:  ", options.online_moments_variance_epsilon)
     print("  Checkpoint folder:  ", paths.checkpoint_dir)
     print_model_specifications(components.model, settings)
+    print_objective_configuration(options.objective_config)
 
 
 def _synchronize_device(device: Any) -> None:
@@ -455,6 +468,7 @@ def run_experiment(
             codebook_structure=settings.codebook_structure,
             epoch_runtime_seconds=epoch_runtime_seconds,
             num_pixels=settings.image_shape[-2] * settings.image_shape[-1],
+            objective_config=options.objective_config,
         )
 
         (
