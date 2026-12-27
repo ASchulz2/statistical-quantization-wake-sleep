@@ -276,6 +276,8 @@ def test_print_model_specifications_reports_rgb_pixelcnn_architecture(
         prior_hidden_channels=4,
         prior_layers=1,
         decoder_num_mixtures=2,
+        recognition_conv_layers=3,
+        decoder_conv_layers=2,
     )
     model = WakeSleepModel(
         num_components=settings.num_components,
@@ -292,6 +294,8 @@ def test_print_model_specifications_reports_rgb_pixelcnn_architecture(
         image_shape=settings.image_shape,
         observation_model=settings.observation_model,
         decoder_num_mixtures=settings.decoder_num_mixtures,
+        recognition_conv_layers=settings.recognition_conv_layers,
+        decoder_conv_layers=settings.decoder_conv_layers,
         recognition_activation=settings.recognition_activation,
         decoder_activation=settings.decoder_activation,
     )
@@ -303,9 +307,9 @@ def test_print_model_specifications_reports_rgb_pixelcnn_architecture(
     assert "Observation: 3 x 32 x 32 (D=3072)" in output
     assert "Spatial layout: 8 x 8 (64 positions, row-major)" in output
     assert "Encoder: Conv2d 3->32->64" in output
-    assert "2 convolutional layers total" in output
+    assert "3 convolutional layers total" in output
     assert "feature map 64 x 8 x 8" in output
-    assert "1 hidden convolutional block" in output
+    assert "2 hidden convolutional blocks" in output
     assert "row-major PixelCNN; 4 hidden channels, 1 masked residual block with SiLU" in output
     assert "discretized mixture of logistics; 2 mixtures/pixel" in output
     assert "20 output parameter channels" in output
