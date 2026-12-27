@@ -30,6 +30,8 @@ class SleepObjectiveTerms:
 
     categorical_posterior_nll: Tensor
     conditional_gaussian_posterior_nll: Tensor
+    moment_matching_mean_mse: Tensor
+    moment_matching_variance_mse: Tensor
     diagnostics: SleepBatchDiagnostics
 
     @property
@@ -127,6 +129,81 @@ def _stratified_component_batch(
         latent_vectors,
         observations,
         importance_weights,
+    )
+
+
+def _sleep_moment_matching_terms(
+    model: WakeSleepModel,
+    component_indices: Tensor,
+    posterior_means: Tensor,
+    posterior_variances: Tensor,
+    codebook_means: Tensor,
+    codebook_variances: Tensor,
+) -> tuple[Tensor, Tensor]:
+    """Match batch-aggregated recovered moments to the generator codebook.
+
+    Only components represented in the current Sleep batch contribute. For
+    factorized priors, their prior probabilities are renormalized over this
+    active set. A PixelCNN has no factorized component marginal, so empirical
+    assignment frequencies are used as component weights instead.
+    """
+    indices = component_indices.reshape(-1)
+    counts = torch.bincount(indices, minlength=model.num_components)
+    active = counts > 0
+    safe_counts = counts.clamp_min(1).to(dtype=posterior_means.dtype)
+
+    first_moments = posterior_means.new_zeros(
+        (model.num_components, model.latent_dim)
+    ).index_add(0, indices, posterior_means)
+    second_moments = (
+        posterior_variances + posterior_means.square()
+    )
+    second_moments = posterior_means.new_zeros(
+        (model.num_components, model.latent_dim)
+    ).index_add(0, indices, second_moments)
+
+    recovered_means = first_moments / safe_counts.unsqueeze(-1)
+    recovered_variances = (
+        second_moments / safe_counts.unsqueeze(-1)
+        - recovered_means.square()
+    ).clamp_min(torch.finfo(posterior_means.dtype).tiny)
+
+    target_means = codebook_means.detach().to(
+        device=posterior_means.device,
+        dtype=posterior_means.dtype,
+    )
+    target_variances = codebook_variances.detach().to(
+        device=posterior_variances.device,
+        dtype=posterior_variances.dtype,
+    )
+
+    if model.categorical_prior == "pixelcnn":
+        component_weights = counts.to(dtype=posterior_means.dtype)
+    else:
+        component_weights = (
+            model.generative.codebook.prior_probs.detach().to(
+                device=posterior_means.device,
+                dtype=posterior_means.dtype,
+            )
+        )
+
+    component_weights = component_weights * active.to(
+        dtype=component_weights.dtype
+    )
+    component_weights = component_weights / component_weights.sum().clamp_min(
+        torch.finfo(component_weights.dtype).tiny
+    )
+
+    mean_squared_error = (
+        recovered_means - target_means
+    ).square().sum(dim=-1)
+    variance_squared_error = (
+        recovered_variances - target_variances
+    ).square().sum(dim=-1)
+
+    return (
+        (component_weights * mean_squared_error).sum(),
+        (component_weights * variance_squared_error).sum(),
     )
 
 
@@ -248,6 +325,17 @@ def sleep_objective_terms(
         selected_means = posterior_means[rows, component_indices]
         selected_variances = posterior_variances[rows, component_indices]
 
+    moment_matching_mean_mse, moment_matching_variance_mse = (
+        _sleep_moment_matching_terms(
+            model,
+            diagnostic_indices,
+            selected_means,
+            selected_variances,
+            codebook_means,
+            codebook_variances,
+        )
+    )
+
     diagnostics = SleepBatchDiagnostics(
         component_indices=diagnostic_indices.detach(),
         posterior_means=selected_means.detach(),
@@ -261,6 +349,8 @@ def sleep_objective_terms(
     return SleepObjectiveTerms(
         categorical_posterior_nll=categorical_nll,
         conditional_gaussian_posterior_nll=gaussian_nll,
+        moment_matching_mean_mse=moment_matching_mean_mse,
+        moment_matching_variance_mse=moment_matching_variance_mse,
         diagnostics=diagnostics,
     )
 
