@@ -288,22 +288,47 @@ def test_spatial_codebook_model_forward_sampling_and_joint_shapes():
     ).shape == (3,)
 
 
-def test_spatial_codebook_rejects_incompatible_architecture_and_size():
+def test_spatial_codebook_requires_matching_convolutional_architectures():
     import pytest
 
-    with pytest.raises(ValueError, match="requires both convolutional"):
-        from statistical_wake_sleep.experiment.config import ExperimentSettings
+    from statistical_wake_sleep.experiment.config import ExperimentSettings
 
+    with pytest.raises(ValueError, match="both convolutional"):
         ExperimentSettings(
             num_components=49,
             codebook_structure="spatial",
         )
 
-    with pytest.raises(ValueError, match="49 codebook components"):
-        WakeSleepModel(
-            num_components=32,
-            latent_dim=2,
-            recognition_architecture="conv",
-            decoder_architecture="conv",
-            codebook_structure="spatial",
-        )
+
+def test_spatial_codebook_allows_independent_component_count_and_grid():
+    from statistical_wake_sleep.experiment.config import ExperimentSettings
+
+    settings = ExperimentSettings(
+        num_components=32,
+        recognition_architecture="conv",
+        decoder_architecture="conv",
+        codebook_structure="spatial",
+    )
+    assert settings.num_components == 32
+    assert settings.spatial_grid_size == 7
+
+    model = WakeSleepModel(
+        num_components=32,
+        latent_dim=2,
+        recognition_architecture="conv",
+        decoder_architecture="conv",
+        codebook_structure="spatial",
+    )
+    observations = torch.rand(3, 784)
+
+    logits, means, variances = model.recognition(observations)
+    components, latents, generated = model.sample_prior(3)
+
+    assert model.num_components == 32
+    assert model.num_latent_positions == 49
+    assert logits.shape == (3, 49, 32)
+    assert means.shape == (3, 49, 32, 2)
+    assert variances.shape == (3, 49, 32, 2)
+    assert components.shape == (3, 49)
+    assert latents.shape == (3, 49, 2)
+    assert generated.shape == (3, 784)
