@@ -425,6 +425,15 @@ def build_parser() -> argparse.ArgumentParser:
         help="Decoder architecture: MLP or convolutional image decoder.",
     )
     parser.add_argument(
+        "--decoder-conv-layers",
+        type=positive_int,
+        default=settings_defaults.decoder_conv_layers,
+        help=(
+            "Number of hidden convolutional blocks in the decoder trunk "
+            "(only used with --decoder-architecture conv)."
+        ),
+    )
+    parser.add_argument(
         "--num-mixtures",
         type=positive_int,
         default=settings_defaults.decoder_num_mixtures,
@@ -446,6 +455,16 @@ def build_parser() -> argparse.ArgumentParser:
         choices=ARCHITECTURE_NAMES,
         default=None,
         help="Recognition encoder architecture: mlp or conv.",
+    )
+    parser.add_argument(
+        "--recognition-conv-layers",
+        type=positive_int,
+        default=settings_defaults.recognition_conv_layers,
+        help=(
+            "Number of convolutional layers in the recognition encoder, "
+            "including its two downsampling layers (only used with "
+            "--recognition-architecture conv; minimum 2)."
+        ),
     )
     parser.add_argument(
         "--recognition-activation",
@@ -587,6 +606,8 @@ def parse_arguments(
             decoder_num_mixtures=args.num_mixtures,
             prior_hidden_channels=args.prior_hidden_channels,
             prior_layers=args.prior_layers,
+            recognition_conv_layers=args.recognition_conv_layers,
+            decoder_conv_layers=args.decoder_conv_layers,
             recognition_hidden_dims=tuple(args.recognition_hidden_dims),
             validation_fraction=args.validation_fraction,
             num_posterior_samples=args.num_posterior_samples,
