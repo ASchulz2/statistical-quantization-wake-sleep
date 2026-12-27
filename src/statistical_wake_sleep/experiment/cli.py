@@ -260,6 +260,18 @@ def build_parser() -> argparse.ArgumentParser:
         default=objective_defaults.sleep.conditional_gaussian_posterior_nll,
         help="Weight of the conditional Gaussian posterior term in Sleep.",
     )
+    parser.add_argument(
+        "--sleep-moment-matching-weight",
+        type=nonnegative_float,
+        default=objective_defaults.sleep.moment_matching,
+        help="Outer weight of the aggregate Sleep moment-matching objective.",
+    )
+    parser.add_argument(
+        "--sleep-moment-matching-variance-weight",
+        type=nonnegative_float,
+        default=objective_defaults.sleep.moment_matching_variance_weight,
+        help="Relative weight of the variance MSE within Sleep moment matching.",
+    )
 
     # Initialization settings.
     parser.add_argument(
@@ -660,6 +672,10 @@ def parse_arguments(
                 ),
                 conditional_gaussian_posterior_nll=(
                     args.sleep_conditional_gaussian_posterior_nll_weight
+                ),
+                moment_matching=args.sleep_moment_matching_weight,
+                moment_matching_variance_weight=(
+                    args.sleep_moment_matching_variance_weight
                 ),
             ),
             recognition=RecognitionObjectiveWeights(
