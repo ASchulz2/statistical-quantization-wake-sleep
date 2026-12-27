@@ -36,7 +36,11 @@ class SleepObjectiveTerms:
 
     @property
     def total(self) -> Tensor:
-        """Return the unweighted sum of the two Sleep loss terms."""
+        """Return the unweighted sum of the two base Sleep likelihood terms.
+
+        Moment-matching terms remain separate so the trainer can apply their
+        configured outer and variance weights without changing this API.
+        """
         return (
             self.categorical_posterior_nll
             + self.conditional_gaussian_posterior_nll
@@ -362,7 +366,11 @@ def sleep_objective(
     *,
     component_sampling: SleepComponentSampling = "standard",
 ) -> Tensor:
-    """Compute the scalar Sleep objective; preserves the existing API."""
+    """Compute the base Sleep likelihood objective; preserve the existing API.
+
+    The trainer composes the optional moment-matching penalty using the
+    configured Sleep objective weights.
+    """
     return sleep_objective_terms(
         model,
         batch_size,
