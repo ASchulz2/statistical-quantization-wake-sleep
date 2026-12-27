@@ -148,7 +148,14 @@ def test_check_finite_values_rejects_non_finite_parameter() -> None:
 
 
 def test_save_history_json_preserves_expected_schema(tmp_path) -> None:
-    training_metrics = make_training_metrics()
+    training_metrics = replace(
+        make_training_metrics(),
+        generative_objective=12.0,
+        recognition_objective=8.0,
+        sleep_moment_matching_loss=0.3,
+        sleep_moment_matching_mean_mse=0.1,
+        sleep_moment_matching_variance_mse=0.2,
+    )
     validation_history = [
         {
             "validation_wake_loss": 11.0,
@@ -197,6 +204,17 @@ def test_save_history_json_preserves_expected_schema(tmp_path) -> None:
             "generative_codebook_standard_normal_kl"
         ]
         == 0.27
+    )
+    assert payload["epochs"][0]["training"]["generative_objective"] == 12.0
+    assert payload["epochs"][0]["training"]["recognition_objective"] == 8.0
+    assert payload["epochs"][0]["training"]["sleep_moment_matching_loss"] == 0.3
+    assert (
+        payload["epochs"][0]["training"]["sleep_moment_matching_mean_mse"]
+        == 0.1
+    )
+    assert (
+        payload["epochs"][0]["training"]["sleep_moment_matching_variance_mse"]
+        == 0.2
     )
     assert payload["completed_epochs"] == 1
     assert payload["best_epoch"] == 1
