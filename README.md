@@ -251,22 +251,29 @@ Only the recognition parameters $\phi$ are updated in this phase. Generated obse
 ### Aggregate moment matching
 
 An optional batch-level penalty also matches the component-wise aggregate moments
-of the recognition conditional Gaussians to the generator codebook. For each
-component represented in a generated Sleep batch, define
+of the recognition conditional Gaussians to the generator codebook. Let
+$a=1,\ldots,A$ index the generated component assignments. For a spatial
+codebook, an assignment is an image-position pair. Write $k_a$ for its
+generated component and $x_a$ for the associated observation, with the
+position-specific recognition head understood. The number of assignments
+belonging to component $k$ is $n_k$.
 
-```math
+$$
+\begin{aligned}
+n_k
+&= \sum_{a=1}^{A}\mathbf{1}\{k_a=k\}, \\
 \widehat{\mu}^{\mathrm{rec}}_k
-=
-\frac{1}{n_k}\sum_{a:k_a=k}m_\phi(x_a,k),
-\qquad
+&= \frac{1}{n_k}
+   \sum_{a=1}^{A}\mathbf{1}\{k_a=k\}m_\phi(x_a,k), \\
 \widehat{v}^{\mathrm{rec}}_k
-=
-\frac{1}{n_k}\sum_{a:k_a=k}
-\left(u_\phi(x_a,k)+m_\phi(x_a,k)^2\right)
--
-\left(\widehat{\mu}^{\mathrm{rec}}_k\right)^2.
-```
+&= \frac{1}{n_k}
+   \sum_{a=1}^{A}\mathbf{1}\{k_a=k\}
+   \left(u_\phi(x_a,k)+m_\phi(x_a,k)^2\right)
+   -\left(\widehat{\mu}^{\mathrm{rec}}_k\right)^2.
+\end{aligned}
+$$
 
+The squares of vector-valued means are interpreted elementwise.
 The moment-matching loss is
 
 ```math
@@ -702,42 +709,59 @@ ws-train --initialization random --codebook-update gradient --wake-codebook-esti
 ### Posterior-driven codebook updates
 
 Both codebook update strategies can use the full recognition posterior rather
-than a sampled or argmax component assignment. For each observation and
-assignment position, let
+than a sampled or argmax component assignment. For observation $x_n$ and
+assignment position $\ell$, define the categorical responsibility and
+conditional Gaussian posterior by
 
-```math
-r_{n\ell k}=q_\phi(k_\ell=k\mid x_n),\qquad
-q_\phi(z_{n\ell}\mid x_n,k)=\mathcal N(m_{n\ell k},\operatorname{diag}(v_{n\ell k})).
-```
+$$
+\begin{aligned}
+r_{n\ell k}
+&= q_\phi(k_\ell=k\mid x_n), \\
+q_\phi(z_{n\ell}\mid x_n,k)
+&= \mathcal{N}\!\left(
+m_{n\ell k},
+\operatorname{diag}(v_{n\ell k})
+\right).
+\end{aligned}
+$$
 
-**Posterior-weighted online moments** (`--codebook-update online-moments`)
-accumulate the soft sufficient statistics
+For a global codebook, the position index $\ell$ is omitted. For a spatial
+codebook, the batch and position indices are both retained.
 
-```math
-\sum r_{n\ell k},\qquad
-\sum r_{n\ell k}m_{n\ell k},\qquad
-\sum r_{n\ell k}(v_{n\ell k}+m_{n\ell k}^2),
-```
+**Posterior-weighted online moments** (\`--codebook-update online-moments\`)
+accumulate the batch sufficient statistics
 
-using the configured exponential moving average. Their normalized first and
-second moments directly update each Gaussian component. In the spatial model,
-the batch and position axes are pooled because the Gaussian codebook is shared
-across positions. No categorical sampling or hard assignment is used for this
-update.
+$$
+\begin{aligned}
+S_k^{(0)} &= \sum_{n,\ell} r_{n\ell k}, \\
+S_k^{(1)} &= \sum_{n,\ell} r_{n\ell k}m_{n\ell k}, \\
+S_k^{(2)} &= \sum_{n,\ell}
+r_{n\ell k}\left(v_{n\ell k}+m_{n\ell k}^2\right).
+\end{aligned}
+$$
 
-**Posterior-driven gradient descent** (`--codebook-update gradient
---wake-codebook-estimator posterior`) minimizes the exact expected Gaussian
+The configured exponential moving average is applied to these sufficient
+statistics. Their normalized first and second moments directly update each
+Gaussian component. In the spatial model, the batch and position axes are
+pooled because the Gaussian codebook is shared across positions. No
+categorical sampling or hard assignment is used for this update.
+
+**Posterior-driven gradient descent** (\`--codebook-update gradient
+--wake-codebook-estimator posterior\`) minimizes the exact expected Gaussian
 codebook negative log likelihood
 
-```math
-\mathcal L_\eta
-=
--\frac{1}{B}\sum_n\sum_\ell\sum_k
-r_{n\ell k}\,
-\mathbb E_{q_\phi(z_{n\ell}\mid x_n,k)}
-\left[\log p_\eta(z_{n\ell}\mid k)\right].
-```
-
+$$
+\begin{aligned}
+\mathcal{L}_\eta
+&= -\frac{1}{B}
+   \sum_n\sum_\ell\sum_k
+   r_{n\ell k}\,
+   \mathbb{E}_{q_\phi(z_{n\ell}\mid x_n,k)}
+   \left[
+   \log p_\eta(z_{n\ell}\mid k)
+   \right].
+\end{aligned}
+$$
 This expectation is analytic for diagonal Gaussians, so gradients flow through
 the codebook means and variances without sampling the categorical assignment or
 continuous latent for this term. The recognition parameters are treated as
