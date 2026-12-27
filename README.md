@@ -132,6 +132,25 @@ The default recognition encoder is an MLP with hidden dimensions $(512,256)$. An
 
 The recognition encoder and generative decoder architectures are configured independently. Either network can remain an MLP while the other is convolutional, or both can use their convolutional implementation.
 
+For MLP architectures, the number of hidden layers is the length of the corresponding `--recognition-hidden-dims` or `--decoder-hidden-dims` list. For convolutional architectures, depth is configured independently:
+- `--recognition-conv-layers` counts the recognition encoder's convolutional layers. The first two downsample the image; additional layers are 64-channel, stride-one 3x3 refinements that preserve the latent-grid geometry.
+- `--decoder-conv-layers` counts the decoder's hidden convolutional blocks between the latent projection and the output layer. The first block upsamples the feature map; additional blocks refine the 32-channel feature map before the final upsampling/output layer.
+
+The defaults preserve the original convolutional architectures: two recognition convolutions and one hidden decoder convolutional block. The PixelCNN categorical prior has its own independent depth setting, `--prior-layers`.
+
+For example, to increase convolutional depth for a CIFAR-10 experiment:
+
+```powershell
+python -m statistical_wake_sleep.experiment \
+    --dataset CIFAR10 \
+    --recognition-conv-layers 4 \
+    --decoder-conv-layers 3 \
+    --prior-layers 5 \
+    --epochs 10
+```
+
+The selected depths are stored in experiment metadata and used when reconstructing a model from its checkpoint.
+
 ## Wake–Sleep learning
 
 Training alternates between two phases. The Wake phase updates the generative model, while the Sleep phase updates the recognition model.
