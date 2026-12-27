@@ -48,7 +48,7 @@ def _network_configuration_suffix(settings: ExperimentSettings) -> str:
         for field in _NETWORK_CONFIGURATION_FIELDS
     }
 
-    # Include architecture dimensions once a custom initialization is used.
+    # Include architecture dimensions once a non-default network configuration is used.
     configuration["decoder_hidden_dims"] = settings.decoder_hidden_dims
     configuration["recognition_hidden_dims"] = settings.recognition_hidden_dims
 
