@@ -105,6 +105,26 @@ def test_recognition_pixelcnn_and_dmol_support_independent_geometry():
     assert torch.isfinite(sleep_terms.total)
     sleep_terms.total.backward()
     assert model.recognition.component_head.weight.grad is not None
+
+    model.zero_grad(set_to_none=True)
+    moment_terms = sleep_objective_terms(
+        model,
+        batch_size=2,
+        generator=torch.Generator().manual_seed(941),
+    )
+    moment_loss = (
+        moment_terms.moment_matching_mean_mse
+        + moment_terms.moment_matching_variance_mse
+    )
+    assert torch.isfinite(moment_loss)
+    moment_loss.backward()
+    assert model.recognition.mean_head.weight.grad is not None
+    assert model.recognition.raw_variance_head.weight.grad is not None
+    assert model.recognition.component_head.weight.grad is None
+    assert all(
+        parameter.grad is None
+        for parameter in model.generative_parameters()
+    )
     assert torch.isfinite(model.recognition.component_head.weight.grad).all()
 
 
