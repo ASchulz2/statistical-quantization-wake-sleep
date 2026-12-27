@@ -287,7 +287,7 @@ $$
 \left\|\widehat{v}^{\mathrm{rec}}_k-v_k\right\|_2^2
 \Big].
 \end{aligned}
-$
+$$
 
 where $\mathcal{K}_B$ contains the components represented in the current
 batch. For a global codebook, $A=B$; for a spatial codebook, $A=BN$. For standard factorized
@@ -764,7 +764,7 @@ $$
    \log p_\eta(z_{n\ell}\mid k)
    \right].
 \end{aligned}
-$
+$$
 
 This expectation is analytic for diagonal Gaussians, so gradients flow through
 the codebook means and variances without sampling the categorical assignment or
