@@ -103,6 +103,30 @@ def test_invalid_experiment_settings():
     with pytest.raises(ValueError, match="dataset must"):
         ExperimentSettings(dataset="not-a-dataset")
 
+def test_convolutional_depth_settings_are_validated():
+    settings = ExperimentSettings(
+        recognition_architecture="conv",
+        decoder_architecture="conv",
+        recognition_conv_layers=4,
+        decoder_conv_layers=3,
+    )
+
+    assert settings.recognition_conv_layers == 4
+    assert settings.decoder_conv_layers == 3
+
+    with pytest.raises(ValueError, match="recognition_conv_layers"):
+        ExperimentSettings(
+            recognition_architecture="conv",
+            recognition_conv_layers=1,
+        )
+
+    with pytest.raises(ValueError, match="decoder_conv_layers"):
+        ExperimentSettings(
+            decoder_architecture="conv",
+            decoder_conv_layers=0,
+        )
+
+
 def test_disabled_wake_estimator_is_valid():
     options = ExperimentOptions(
         wake_codebook_estimator="disabled",
