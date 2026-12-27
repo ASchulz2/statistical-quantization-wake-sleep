@@ -494,3 +494,42 @@ def test_resume_rejects_a_custom_grid_that_differs_from_legacy_default():
             {"experiment_config": legacy_config},
             custom_config,
         )
+
+
+def test_resume_normalizes_legacy_nested_sleep_objective_weights():
+    from dataclasses import asdict
+
+    from statistical_wake_sleep.experiment.runner import (
+        _validate_resume_configuration,
+    )
+
+    legacy_objective = asdict(ObjectiveConfig())
+    del legacy_objective["sleep"]["moment_matching"]
+    del legacy_objective["sleep"]["moment_matching_variance_weight"]
+
+    shared_config = {
+        "dataset": "MNIST",
+        "num_components": 4,
+        "codebook_structure": "global",
+        "num_latent_positions": 1,
+        "initialization": "random",
+        "wake_codebook_estimator": "sampled",
+        "codebook_update": "gradient",
+        "online_moments_decay": 0.99,
+        "online_moments_min_effective_mass": 1.0,
+        "online_moments_variance_epsilon": 1e-4,
+        "mutual_information_weight": 0.0,
+    }
+    saved_config = {
+        **shared_config,
+        "objective_config": legacy_objective,
+    }
+    current_config = {
+        **shared_config,
+        "objective_config": asdict(ObjectiveConfig()),
+    }
+
+    _validate_resume_configuration(
+        {"experiment_config": saved_config},
+        current_config,
+    )
