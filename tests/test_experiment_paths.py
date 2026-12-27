@@ -6,6 +6,10 @@ from statistical_wake_sleep.experiment.config import (
     ExperimentSettings,
 )
 from statistical_wake_sleep.experiment.paths import ExperimentPaths
+from statistical_wake_sleep.objectives import (
+    ObjectiveConfig,
+    SleepLossWeights,
+)
 
 
 def test_default_experiment_paths_preserve_existing_names():
@@ -237,3 +241,22 @@ def test_custom_spatial_components_and_grid_have_distinct_checkpoint_paths():
     assert "_m49_g8" in components_path.name
     assert "_m64_g5" in grid_path.name
     assert "_m49_g5" in both_path.name
+
+
+def test_sleep_moment_matching_weights_have_distinct_checkpoint_paths():
+    settings = ExperimentSettings()
+    default_paths = ExperimentPaths.create(ExperimentOptions(), settings)
+    moment_options = ExperimentOptions(
+        objective_config=ObjectiveConfig(
+            sleep=SleepLossWeights(
+                moment_matching=0.1,
+                moment_matching_variance_weight=2.0,
+            )
+        )
+    )
+    moment_paths = ExperimentPaths.create(moment_options, settings)
+
+    assert default_paths.checkpoint_dir.name == "mnist_ws_seed42"
+    assert moment_paths.checkpoint_dir.name.endswith(
+        "_sleepmm_0p1_var2"
+    )
