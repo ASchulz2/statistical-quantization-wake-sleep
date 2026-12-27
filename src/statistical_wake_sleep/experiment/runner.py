@@ -3,7 +3,9 @@
 
 from __future__ import annotations
 
+import time
 from dataclasses import asdict, dataclass
+from math import isqrt
 from pathlib import Path
 from typing import Any
 
@@ -28,6 +30,9 @@ from statistical_wake_sleep.experiment.reporting import (
     check_finite_values,
     print_component_diagnostics,
     print_epoch_metrics,
+    print_model_specifications,
+    print_objective_configuration,
+    print_runtime_summary,
     save_history_json,
 )
 from statistical_wake_sleep.experiment.state import ExperimentState
@@ -72,6 +77,33 @@ def _prepare_checkpoint_directory(
             )
 
 
+
+def _set_spatial_geometry_defaults(config: dict[str, Any]) -> None:
+    """Infer default grid metadata for checkpoints predating explicit grids."""
+    config.setdefault("spatial_grid_size", None)
+    config.setdefault("spatial_grid_shape", None)
+
+    if config.get("codebook_structure", "global") != "spatial":
+        return
+
+    grid_size = config["spatial_grid_size"]
+    if grid_size is None:
+        image_shape = config.get("image_shape")
+        if isinstance(image_shape, (list, tuple)) and len(image_shape) == 3:
+            grid_size = int(image_shape[1]) // 4
+        else:
+            num_positions = int(config.get("num_latent_positions", 1))
+            inferred_size = isqrt(num_positions)
+            if inferred_size * inferred_size == num_positions:
+                grid_size = inferred_size
+            else:
+                grid_size = 8 if config.get("dataset") == "CIFAR10" else 7
+        config["spatial_grid_size"] = grid_size
+
+    if config["spatial_grid_shape"] is None:
+        config["spatial_grid_shape"] = [grid_size, grid_size]
+
+
 def _validate_resume_configuration(
     saved_extra_state: dict[str, Any],
     current_experiment_config: dict[str, Any],
@@ -91,6 +123,7 @@ def _validate_resume_configuration(
     saved_config.setdefault("online_moments_min_effective_mass", 1.0)
     saved_config.setdefault("online_moments_variance_epsilon", 1e-4)
     saved_config.setdefault("mutual_information_weight", 0.0)
+    _set_spatial_geometry_defaults(saved_config)
 
     # Older checkpoints stored the MI weight separately and had no
     # modular objective configuration.
@@ -103,6 +136,17 @@ def _validate_resume_configuration(
         "objective_config",
         legacy_objective_config,
     )
+    # New Sleep moment-matching weights default to the legacy objective when
+    # loading checkpoints written before this objective was introduced.
+    saved_objectives = saved_config.get("objective_config")
+    if isinstance(saved_objectives, dict):
+        saved_sleep_weights = saved_objectives.setdefault("sleep", {})
+        if isinstance(saved_sleep_weights, dict):
+            saved_sleep_weights.setdefault("moment_matching", 0.0)
+            saved_sleep_weights.setdefault(
+                "moment_matching_variance_weight",
+                1.0,
+            )
 
     # Lightweight test factories and older callers may omit fields that were
     # introduced with the spatial codebook. Interpret them as the legacy
@@ -112,6 +156,7 @@ def _validate_resume_configuration(
     current_config.setdefault("num_latent_positions", 1)
     current_config.setdefault("prior_hidden_channels", 32)
     current_config.setdefault("prior_layers", 5)
+    _set_spatial_geometry_defaults(current_config)
 
     if saved_config != current_config:
         missing = object()
@@ -239,6 +284,7 @@ def _save_history(
         best_reconstruction_nll_epoch=(
             state.best_reconstruction_nll_epoch
         ),
+        epoch_runtime_seconds=state.epoch_runtime_seconds,
     )
 
 
@@ -271,10 +317,16 @@ def _print_experiment_configuration(
     print("  Completed epochs:   ", completed_epochs)
     print("  Components:         ", settings.num_components)
     print("  Codebook structure: ", settings.codebook_structure)
-    print("  Latent positions:   ", 49 if settings.codebook_structure == "spatial" else 1)
+    print("  Latent positions:   ", components.model.num_latent_positions)
+    if settings.dataset == "CIFAR10":
+        print("  Image shape:        ", settings.image_shape)
+        print("  Observation model:  ", settings.observation_model)
+        print("  Logistic mixtures:  ", settings.decoder_num_mixtures)
+        print("  Input range:        ", "[-1, 1] (256 quantization levels)")
     print("  Latent dimension:   ", settings.latent_dim)
     print("  Learning rate:      ", settings.learning_rate)
     print("  Random seed:        ", settings.seed)
+    print("  Mutual information weight:", options.mutual_information_weight)
     print("  Categorical prior:  ", options.categorical_prior)
     if options.categorical_prior == "pixelcnn":
         print("  PixelCNN channels:  ", settings.prior_hidden_channels)
@@ -291,6 +343,16 @@ def _print_experiment_configuration(
         )
         print("  Variance epsilon:  ", options.online_moments_variance_epsilon)
     print("  Checkpoint folder:  ", paths.checkpoint_dir)
+    print_model_specifications(components.model, settings)
+    print_objective_configuration(options.objective_config)
+
+
+def _synchronize_device(device: Any) -> None:
+    """Wait for queued CUDA work before measuring wall-clock runtime."""
+    if getattr(device, "type", None) == "cuda":
+        import torch
+
+        torch.cuda.synchronize(device)
 
 
 def run_experiment(
@@ -374,6 +436,9 @@ def run_experiment(
     # Train and validate one epoch at a time. This ensures that every
     # completed epoch has a corresponding resumable checkpoint.
     for _ in range(state.start_epoch, options.epochs):
+        _synchronize_device(components.trainer.device)
+        epoch_start_time = time.perf_counter()
+
         training_metrics = components.trainer.fit(
             components.data.train,
             epochs=1,
@@ -393,12 +458,17 @@ def run_experiment(
             training_metrics,
             validation_metrics,
         )
+        _synchronize_device(components.trainer.device)
+        epoch_runtime_seconds = time.perf_counter() - epoch_start_time
 
         print_epoch_metrics(
             training_metrics,
             validation_metrics,
             categorical_prior=options.categorical_prior,
             codebook_structure=settings.codebook_structure,
+            epoch_runtime_seconds=epoch_runtime_seconds,
+            num_pixels=settings.image_shape[-2] * settings.image_shape[-1],
+            objective_config=options.objective_config,
         )
 
         (
@@ -409,6 +479,7 @@ def run_experiment(
         ) = state.record_validation(
             validation_metrics,
             training_metrics.epoch,
+            runtime_seconds=epoch_runtime_seconds,
         )
         state.start_epoch = training_metrics.epoch
 
@@ -576,6 +647,7 @@ def run_experiment(
         best_information_label,
         f"{state.best_validation_mutual_information:.6f} nats",
     )
+    print_runtime_summary(state.epoch_runtime_seconds)
 
     print("\nPersistent experiment files")
     print("  Latest:", paths.latest)

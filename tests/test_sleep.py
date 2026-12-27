@@ -194,3 +194,238 @@ def test_spatial_stratified_sleep_uses_all_codewords_and_finite_weights():
     assert terms.diagnostics.component_indices.shape == (2 * 49,)
     assert terms.diagnostics.component_coverage == 1.0
     assert torch.isfinite(terms.total)
+
+
+def test_sleep_moment_matching_matches_prior_weighted_batch_moments(model):
+    terms = sleep_objective_terms(
+        model,
+        batch_size=24,
+        generator=torch.Generator().manual_seed(81),
+    )
+    indices = terms.diagnostics.component_indices
+    posterior_means = terms.diagnostics.posterior_means
+    posterior_variances = terms.diagnostics.posterior_variances
+    counts = torch.bincount(indices, minlength=model.num_components)
+    active = counts > 0
+    safe_counts = counts.clamp_min(1).to(posterior_means.dtype)
+
+    recovered_means = posterior_means.new_zeros(
+        (model.num_components, model.latent_dim)
+    ).index_add(0, indices, posterior_means) / safe_counts.unsqueeze(-1)
+    recovered_second = (
+        posterior_variances + posterior_means.square()
+    )
+    recovered_second = posterior_means.new_zeros(
+        (model.num_components, model.latent_dim)
+    ).index_add(0, indices, recovered_second) / safe_counts.unsqueeze(-1)
+    recovered_variances = recovered_second - recovered_means.square()
+
+    prior_probs = model.generative.codebook.prior_probs.detach().to(
+        dtype=torch.float64
+    )
+    inclusion_probs = 1.0 - (1.0 - prior_probs).pow(indices.numel())
+    component_weights = (prior_probs / inclusion_probs) * active
+    component_weights = component_weights.to(posterior_means.dtype)
+
+    expected_mean_mse = (
+        component_weights
+        * (
+            recovered_means - terms.diagnostics.codebook_means
+        ).square().sum(dim=-1)
+    ).sum()
+    expected_variance_mse = (
+        component_weights
+        * (
+            recovered_variances - terms.diagnostics.codebook_variances
+        ).square().sum(dim=-1)
+    ).sum()
+
+    torch.testing.assert_close(
+        terms.moment_matching_mean_mse,
+        expected_mean_mse,
+    )
+    torch.testing.assert_close(
+        terms.moment_matching_variance_mse,
+        expected_variance_mse,
+    )
+
+
+def test_sleep_moment_matching_backpropagates_through_recovered_gaussian(
+    model,
+):
+    model.zero_grad(set_to_none=True)
+    terms = sleep_objective_terms(
+        model,
+        batch_size=16,
+        generator=torch.Generator().manual_seed(82),
+    )
+    loss = terms.moment_matching_mean_mse + 1.3 * (
+        terms.moment_matching_variance_mse
+    )
+    loss.backward()
+
+    assert model.recognition.encoder[0].weight.grad is not None
+    assert model.recognition.mean_head.weight.grad is not None
+    assert model.recognition.raw_variance_head.weight.grad is not None
+    assert model.recognition.component_head.weight.grad is None
+    assert all(
+        parameter.grad is None
+        for parameter in model.generative_parameters()
+    )
+
+
+def test_sleep_moment_matching_corrects_for_unrepresented_components(
+    model,
+):
+    terms = sleep_objective_terms(
+        model,
+        batch_size=1,
+        generator=torch.Generator().manual_seed(83),
+    )
+    indices = terms.diagnostics.component_indices
+    counts = torch.bincount(indices, minlength=model.num_components)
+    active = counts > 0
+    assert int(active.sum()) == 1
+
+    means = terms.diagnostics.posterior_means
+    variances = terms.diagnostics.posterior_variances
+    safe_counts = counts.clamp_min(1).to(means.dtype)
+    recovered_means = means.new_zeros(
+        (model.num_components, model.latent_dim)
+    ).index_add(0, indices, means) / safe_counts.unsqueeze(-1)
+    recovered_second = (variances + means.square())
+    recovered_second = means.new_zeros(
+        (model.num_components, model.latent_dim)
+    ).index_add(0, indices, recovered_second) / safe_counts.unsqueeze(-1)
+    recovered_variances = recovered_second - recovered_means.square()
+
+    prior_probs = model.generative.codebook.prior_probs.detach().to(
+        dtype=torch.float64
+    )
+    inclusion_probs = 1.0 - (1.0 - prior_probs).pow(indices.numel())
+    weights = (prior_probs / inclusion_probs) * active
+    weights = weights.to(means.dtype)
+
+    expected_mean_mse = (
+        weights
+        * (
+            recovered_means - terms.diagnostics.codebook_means
+        ).square().sum(dim=-1)
+    ).sum()
+    expected_variance_mse = (
+        weights
+        * (
+            recovered_variances - terms.diagnostics.codebook_variances
+        ).square().sum(dim=-1)
+    ).sum()
+
+    torch.testing.assert_close(
+        terms.moment_matching_mean_mse,
+        expected_mean_mse,
+    )
+    torch.testing.assert_close(
+        terms.moment_matching_variance_mse,
+        expected_variance_mse,
+    )
+
+
+def test_stratified_sleep_moment_matching_uses_subset_inclusion_weights(
+    model,
+):
+    terms = sleep_objective_terms(
+        model,
+        batch_size=2,
+        generator=torch.Generator().manual_seed(84),
+        component_sampling="stratified",
+    )
+    indices = terms.diagnostics.component_indices
+    counts = torch.bincount(indices, minlength=model.num_components)
+    active = counts > 0
+    assert int(active.sum()) == 2
+
+    means = terms.diagnostics.posterior_means
+    variances = terms.diagnostics.posterior_variances
+    safe_counts = counts.clamp_min(1).to(means.dtype)
+    recovered_means = means.new_zeros(
+        (model.num_components, model.latent_dim)
+    ).index_add(0, indices, means) / safe_counts.unsqueeze(-1)
+    recovered_second = (variances + means.square())
+    recovered_second = means.new_zeros(
+        (model.num_components, model.latent_dim)
+    ).index_add(0, indices, recovered_second) / safe_counts.unsqueeze(-1)
+    recovered_variances = recovered_second - recovered_means.square()
+
+    prior_probs = model.generative.codebook.prior_probs.detach()
+    weights = (
+        prior_probs * (model.num_components / indices.numel()) * active
+    )
+    expected_mean_mse = (
+        weights
+        * (
+            recovered_means - terms.diagnostics.codebook_means
+        ).square().sum(dim=-1)
+    ).sum()
+    expected_variance_mse = (
+        weights
+        * (
+            recovered_variances - terms.diagnostics.codebook_variances
+        ).square().sum(dim=-1)
+    ).sum()
+
+    torch.testing.assert_close(
+        terms.moment_matching_mean_mse,
+        expected_mean_mse,
+    )
+    torch.testing.assert_close(
+        terms.moment_matching_variance_mse,
+        expected_variance_mse,
+    )
+
+
+def test_stratified_sleep_moment_matching_uses_prior_weights_when_covered(
+    model,
+):
+    terms = sleep_objective_terms(
+        model,
+        batch_size=8,
+        generator=torch.Generator().manual_seed(85),
+        component_sampling="stratified",
+    )
+    indices = terms.diagnostics.component_indices
+    counts = torch.bincount(indices, minlength=model.num_components)
+    assert bool((counts > 0).all())
+
+    means = terms.diagnostics.posterior_means
+    variances = terms.diagnostics.posterior_variances
+    safe_counts = counts.to(means.dtype)
+    recovered_means = means.new_zeros(
+        (model.num_components, model.latent_dim)
+    ).index_add(0, indices, means) / safe_counts.unsqueeze(-1)
+    recovered_second = (variances + means.square())
+    recovered_second = means.new_zeros(
+        (model.num_components, model.latent_dim)
+    ).index_add(0, indices, recovered_second) / safe_counts.unsqueeze(-1)
+    recovered_variances = recovered_second - recovered_means.square()
+
+    prior_probs = model.generative.codebook.prior_probs.detach()
+    expected_mean_mse = (
+        prior_probs
+        * (
+            recovered_means - terms.diagnostics.codebook_means
+        ).square().sum(dim=-1)
+    ).sum()
+    expected_variance_mse = (
+        prior_probs
+        * (
+            recovered_variances - terms.diagnostics.codebook_variances
+        ).square().sum(dim=-1)
+    ).sum()
+
+    torch.testing.assert_close(
+        terms.moment_matching_mean_mse,
+        expected_mean_mse,
+    )
+    torch.testing.assert_close(
+        terms.moment_matching_variance_mse,
+        expected_variance_mse,
+    )

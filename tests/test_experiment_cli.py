@@ -19,6 +19,11 @@ def test_parse_arguments_uses_experiment_defaults() -> None:
     assert config.options.wake_codebook_estimator == "sampled"
     assert config.checkpoint_root.name == "checkpoints"
     assert config.options.objective_config.recognition.commitment_mse == 0.0
+    assert config.options.objective_config.sleep.moment_matching == 0.0
+    assert (
+        config.options.objective_config.sleep.moment_matching_variance_weight
+        == 1.0
+    )
     assert (
         config.options.objective_config.generative_regularizers
         == GenerativeRegularizerWeights()
@@ -205,6 +210,8 @@ def test_parse_arguments_accepts_independent_objective_weights():
             "--wake-codebook-nll-weight", "0.0",
             "--sleep-categorical-posterior-nll-weight", "0.25",
             "--sleep-conditional-gaussian-posterior-nll-weight", "3.0",
+            "--sleep-moment-matching-weight", "0.25",
+            "--sleep-moment-matching-variance-weight", "1.5",
             "--mutual-information-weight", "0.4",
             "--conditional-codebook-kl-weight", "0.15",
             "--commitment-mse-weight", "0.2",
@@ -221,6 +228,8 @@ def test_parse_arguments_accepts_independent_objective_weights():
 
     assert objective.sleep.categorical_posterior_nll == 0.25
     assert objective.sleep.conditional_gaussian_posterior_nll == 3.0
+    assert objective.sleep.moment_matching == 0.25
+    assert objective.sleep.moment_matching_variance_weight == 1.5
 
     assert objective.recognition.mutual_information_reward == 0.4
     assert config.options.mutual_information_weight == 0.4
@@ -291,7 +300,6 @@ def test_parse_arguments_accepts_network_initialization_settings():
     assert settings.decoder_output_bias_value == 0.15
 
 
-
 def test_parse_arguments_accepts_convolutional_recognition_architecture():
     config = cli.parse_arguments(
         ["--recognition-architecture", "conv"]
@@ -308,6 +316,21 @@ def test_parse_arguments_accepts_decoder_architecture():
     assert config.settings.decoder_architecture == "conv"
 
 
+def test_parse_arguments_accepts_convolutional_depth_settings():
+    config = cli.parse_arguments(
+        [
+            "--dataset", "CIFAR10",
+            "--recognition-conv-layers", "4",
+            "--decoder-conv-layers", "3",
+        ]
+    )
+
+    assert config.settings.recognition_architecture == "conv"
+    assert config.settings.decoder_architecture == "conv"
+    assert config.settings.recognition_conv_layers == 4
+    assert config.settings.decoder_conv_layers == 3
+
+
 def test_parse_arguments_accepts_spatial_codebook_configuration() -> None:
     config = cli.parse_arguments(
         [
@@ -321,7 +344,6 @@ def test_parse_arguments_accepts_spatial_codebook_configuration() -> None:
     assert config.settings.num_components == 49
     assert config.settings.recognition_architecture == "conv"
     assert config.settings.decoder_architecture == "conv"
-
 
 
 def test_parse_arguments_accepts_spatial_pixelcnn_prior():
@@ -348,3 +370,72 @@ def test_parse_arguments_rejects_pixelcnn_for_global_codebook():
 
     with pytest.raises(SystemExit):
         cli.parse_arguments(["--categorical-prior", "pixelcnn"])
+
+
+def test_parse_arguments_selects_native_cifar10_rgb_configuration():
+    config = cli.parse_arguments(["--dataset", "CIFAR10"])
+
+    assert config.settings.dataset == "CIFAR10"
+    assert config.settings.image_shape == (3, 32, 32)
+    assert config.settings.observation_dim == 3072
+    assert config.settings.num_components == 64
+    assert config.settings.codebook_structure == "spatial"
+    assert config.settings.spatial_grid_size == 8
+    assert config.settings.recognition_architecture == "conv"
+    assert config.settings.decoder_architecture == "conv"
+    assert config.settings.observation_model == "discretized_logistic"
+    assert config.settings.decoder_num_mixtures == 5
+    assert config.options.categorical_prior == "pixelcnn"
+
+
+def test_parse_arguments_accepts_custom_cifar10_logistic_mixture_count():
+    config = cli.parse_arguments(
+        [
+            "--dataset", "CIFAR10",
+            "--num-mixtures", "7",
+            "--categorical-prior", "learned",
+        ]
+    )
+
+    assert config.settings.decoder_num_mixtures == 7
+    assert config.options.categorical_prior == "learned"
+
+
+def test_parse_arguments_accepts_independent_cifar10_components_and_grid():
+    config = cli.parse_arguments(
+        [
+            "--dataset", "CIFAR10",
+            "--num-components", "49",
+            "--spatial-grid-size", "5",
+        ]
+    )
+
+    assert config.settings.num_components == 49
+    assert config.settings.spatial_grid_size == 5
+
+
+def test_main_generates_rgb_artifacts_for_cifar10(
+    monkeypatch,
+    capsys,
+):
+    calls = []
+    run = object()
+
+    monkeypatch.setattr(
+        cli,
+        "run_experiment",
+        lambda **kwargs: calls.append(("training", kwargs)) or run,
+    )
+    monkeypatch.setattr(
+        cli,
+        "generate_experiment_artifacts",
+        lambda artifact_run: calls.append(("artifacts", artifact_run)),
+    )
+
+    cli.main(["--dataset", "CIFAR10"])
+
+    assert len(calls) == 2
+    assert calls[0][0] == "training"
+    assert calls[0][1]["settings"].image_shape == (3, 32, 32)
+    assert calls[1] == ("artifacts", run)
+    assert "Experiment completed successfully." in capsys.readouterr().out

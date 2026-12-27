@@ -3,13 +3,24 @@
 
 from __future__ import annotations
 
+from typing import Literal
+
 import torch
 from torch import nn
 
 from .codebook import StatisticalCodebook
 from .decoder import BernoulliDecoder, DecoderArchitecture
+from .discretized_logistic_decoder import DiscretizedLogisticMixtureDecoder
+from .image_geometry import (
+    ImageShape,
+    resolve_image_shape,
+    resolve_spatial_grid_shape,
+    spatial_grid_shape,
+)
 from .networks import ActivationName, BiasInitName, WeightInitName
 from .pixelcnn_prior import PixelCNNCategoricalPrior
+
+ObservationModel = Literal["bernoulli", "discretized_logistic"]
 
 
 class GenerativeModel(nn.Module):
@@ -37,13 +48,49 @@ class GenerativeModel(nn.Module):
         categorical_prior: str | None = None,
         prior_hidden_channels: int = 32,
         prior_layers: int = 5,
+        image_shape: ImageShape | None = None,
+        observation_model: ObservationModel = "bernoulli",
+        decoder_num_mixtures: int = 5,
+        decoder_conv_layers: int = 1,
+        spatial_grid_size: int | None = None,
     ) -> None:
         super().__init__()
 
         if codebook_structure not in {"global", "spatial"}:
             raise ValueError("codebook_structure must be 'global' or 'spatial'.")
-        if codebook_structure == "spatial" and num_components != 49:
-            raise ValueError("The 7 x 7 spatial latent grid requires 49 codebook components.")
+        if observation_model not in {"bernoulli", "discretized_logistic"}:
+            raise ValueError(
+                "observation_model must be bernoulli or discretized_logistic."
+            )
+        if (
+            observation_model == "discretized_logistic"
+            and decoder_architecture != "conv"
+        ):
+            raise ValueError(
+                "The discretized logistic observation model requires "
+                "a convolutional decoder."
+            )
+        if codebook_structure == "spatial" and decoder_architecture != "conv":
+            raise ValueError("A spatial codebook requires the convolutional decoder.")
+
+        resolved_image_shape = (
+            resolve_image_shape(image_shape, observation_dim)
+            if decoder_architecture == "conv"
+            else None
+        )
+        if codebook_structure != "spatial" and spatial_grid_size is not None:
+            raise ValueError(
+                "spatial_grid_size can only be set for a spatial codebook."
+            )
+        grid_shape = (
+            resolve_spatial_grid_shape(resolved_image_shape, spatial_grid_size)
+            if resolved_image_shape is not None and codebook_structure == "spatial"
+            else (
+                spatial_grid_shape(resolved_image_shape)
+                if resolved_image_shape is not None
+                else None
+            )
+        )
 
         resolved_prior = categorical_prior or (
             "learned" if learnable_prior else "uniform"
@@ -51,11 +98,21 @@ class GenerativeModel(nn.Module):
         if resolved_prior not in {"learned", "uniform", "pixelcnn"}:
             raise ValueError("categorical_prior must be learned, uniform, or pixelcnn.")
         if resolved_prior == "pixelcnn" and codebook_structure != "spatial":
-            raise ValueError("The PixelCNN categorical prior requires spatial codebook structure.")
+            raise ValueError(
+                "The PixelCNN categorical prior requires spatial codebook structure."
+            )
 
         self.codebook_structure = codebook_structure
         self.categorical_prior = resolved_prior
-        self.num_latent_positions = 49 if codebook_structure == "spatial" else 1
+        self.image_shape = resolved_image_shape
+        self.spatial_grid_shape = (
+            grid_shape if codebook_structure == "spatial" else None
+        )
+        self.num_latent_positions = (
+            grid_shape[0] * grid_shape[1]
+            if codebook_structure == "spatial" and grid_shape is not None
+            else 1
+        )
 
         self.codebook = StatisticalCodebook(
             num_components=num_components,
@@ -69,25 +126,51 @@ class GenerativeModel(nn.Module):
                 num_components=num_components,
                 hidden_channels=prior_hidden_channels,
                 num_layers=prior_layers,
+                grid_shape=grid_shape,
             )
             if resolved_prior == "pixelcnn"
             else None
         )
 
-        self.decoder = BernoulliDecoder(
-            latent_dim=latent_dim,
-            observation_dim=observation_dim,
-            hidden_dims=decoder_hidden_dims,
-            architecture=decoder_architecture,
-            codebook_structure=codebook_structure,
-            activation=decoder_activation,
-            weight_init=decoder_weight_init,
-            bias_init=decoder_bias_init,
-            bias_value=decoder_bias_value,
-            output_weight_init=decoder_output_weight_init,
-            output_bias_init=decoder_output_bias_init,
-            output_bias_value=decoder_output_bias_value,
-            negative_slope=decoder_negative_slope,
+        decoder_arguments = {
+            "latent_dim": latent_dim,
+            "observation_dim": observation_dim,
+            "codebook_structure": codebook_structure,
+            "activation": decoder_activation,
+            "weight_init": decoder_weight_init,
+            "bias_init": decoder_bias_init,
+            "bias_value": decoder_bias_value,
+            "output_weight_init": decoder_output_weight_init,
+            "output_bias_init": decoder_output_bias_init,
+            "output_bias_value": decoder_output_bias_value,
+            "negative_slope": decoder_negative_slope,
+            "conv_layers": decoder_conv_layers,
+            "spatial_grid_size": spatial_grid_size,
+        }
+        if observation_model == "bernoulli":
+            self.decoder = BernoulliDecoder(
+                hidden_dims=decoder_hidden_dims,
+                architecture=decoder_architecture,
+                image_shape=resolved_image_shape,
+                **decoder_arguments,
+            )
+        else:
+            if resolved_image_shape is None:
+                raise ValueError(
+                    "The discretized logistic decoder requires an "
+                    "explicit RGB image shape."
+                )
+            self.decoder = DiscretizedLogisticMixtureDecoder(
+                image_shape=resolved_image_shape,
+                num_mixtures=decoder_num_mixtures,
+                **decoder_arguments,
+            )
+
+        self.observation_model = observation_model
+        self.decoder_num_mixtures = (
+            decoder_num_mixtures
+            if observation_model == "discretized_logistic"
+            else None
         )
 
         self.num_components = num_components
@@ -95,7 +178,7 @@ class GenerativeModel(nn.Module):
         self.observation_dim = observation_dim
 
     def forward(self, z: torch.Tensor) -> torch.Tensor:
-        """Return decoder logits for p_theta(x | z)."""
+        """Return the decoder output parameters for p_theta(x | z)."""
         return self.decoder(z)
 
     def log_joint_terms(

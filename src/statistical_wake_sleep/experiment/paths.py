@@ -11,7 +11,7 @@ from statistical_wake_sleep.experiment.config import (
     ExperimentSettings,
 )
 
-_NETWORK_INITIALIZATION_FIELDS = (
+_NETWORK_CONFIGURATION_FIELDS = (
     "recognition_activation",
     "recognition_weight_init",
     "recognition_bias_init",
@@ -20,6 +20,8 @@ _NETWORK_INITIALIZATION_FIELDS = (
     "recognition_head_weight_init",
     "recognition_head_bias_init",
     "recognition_head_bias_value",
+    "recognition_conv_layers",
+    "decoder_conv_layers",
     "decoder_activation",
     "decoder_weight_init",
     "decoder_bias_init",
@@ -32,21 +34,25 @@ _NETWORK_INITIALIZATION_FIELDS = (
 
 
 def _network_configuration_suffix(settings: ExperimentSettings) -> str:
-    """Return a stable suffix for non-default network initialization."""
+    """Return a stable suffix for non-default network configuration."""
     defaults = ExperimentSettings()
 
     if all(
         getattr(settings, field) == getattr(defaults, field)
-        for field in _NETWORK_INITIALIZATION_FIELDS
+        for field in _NETWORK_CONFIGURATION_FIELDS
     ):
         return ""
 
     configuration = {
         field: getattr(settings, field)
-        for field in _NETWORK_INITIALIZATION_FIELDS
+        for field in _NETWORK_CONFIGURATION_FIELDS
+        if (
+            field not in {"recognition_conv_layers", "decoder_conv_layers"}
+            or getattr(settings, field) != getattr(defaults, field)
+        )
     }
 
-    # Include architecture dimensions once a custom initialization is used.
+    # Include architecture dimensions once a non-default network configuration is used.
     configuration["decoder_hidden_dims"] = settings.decoder_hidden_dims
     configuration["recognition_hidden_dims"] = settings.recognition_hidden_dims
 
@@ -76,9 +82,11 @@ class ExperimentPaths:
         settings: ExperimentSettings,
         root: Path = Path("checkpoints"),
     ) -> ExperimentPaths:
-        dataset_prefix = (
-            "mnist" if settings.dataset == "MNIST" else "fashion_mnist"
-        )
+        dataset_prefix = {
+            "MNIST": "mnist",
+            "FashionMNIST": "fashion_mnist",
+            "CIFAR10": "cifar10",
+        }[settings.dataset]
 
         if options.categorical_prior == "pixelcnn":
             name = (
@@ -121,6 +129,29 @@ class ExperimentPaths:
                 name += "_wake_analytic"
             elif options.wake_codebook_estimator == "disabled":
                 name += "_wake_disabled"
+
+        if settings.codebook_structure == "spatial":
+            legacy_geometry = (
+                (64, 8)
+                if settings.dataset == "CIFAR10"
+                else (49, 7)
+            )
+            geometry = (settings.num_components, settings.spatial_grid_size)
+            if geometry != legacy_geometry:
+                name += f"_m{settings.num_components}_g{settings.spatial_grid_size}"
+
+        sleep_moment_weight = (
+            options.objective_config.sleep.moment_matching
+        )
+        if sleep_moment_weight > 0.0:
+            moment_weight = f"{sleep_moment_weight:g}".replace(".", "p")
+            variance_weight = (
+                f"{options.objective_config.sleep.moment_matching_variance_weight:g}"
+                .replace(".", "p")
+            )
+            name += f"_sleepmm_{moment_weight}"
+            if options.objective_config.sleep.moment_matching_variance_weight != 1.0:
+                name += f"_var{variance_weight}"
 
         if options.codebook_update == "online-moments":
             decay = f"{options.online_moments_decay:g}".replace(".", "p")

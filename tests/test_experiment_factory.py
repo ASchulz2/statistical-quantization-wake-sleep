@@ -297,6 +297,8 @@ def test_factory_wires_objective_config(monkeypatch):
         "sleep": {
             "categorical_posterior_nll": 0.25,
             "conditional_gaussian_posterior_nll": 3.0,
+            "moment_matching": 0.0,
+            "moment_matching_variance_weight": 1.0,
         },
         "recognition": {
             "mutual_information_reward": 0.4,
@@ -373,6 +375,8 @@ def test_factory_forwards_network_settings_and_records_metadata(monkeypatch):
     metadata = components.experiment_config
 
     assert metadata["recognition_activation"] == "leaky_relu"
+    assert metadata["recognition_conv_layers"] == settings.recognition_conv_layers
+    assert metadata["decoder_conv_layers"] == settings.decoder_conv_layers
     assert metadata["recognition_weight_init"] == "kaiming_normal"
     assert metadata["recognition_head_bias_value"] == 0.15
     assert metadata["decoder_activation"] == "gelu"
@@ -380,6 +384,33 @@ def test_factory_forwards_network_settings_and_records_metadata(monkeypatch):
     assert metadata["decoder_output_weight_init"] == "orthogonal"
     assert metadata["decoder_output_bias_value"] == 0.15
 
+
+def test_factory_forwards_configurable_convolutional_depth():
+    settings = ExperimentSettings(
+        dataset="CIFAR10",
+        recognition_conv_layers=4,
+        decoder_conv_layers=3,
+        prior_hidden_channels=4,
+        prior_layers=1,
+    )
+    model = factory._create_model(
+        settings,
+        ExperimentOptions(categorical_prior="pixelcnn"),
+    )
+
+    recognition_convolutions = [
+        layer for layer in model.recognition.encoder if isinstance(layer, nn.Conv2d)
+    ]
+    decoder_convolutions = [
+        layer
+        for layer in model.generative.decoder.network
+        if isinstance(layer, (nn.Conv2d, nn.ConvTranspose2d))
+    ]
+
+    assert len(recognition_convolutions) == 4
+    assert model.recognition.conv_layers == 4
+    assert model.generative.decoder.conv_layers == 3
+    assert len(decoder_convolutions) == 4
 
 
 def test_factory_wires_convolutional_recognition_architecture(monkeypatch):
@@ -459,3 +490,90 @@ def test_factory_applies_stage1_pixel_bias_for_convolutional_decoder(
         output_bias,
         torch.full_like(output_bias, expected_bias.item()),
     )
+
+
+def test_factory_wires_native_cifar10_rgb_pipeline(monkeypatch):
+    captured = {}
+
+    fake_data = SimpleNamespace(
+        pixel_means=torch.full((3072,), 0.4),
+        train=[],
+        validation=[],
+        test=[],
+        codebook_initialization=[],
+    )
+
+    def fake_cifar10_loader(config):
+        captured["config"] = config
+        return fake_data
+
+    monkeypatch.setattr(
+        factory,
+        "create_cifar10_dataloaders",
+        fake_cifar10_loader,
+    )
+    monkeypatch.setattr(factory, "seed_everything", lambda seed: None)
+
+    settings = ExperimentSettings(
+        dataset="CIFAR10",
+        num_components=7,
+        spatial_grid_size=5,
+        observation_dim=3072,
+        recognition_architecture="conv",
+        decoder_architecture="conv",
+        codebook_structure="spatial",
+        decoder_num_mixtures=7,
+        batch_size=16,
+        data_dir=Path("cifar-data"),
+        download=False,
+    )
+    options = ExperimentOptions(
+        categorical_prior="pixelcnn",
+        initialization="random",
+        mutual_information_weight=0.5,
+    )
+
+    components = factory.create_experiment_components(options, settings)
+
+    assert captured["config"].data_dir == settings.data_dir
+    assert captured["config"].batch_size == settings.batch_size
+    assert captured["config"].seed == settings.seed
+    assert captured["config"].download is False
+
+    assert components.model.image_shape == (3, 32, 32)
+    assert components.model.observation_dim == 3072
+    assert components.model.num_components == 7
+    assert components.model.num_latent_positions == 25
+    assert components.model.spatial_grid_shape == (5, 5)
+    assert components.model.observation_model == "discretized_logistic"
+    assert components.model.decoder_num_mixtures == 7
+    assert components.model.generative.spatial_prior is not None
+
+    decoder = components.model.generative.decoder
+    assert decoder.image_shape == (3, 32, 32)
+    assert decoder.num_mixtures == 7
+
+    # The factory places the model on the trainer's selected device. Match
+    # every direct decoder input to that device (CUDA when available).
+    device = next(decoder.parameters()).device
+    latents = torch.randn(2, 25, 2, device=device)
+    assert decoder(latents).shape == (2, 70, 32, 32)
+
+    observations = torch.rand(2, 3072, device=device) * 2.0 - 1.0
+    log_probability = decoder.log_prob(observations, latents)
+    assert log_probability.shape == (2,)
+    assert torch.isfinite(log_probability).all()
+
+    metadata = components.experiment_config
+    assert metadata["dataset"] == "CIFAR10"
+    assert metadata["image_shape"] == [3, 32, 32]
+    assert metadata["num_components"] == 7
+    assert metadata["num_latent_positions"] == 25
+    assert metadata["spatial_grid_size"] == 5
+    assert metadata["spatial_grid_shape"] == [5, 5]
+    assert metadata["observation_model"] == "discretized_logistic"
+    assert metadata["decoder_num_mixtures"] == 7
+    assert metadata["channel_order"] == "RGB"
+    assert metadata["input_range"] == [-1.0, 1.0]
+    assert metadata["input_quantization_levels"] == 256
+    assert metadata["pixel_mean_initialization_range"] == [0.0, 1.0]

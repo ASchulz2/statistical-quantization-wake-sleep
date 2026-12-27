@@ -3,10 +3,12 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import asdict
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
 import torch
 from torch import nn
 
@@ -56,6 +58,8 @@ class FakeTrainer:
 class FakeModel(nn.Module):
     def __init__(self, num_components: int) -> None:
         super().__init__()
+        # The default global codebook has one latent position.
+        self.num_latent_positions = 1
         self.generative = SimpleNamespace(
             codebook=SimpleNamespace(
                 variances=torch.ones(num_components, 2)
@@ -143,6 +147,11 @@ def install_runner_mocks(
     )
     monkeypatch.setattr(
         runner,
+        "print_model_specifications",
+        lambda *args, **kwargs: None,
+    )
+    monkeypatch.setattr(
+        runner,
         "evaluate_model",
         lambda *args, **kwargs: validation_metrics,
     )
@@ -170,8 +179,16 @@ def test_fresh_run_trains_and_saves_all_best_checkpoints(
     monkeypatch,
     capsys,
 ) -> None:
+    import statistical_wake_sleep.experiment.runner as runner
+
     settings = ExperimentSettings(num_components=2)
     options = ExperimentOptions(epochs=1)
+    clock_values = iter((10.0, 13.25))
+    monkeypatch.setattr(
+        runner.time,
+        "perf_counter",
+        lambda: next(clock_values),
+    )
 
     components, _, saved_checkpoints = install_runner_mocks(
         monkeypatch,
@@ -187,6 +204,18 @@ def test_fresh_run_trains_and_saves_all_best_checkpoints(
     assert result.state.completed_epochs == 1
     assert len(components.trainer.history) == 1
     assert len(result.state.validation_history) == 1
+    assert result.state.epoch_runtime_seconds == [3.25]
+
+    history_payload = json.loads(
+        result.paths.history.read_text(encoding="utf-8")
+    )
+    assert history_payload["epochs"][0]["runtime_seconds"] == 3.25
+    assert (
+        history_payload["runtime_summary"][
+            "total_training_validation_seconds"
+        ]
+        == 3.25
+    )
 
     assert result.paths.latest in saved_checkpoints
     assert result.paths.best_wake in saved_checkpoints
@@ -202,9 +231,12 @@ def test_fresh_run_trains_and_saves_all_best_checkpoints(
     assert result.paths.history.is_file()
 
     output = capsys.readouterr().out
+    assert "Latent positions:    1" in output
     assert "Best validation soft commitment MSE/dim: 0.150000" in output
     assert "Best validation reconstruction NLL (nats/image): 8.000000" in output
     assert "Final validation soft commitment MSE/dim: 0.150000" in output
+    assert "Runtime (training + validation): 00:00:03.25" in output
+    assert "Total measured time:        00:00:03.25" in output
 
 
 def test_resume_recovers_interrupted_best_checkpoint_updates(
@@ -389,5 +421,115 @@ def test_resume_accepts_legacy_flat_objective_configuration():
 
     _validate_resume_configuration(
         legacy_saved_state,
+        current_config,
+    )
+
+
+
+def test_resume_accepts_legacy_default_spatial_geometry_metadata():
+    from statistical_wake_sleep.experiment.runner import (
+        _validate_resume_configuration,
+    )
+
+    legacy_config = {
+        "dataset": "CIFAR10",
+        "num_components": 64,
+        "codebook_structure": "spatial",
+        "num_latent_positions": 64,
+        "image_shape": [3, 32, 32],
+        "prior_hidden_channels": 32,
+        "prior_layers": 5,
+        "initialization": "random",
+        "wake_codebook_estimator": "sampled",
+        "codebook_update": "gradient",
+        "online_moments_decay": 0.99,
+        "online_moments_min_effective_mass": 1.0,
+        "online_moments_variance_epsilon": 1e-4,
+        "mutual_information_weight": 0.0,
+        "objective_config": asdict(ObjectiveConfig()),
+    }
+    current_config = {
+        **legacy_config,
+        "spatial_grid_size": 8,
+        "spatial_grid_shape": [8, 8],
+    }
+
+    _validate_resume_configuration(
+        {"experiment_config": legacy_config},
+        current_config,
+    )
+
+
+def test_resume_rejects_a_custom_grid_that_differs_from_legacy_default():
+    from statistical_wake_sleep.experiment.runner import (
+        _validate_resume_configuration,
+    )
+
+    legacy_config = {
+        "dataset": "CIFAR10",
+        "num_components": 64,
+        "codebook_structure": "spatial",
+        "num_latent_positions": 64,
+        "image_shape": [3, 32, 32],
+        "prior_hidden_channels": 32,
+        "prior_layers": 5,
+        "initialization": "random",
+        "wake_codebook_estimator": "sampled",
+        "codebook_update": "gradient",
+        "online_moments_decay": 0.99,
+        "online_moments_min_effective_mass": 1.0,
+        "online_moments_variance_epsilon": 1e-4,
+        "mutual_information_weight": 0.0,
+        "objective_config": asdict(ObjectiveConfig()),
+    }
+    custom_config = {
+        **legacy_config,
+        "num_latent_positions": 25,
+        "spatial_grid_size": 5,
+        "spatial_grid_shape": [5, 5],
+    }
+
+    with pytest.raises(ValueError, match="configuration differs"):
+        _validate_resume_configuration(
+            {"experiment_config": legacy_config},
+            custom_config,
+        )
+
+
+def test_resume_normalizes_legacy_nested_sleep_objective_weights():
+    from dataclasses import asdict
+
+    from statistical_wake_sleep.experiment.runner import (
+        _validate_resume_configuration,
+    )
+
+    legacy_objective = asdict(ObjectiveConfig())
+    del legacy_objective["sleep"]["moment_matching"]
+    del legacy_objective["sleep"]["moment_matching_variance_weight"]
+
+    shared_config = {
+        "dataset": "MNIST",
+        "num_components": 4,
+        "codebook_structure": "global",
+        "num_latent_positions": 1,
+        "initialization": "random",
+        "wake_codebook_estimator": "sampled",
+        "codebook_update": "gradient",
+        "online_moments_decay": 0.99,
+        "online_moments_min_effective_mass": 1.0,
+        "online_moments_variance_epsilon": 1e-4,
+        "mutual_information_weight": 0.0,
+    }
+    saved_config = {
+        **shared_config,
+        "objective_config": legacy_objective,
+    }
+    current_config = {
+        **shared_config,
+        "objective_config": asdict(ObjectiveConfig()),
+    }
+
+    _validate_resume_configuration(
+        {"experiment_config": saved_config},
         current_config,
     )

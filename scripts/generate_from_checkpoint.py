@@ -1,7 +1,9 @@
-"""Interactively generate MNIST samples from a saved Wake-Sleep checkpoint.
+"""Interactively generate samples from a saved Wake-Sleep checkpoint.
 
-The script loads only the model weights and experiment architecture metadata.
-It does not construct training data loaders or restore optimizer state.
+The script loads model weights and experiment architecture metadata. It
+supports the Bernoulli grayscale models and native RGB discretized-logistic
+CIFAR-10 checkpoints without constructing training data loaders or restoring
+optimizer state.
 """
 
 from __future__ import annotations
@@ -77,6 +79,12 @@ def _create_model(
         categorical_prior=categorical_prior,
         prior_hidden_channels=settings.prior_hidden_channels,
         prior_layers=settings.prior_layers,
+        recognition_conv_layers=settings.recognition_conv_layers,
+        decoder_conv_layers=settings.decoder_conv_layers,
+        spatial_grid_size=settings.spatial_grid_size,
+        image_shape=settings.image_shape,
+        observation_model=settings.observation_model,
+        decoder_num_mixtures=settings.decoder_num_mixtures,
         learnable_prior=categorical_prior == "learned",
         recognition_activation=settings.recognition_activation,
         recognition_weight_init=settings.recognition_weight_init,
@@ -272,8 +280,16 @@ def run_interactive_generation(
     seed: int,
     standard_deviation_scale: float = 1.0,
     device: torch.device,
+    image_shape: tuple[int, ...] | None = None,
 ) -> None:
-    """Generate prior samples and prompt for further interactive rounds."""
+    """Generate prior samples and prompt for further interactive rounds.
+
+    Image geometry defaults to the model metadata, with 28 x 28 grayscale
+    retained as the fallback for legacy MLP checkpoints.
+    """
+    if image_shape is None:
+        image_shape = model.image_shape or (1, 28, 28)
+
     output_dir.mkdir(parents=True, exist_ok=True)
     round_number = 1
     num_images = initial_num_images
@@ -306,12 +322,12 @@ def run_interactive_generation(
                 seed=round_seed,
                 standard_deviation_scale=standard_deviation_scale,
                 device=device,
-                image_shape=(1, 28, 28),
+                image_shape=image_shape,
                 checkpoint_label=f"{checkpoint_label} | round {round_number}",
             )
             print(
-                f"Generated {num_images} PixelCNN maps, Bernoulli observations, "
-                f"and decoder-probability grids in round {round_number} "
+                f"Generated {num_images} PixelCNN maps and observation grids "
+                f"in round {round_number} "
                 f"(std scale {standard_deviation_scale:g}): {saved_path}"
             )
         else:
@@ -323,11 +339,16 @@ def run_interactive_generation(
                 seed=round_seed,
                 standard_deviation_scale=standard_deviation_scale,
                 device=device,
-                image_shape=(1, 28, 28),
+                image_shape=image_shape,
                 checkpoint_label=f"{checkpoint_label} | round {round_number}",
             )
+            output_description = (
+                "RGB prior samples"
+                if model.observation_model == "discretized_logistic"
+                else "sample/probability pairs"
+            )
             print(
-                f"Generated {num_images} sample/probability pairs in round "
+                f"Generated {num_images} {output_description} in round "
                 f"{round_number} (std scale {standard_deviation_scale:g}): "
                 f"{saved_path}"
             )
@@ -478,16 +499,38 @@ def main(argv: list[str] | None = None) -> None:
 
     print(f"Checkpoint: {args.checkpoint}")
     print(f"Completed epochs in checkpoint: {completed_epochs}")
+    print(f"Dataset: {settings.dataset}")
+    print(
+        f"Observation model: {settings.observation_model}; "
+        f"image shape: {settings.image_shape}; "
+        f"observation dimension: {settings.observation_dim}"
+    )
+    if settings.observation_model == "discretized_logistic":
+        print(
+            "Logistic mixture components per pixel: "
+            f"{settings.decoder_num_mixtures}"
+        )
     print(
         f"Model: M={settings.num_components}, "
         f"d_z={settings.latent_dim}, "
         f"positions={model.num_latent_positions}, "
         f"codebook={settings.codebook_structure}"
     )
+    recognition_depth = (
+        f"conv_layers={settings.recognition_conv_layers}"
+        if settings.recognition_architecture == "conv"
+        else f"hidden_layers={len(settings.recognition_hidden_dims)}"
+    )
+    decoder_depth = (
+        f"conv_layers={settings.decoder_conv_layers}"
+        if settings.decoder_architecture == "conv"
+        else f"hidden_layers={len(settings.decoder_hidden_dims)}"
+    )
     print(
         "Recognition network: "
         f"{settings.recognition_architecture}, "
         f"hidden={settings.recognition_hidden_dims}, "
+        f"{recognition_depth}, "
         f"activation={settings.recognition_activation}, "
         f"weight_init={settings.recognition_weight_init}, "
         f"bias_init={settings.recognition_bias_init}, "
@@ -498,6 +541,7 @@ def main(argv: list[str] | None = None) -> None:
         "Generative decoder: "
         f"{settings.decoder_architecture}, "
         f"hidden={settings.decoder_hidden_dims}, "
+        f"{decoder_depth}, "
         f"activation={settings.decoder_activation}, "
         f"weight_init={settings.decoder_weight_init}, "
         f"bias_init={settings.decoder_bias_init}, "
@@ -535,6 +579,7 @@ def main(argv: list[str] | None = None) -> None:
         seed=args.seed,
         standard_deviation_scale=args.standard_deviation_scale,
         device=device,
+        image_shape=settings.image_shape,
     )
 
 

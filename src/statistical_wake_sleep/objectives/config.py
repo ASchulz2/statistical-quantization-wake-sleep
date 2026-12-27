@@ -38,6 +38,8 @@ class SleepLossWeights:
 
     categorical_posterior_nll: float = 1.0
     conditional_gaussian_posterior_nll: float = 1.0
+    moment_matching: float = 0.0
+    moment_matching_variance_weight: float = 1.0
 
     def __post_init__(self) -> None:
         _validate_nonnegative_weights(self)

@@ -19,7 +19,7 @@ def categorical_mutual_information(
     """Estimate categorical information from recognition probabilities.
 
     For a global code, this is I_q(X; K). For a spatial code, it is the sum
-    of the 49 position-wise marginal informations I_q(X; K_l). The latter
+    of the position-wise marginal informations I_q(X; K_l). The latter
     is a local information reward, not the joint map information when
     aggregate component assignments are dependent across positions.
 

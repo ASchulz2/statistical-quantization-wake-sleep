@@ -30,11 +30,17 @@ class SleepObjectiveTerms:
 
     categorical_posterior_nll: Tensor
     conditional_gaussian_posterior_nll: Tensor
+    moment_matching_mean_mse: Tensor
+    moment_matching_variance_mse: Tensor
     diagnostics: SleepBatchDiagnostics
 
     @property
     def total(self) -> Tensor:
-        """Return the unweighted sum of the two Sleep loss terms."""
+        """Return the unweighted sum of the two base Sleep likelihood terms.
+
+        Moment-matching terms remain separate so the trainer can apply their
+        configured outer and variance weights without changing this API.
+        """
         return (
             self.categorical_posterior_nll
             + self.conditional_gaussian_posterior_nll
@@ -127,6 +133,105 @@ def _stratified_component_batch(
         latent_vectors,
         observations,
         importance_weights,
+    )
+
+
+def _sleep_moment_matching_terms(
+    model: WakeSleepModel,
+    component_indices: Tensor,
+    posterior_means: Tensor,
+    posterior_variances: Tensor,
+    codebook_means: Tensor,
+    codebook_variances: Tensor,
+    *,
+    component_sampling: SleepComponentSampling,
+) -> tuple[Tensor, Tensor]:
+    """Match recovered batch moments to the generator codebook.
+
+    Absent components contribute zero. Standard factorized sampling uses
+    inclusion probabilities 1 - (1 - pi_k)**A; stratified sampling uses
+    its uniform-subset inclusion probability when A < M. Thus missing
+    components are corrected without renormalizing the observed subset.
+    PixelCNN instead uses empirical assignment frequencies.
+    """
+    indices = component_indices.reshape(-1)
+    counts = torch.bincount(indices, minlength=model.num_components)
+    active = counts > 0
+    safe_counts = counts.clamp_min(1).to(dtype=posterior_means.dtype)
+
+    first_moments = posterior_means.new_zeros(
+        (model.num_components, model.latent_dim)
+    ).index_add(0, indices, posterior_means)
+    second_moments = (
+        posterior_variances + posterior_means.square()
+    )
+    second_moments = posterior_means.new_zeros(
+        (model.num_components, model.latent_dim)
+    ).index_add(0, indices, second_moments)
+
+    recovered_means = first_moments / safe_counts.unsqueeze(-1)
+    recovered_variances = (
+        second_moments / safe_counts.unsqueeze(-1)
+        - recovered_means.square()
+    ).clamp_min(torch.finfo(posterior_means.dtype).tiny)
+
+    target_means = codebook_means.detach().to(
+        device=posterior_means.device,
+        dtype=posterior_means.dtype,
+    )
+    target_variances = codebook_variances.detach().to(
+        device=posterior_variances.device,
+        dtype=posterior_variances.dtype,
+    )
+
+    if model.categorical_prior == "pixelcnn":
+        # Pooling across the spatial map estimates the empirical marginal
+        # component frequencies for the shared codebook.
+        component_weights = counts.to(dtype=posterior_means.dtype)
+        component_weights = component_weights / component_weights.sum()
+    else:
+        prior_probs = model.generative.codebook.prior_probs.detach().to(
+            device=posterior_means.device,
+            dtype=torch.float64,
+        )
+        num_assignments = indices.numel()
+        if component_sampling == "stratified":
+            if num_assignments < model.num_components:
+                # The sampler selects a uniform subset without replacement.
+                component_weights = prior_probs * (
+                    model.num_components / num_assignments
+                )
+            else:
+                # Every component is present in the balanced design.
+                component_weights = prior_probs
+        else:
+            # Standard prior sampling includes component k with probability
+            # 1 - (1 - pi_k)**A. Horvitz-Thompson weights recover the
+            # full prior-weighted sum when a component is represented.
+            inclusion_probs = -torch.expm1(
+                num_assignments * torch.log1p(-prior_probs)
+            )
+            component_weights = prior_probs / inclusion_probs.clamp_min(
+                torch.finfo(prior_probs.dtype).tiny
+            )
+
+        component_weights = component_weights.to(
+            dtype=posterior_means.dtype
+        )
+        component_weights = component_weights * active.to(
+            dtype=component_weights.dtype
+        )
+
+    mean_squared_error = (
+        recovered_means - target_means
+    ).square().sum(dim=-1)
+    variance_squared_error = (
+        recovered_variances - target_variances
+    ).square().sum(dim=-1)
+
+    return (
+        (component_weights * mean_squared_error).sum(),
+        (component_weights * variance_squared_error).sum(),
     )
 
 
@@ -248,6 +353,18 @@ def sleep_objective_terms(
         selected_means = posterior_means[rows, component_indices]
         selected_variances = posterior_variances[rows, component_indices]
 
+    moment_matching_mean_mse, moment_matching_variance_mse = (
+        _sleep_moment_matching_terms(
+            model,
+            diagnostic_indices,
+            selected_means,
+            selected_variances,
+            codebook_means,
+            codebook_variances,
+            component_sampling=component_sampling,
+        )
+    )
+
     diagnostics = SleepBatchDiagnostics(
         component_indices=diagnostic_indices.detach(),
         posterior_means=selected_means.detach(),
@@ -261,6 +378,8 @@ def sleep_objective_terms(
     return SleepObjectiveTerms(
         categorical_posterior_nll=categorical_nll,
         conditional_gaussian_posterior_nll=gaussian_nll,
+        moment_matching_mean_mse=moment_matching_mean_mse,
+        moment_matching_variance_mse=moment_matching_variance_mse,
         diagnostics=diagnostics,
     )
 
@@ -272,7 +391,11 @@ def sleep_objective(
     *,
     component_sampling: SleepComponentSampling = "standard",
 ) -> Tensor:
-    """Compute the scalar Sleep objective; preserves the existing API."""
+    """Compute the base Sleep likelihood objective; preserve the existing API.
+
+    The trainer composes the optional moment-matching penalty using the
+    configured Sleep objective weights.
+    """
     return sleep_objective_terms(
         model,
         batch_size,

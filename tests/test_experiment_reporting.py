@@ -16,12 +16,22 @@ from statistical_wake_sleep.evaluation import (
     ComponentDigitAssociations,
     ValidationMetrics,
 )
+from statistical_wake_sleep.experiment.config import ExperimentSettings
 from statistical_wake_sleep.experiment.reporting import (
     check_finite_values,
     print_component_diagnostics,
     print_epoch_metrics,
+    print_model_specifications,
+    print_runtime_summary,
     save_component_digit_table,
     save_history_json,
+)
+from statistical_wake_sleep.models import WakeSleepModel
+from statistical_wake_sleep.objectives import (
+    ObjectiveConfig,
+    RecognitionObjectiveWeights,
+    SleepLossWeights,
+    WakeLossWeights,
 )
 from statistical_wake_sleep.training import EpochMetrics
 
@@ -138,7 +148,14 @@ def test_check_finite_values_rejects_non_finite_parameter() -> None:
 
 
 def test_save_history_json_preserves_expected_schema(tmp_path) -> None:
-    training_metrics = make_training_metrics()
+    training_metrics = replace(
+        make_training_metrics(),
+        generative_objective=12.0,
+        recognition_objective=8.0,
+        sleep_moment_matching_loss=0.3,
+        sleep_moment_matching_mean_mse=0.1,
+        sleep_moment_matching_variance_mse=0.2,
+    )
     validation_history = [
         {
             "validation_wake_loss": 11.0,
@@ -161,6 +178,7 @@ def test_save_history_json_preserves_expected_schema(tmp_path) -> None:
         best_soft_commitment_epoch=1,
         best_validation_reconstruction_nll=8.0,
         best_reconstruction_nll_epoch=1,
+        epoch_runtime_seconds=[12.5],
     )
 
     payload = json.loads(output_path.read_text(encoding="utf-8"))
@@ -187,6 +205,17 @@ def test_save_history_json_preserves_expected_schema(tmp_path) -> None:
         ]
         == 0.27
     )
+    assert payload["epochs"][0]["training"]["generative_objective"] == 12.0
+    assert payload["epochs"][0]["training"]["recognition_objective"] == 8.0
+    assert payload["epochs"][0]["training"]["sleep_moment_matching_loss"] == 0.3
+    assert (
+        payload["epochs"][0]["training"]["sleep_moment_matching_mean_mse"]
+        == 0.1
+    )
+    assert (
+        payload["epochs"][0]["training"]["sleep_moment_matching_variance_mse"]
+        == 0.2
+    )
     assert payload["completed_epochs"] == 1
     assert payload["best_epoch"] == 1
     assert payload["best_validation_wake_loss"] == 11.0
@@ -201,6 +230,11 @@ def test_save_history_json_preserves_expected_schema(tmp_path) -> None:
     assert payload["best_reconstruction_nll_epoch"] == 1
     assert payload["epochs"][0]["training"]["epoch"] == 1
     assert payload["epochs"][0]["validation"] == validation_history[0]
+    assert payload["epochs"][0]["runtime_seconds"] == 12.5
+    assert payload["runtime_summary"]["total_training_validation_seconds"] == 12.5
+    assert payload["runtime_summary"]["mean_epoch_seconds"] == 12.5
+    assert payload["runtime_summary"]["measured_epochs"] == 1
+    assert payload["runtime_summary"]["unmeasured_epochs"] == 0
     assert not output_path.with_name(output_path.name + ".tmp").exists()
 
 
@@ -258,15 +292,72 @@ def test_save_component_digit_table_writes_expected_csv(tmp_path) -> None:
     assert rows[2] == ["1", "4", "1", "3", "0.25", "0.75"]
 
 
+def test_print_model_specifications_reports_rgb_pixelcnn_architecture(
+    capsys,
+) -> None:
+    settings = ExperimentSettings(
+        dataset="CIFAR10",
+        prior_hidden_channels=4,
+        prior_layers=1,
+        decoder_num_mixtures=2,
+        recognition_conv_layers=3,
+        decoder_conv_layers=2,
+    )
+    model = WakeSleepModel(
+        num_components=settings.num_components,
+        latent_dim=settings.latent_dim,
+        observation_dim=settings.observation_dim,
+        decoder_hidden_dims=settings.decoder_hidden_dims,
+        recognition_hidden_dims=settings.recognition_hidden_dims,
+        recognition_architecture=settings.recognition_architecture,
+        decoder_architecture=settings.decoder_architecture,
+        codebook_structure=settings.codebook_structure,
+        categorical_prior="pixelcnn",
+        prior_hidden_channels=settings.prior_hidden_channels,
+        prior_layers=settings.prior_layers,
+        image_shape=settings.image_shape,
+        observation_model=settings.observation_model,
+        decoder_num_mixtures=settings.decoder_num_mixtures,
+        recognition_conv_layers=settings.recognition_conv_layers,
+        decoder_conv_layers=settings.decoder_conv_layers,
+        recognition_activation=settings.recognition_activation,
+        decoder_activation=settings.decoder_activation,
+    )
+
+    print_model_specifications(model, settings)
+
+    output = capsys.readouterr().out
+
+    assert "Observation: 3 x 32 x 32 (D=3072)" in output
+    assert "Spatial layout: 8 x 8 (64 positions, row-major)" in output
+    assert "Encoder: Conv2d 3->32->64" in output
+    assert "3 convolutional layers total" in output
+    assert "feature map 64 x 8 x 8" in output
+    assert "2 hidden convolutional blocks" in output
+    assert "row-major PixelCNN; 4 hidden channels, 1 masked residual block with SiLU" in output
+    assert "discretized mixture of logistics; 2 mixtures/pixel" in output
+    assert "20 output parameter channels" in output
+    assert "Recognition total:" in output
+    assert "Generative total:" in output
+    expected_total_parameters = sum(
+        parameter.numel()
+        for parameter in model.parameters()
+        if parameter.requires_grad
+    )
+    assert f"Model total:               {expected_total_parameters:,}" in output
+
+
 def test_print_epoch_metrics_includes_key_sections(capsys) -> None:
     print_epoch_metrics(
         make_training_metrics(),
         make_validation_metrics(),
+        epoch_runtime_seconds=65.25,
     )
 
     output = capsys.readouterr().out
 
     assert "Epoch 1" in output
+    assert "Runtime (training + validation): 00:01:05.25" in output
     assert "Training" in output
     assert "Validation" in output
     assert "Categorical posterior" in output
@@ -277,6 +368,40 @@ def test_print_epoch_metrics_includes_key_sections(capsys) -> None:
     assert "Posterior-mass-weighted variance decomposition" in output
     assert "Between-component C_q" in output
     assert "Marginal posterior total" in output
+
+
+def test_print_epoch_metrics_uses_rgb_spatial_pixel_count(capsys) -> None:
+    print_epoch_metrics(
+        make_training_metrics(),
+        make_validation_metrics(),
+        num_pixels=1024,
+    )
+
+    output = capsys.readouterr().out
+
+    assert "Reconstruction NLL/pixel: 0.007812" in output
+
+
+def test_print_runtime_summary_reports_total_mean_and_untimed_epochs(
+    capsys,
+) -> None:
+    print_runtime_summary([60.2, 120.4, None])
+
+    output = capsys.readouterr().out
+
+    assert "Runtime (training + validation)" in output
+    assert "Total measured time:        00:03:00.60" in output
+    assert "Mean epoch time:            00:01:30.30" in output
+    assert "Timed epochs:               2/3" in output
+    assert "Older epochs without timing: 1" in output
+
+
+def test_print_runtime_summary_handles_no_timing_data(capsys) -> None:
+    print_runtime_summary([None, None])
+
+    output = capsys.readouterr().out
+
+    assert "Timing data:                unavailable" in output
 
 
 def test_check_finite_values_rejects_missing_validation_soft_commitment():
@@ -397,3 +522,72 @@ def test_save_component_digit_table_supports_class_labels(tmp_path) -> None:
         "class_0_count",
         "class_1_count",
     ]
+
+
+def test_print_epoch_metrics_reports_used_objectives_and_weighted_terms(
+    capsys,
+) -> None:
+    objective_config = ObjectiveConfig(
+        wake=WakeLossWeights(
+            decoder_nll=2.0,
+            categorical_prior_nll=0.5,
+            codebook_nll=0.25,
+        ),
+        sleep=SleepLossWeights(
+            categorical_posterior_nll=1.5,
+            conditional_gaussian_posterior_nll=0.75,
+            moment_matching=0.2,
+            moment_matching_variance_weight=3.0,
+        ),
+        recognition=RecognitionObjectiveWeights(
+            mutual_information_reward=0.4,
+            categorical_prior_kl=0.1,
+        ),
+    )
+    training_metrics = replace(
+        make_training_metrics(),
+        generative_objective=12.0,
+        recognition_objective=8.0,
+        wake_decoder_nll=1.0,
+        wake_categorical_prior_nll=2.0,
+        wake_codebook_nll=4.0,
+        sleep_categorical_posterior_nll=2.0,
+        sleep_conditional_gaussian_posterior_nll=4.0,
+        sleep_moment_matching_mean_mse=3.0,
+        sleep_moment_matching_variance_mse=5.0,
+        mutual_information=0.5,
+        recognition_categorical_prior_kl=0.75,
+    )
+
+    print_epoch_metrics(
+        training_metrics,
+        make_validation_metrics(),
+        objective_config=objective_config,
+    )
+    output = capsys.readouterr().out
+
+    assert "Generative objective:      12.000000" in output
+    assert "Recognition objective:    8.000000" in output
+    assert "Sleep moment mean MSE" in output
+    assert "raw=    3.000000" in output
+    assert "contribution=    0.600000" in output
+    assert "Mutual-information reward" in output
+    assert "contribution=   -0.200000" in output
+
+
+def test_print_objective_configuration_includes_all_sleep_weights(capsys):
+    from statistical_wake_sleep.experiment.reporting import (
+        print_objective_configuration,
+    )
+
+    objective_config = ObjectiveConfig(
+        sleep=SleepLossWeights(
+            moment_matching=0.15,
+            moment_matching_variance_weight=2.5,
+        )
+    )
+    print_objective_configuration(objective_config)
+    output = capsys.readouterr().out
+
+    assert "Aggregate moment matching:         0.15" in output
+    assert "Moment variance coefficient:       2.5" in output

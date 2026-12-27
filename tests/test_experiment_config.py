@@ -103,6 +103,30 @@ def test_invalid_experiment_settings():
     with pytest.raises(ValueError, match="dataset must"):
         ExperimentSettings(dataset="not-a-dataset")
 
+def test_convolutional_depth_settings_are_validated():
+    settings = ExperimentSettings(
+        recognition_architecture="conv",
+        decoder_architecture="conv",
+        recognition_conv_layers=4,
+        decoder_conv_layers=3,
+    )
+
+    assert settings.recognition_conv_layers == 4
+    assert settings.decoder_conv_layers == 3
+
+    with pytest.raises(ValueError, match="recognition_conv_layers"):
+        ExperimentSettings(
+            recognition_architecture="conv",
+            recognition_conv_layers=1,
+        )
+
+    with pytest.raises(ValueError, match="decoder_conv_layers"):
+        ExperimentSettings(
+            decoder_architecture="conv",
+            decoder_conv_layers=0,
+        )
+
+
 def test_disabled_wake_estimator_is_valid():
     options = ExperimentOptions(
         wake_codebook_estimator="disabled",
@@ -226,7 +250,7 @@ def test_invalid_decoder_architecture_is_rejected():
         ExperimentSettings(decoder_architecture="invalid")
 
 
-def test_spatial_codebook_requires_matching_convolutional_architectures():
+def test_spatial_codebook_allows_independent_component_count_and_grid():
     settings = ExperimentSettings(
         num_components=49,
         recognition_architecture="conv",
@@ -241,14 +265,21 @@ def test_spatial_codebook_requires_matching_convolutional_architectures():
             codebook_structure="spatial",
         )
 
-    with pytest.raises(ValueError, match="49"):
-        ExperimentSettings(
-            num_components=32,
-            recognition_architecture="conv",
-            decoder_architecture="conv",
-            codebook_structure="spatial",
-        )
+    independent = ExperimentSettings(
+        num_components=32,
+        recognition_architecture="conv",
+        decoder_architecture="conv",
+        codebook_structure="spatial",
+    )
+    assert independent.num_components == 32
+    assert independent.spatial_grid_size == 7
 
+    custom = make_cifar10_settings(
+        num_components=11,
+        spatial_grid_size=5,
+    )
+    assert custom.num_components == 11
+    assert custom.spatial_grid_size == 5
 
 
 def test_pixelcnn_prior_requires_standard_sleep_sampling():
@@ -279,3 +310,85 @@ def test_pixelcnn_prior_rejects_factorized_categorical_regularizers():
             categorical_prior="pixelcnn",
             objective_config=objective,
         )
+
+
+def make_cifar10_settings(**overrides):
+    values = {
+        "dataset": "CIFAR10",
+        "num_components": 64,
+        "observation_dim": 3072,
+        "recognition_architecture": "conv",
+        "decoder_architecture": "conv",
+        "codebook_structure": "spatial",
+    }
+    values.update(overrides)
+    return ExperimentSettings(**values)
+
+
+def test_cifar10_settings_select_rgb_observation_geometry():
+    settings = make_cifar10_settings()
+
+    assert settings.image_shape == (3, 32, 32)
+    assert settings.observation_dim == 3072
+    assert settings.num_components == 64
+    assert settings.codebook_structure == "spatial"
+    assert settings.recognition_architecture == "conv"
+    assert settings.decoder_architecture == "conv"
+    assert settings.observation_model == "discretized_logistic"
+    assert settings.decoder_num_mixtures == 5
+
+
+@pytest.mark.parametrize(
+    ("overrides", "message"),
+    [
+        ({"observation_dim": 784}, "observation_dim=3072"),
+        ({"codebook_structure": "global"}, "requires a spatial codebook"),
+        ({"recognition_architecture": "mlp"}, "requires convolutional"),
+        ({"decoder_architecture": "mlp"}, "requires convolutional"),
+        ({"observation_model": "bernoulli"}, "requires the discretized_logistic"),
+    ],
+)
+def test_cifar10_settings_reject_incompatible_model_geometry(
+    overrides,
+    message,
+):
+    with pytest.raises(ValueError, match=message):
+        make_cifar10_settings(**overrides)
+
+
+@pytest.mark.parametrize("num_mixtures", [0, -1, True])
+def test_experiment_settings_reject_invalid_logistic_mixture_count(num_mixtures):
+    with pytest.raises(ValueError, match="decoder_num_mixtures"):
+        ExperimentSettings(decoder_num_mixtures=num_mixtures)
+
+
+def test_mnist_settings_retain_bernoulli_observation_defaults():
+    settings = ExperimentSettings()
+
+    assert settings.image_shape == (1, 28, 28)
+    assert settings.observation_model == "bernoulli"
+
+
+def test_cifar10_settings_resolve_rgb_defaults_without_explicit_geometry():
+    settings = ExperimentSettings(dataset="CIFAR10")
+
+    assert settings.num_components == 64
+    assert settings.observation_dim == 3072
+    assert settings.recognition_architecture == "conv"
+    assert settings.decoder_architecture == "conv"
+    assert settings.codebook_structure == "spatial"
+    assert settings.spatial_grid_size == 8
+    assert settings.observation_model == "discretized_logistic"
+    assert settings.image_shape == (3, 32, 32)
+
+
+
+@pytest.mark.parametrize("grid_size", [0, -1, True, 2.5])
+def test_spatial_grid_size_must_be_a_positive_integer(grid_size):
+    with pytest.raises(ValueError, match="spatial_grid_size"):
+        make_cifar10_settings(spatial_grid_size=grid_size)
+
+
+def test_spatial_grid_size_is_only_valid_for_spatial_codebooks():
+    with pytest.raises(ValueError, match="only be set"):
+        ExperimentSettings(spatial_grid_size=5)

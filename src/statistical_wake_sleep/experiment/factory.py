@@ -8,8 +8,11 @@ import torch
 
 from statistical_wake_sleep.config import TrainingConfig
 from statistical_wake_sleep.data import (
+    CIFAR10Config,
+    CIFAR10DataLoaders,
     MNISTConfig,
     MNISTDataLoaders,
+    create_cifar10_dataloaders,
     create_mnist_dataloaders,
 )
 from statistical_wake_sleep.experiment.config import (
@@ -30,14 +33,28 @@ from statistical_wake_sleep.training import WakeSleepTrainer
 class ExperimentComponents:
     """Fully constructed components required to run an experiment."""
 
-    data: MNISTDataLoaders
+    data: MNISTDataLoaders | CIFAR10DataLoaders
     model: WakeSleepModel
     trainer: WakeSleepTrainer
     experiment_config: dict[str, Any]
     initialization_summary: dict[str, Any]
 
 
-def _create_data(settings: ExperimentSettings) -> MNISTDataLoaders:
+def _create_data(
+    settings: ExperimentSettings,
+) -> MNISTDataLoaders | CIFAR10DataLoaders:
+    if settings.dataset == "CIFAR10":
+        return create_cifar10_dataloaders(
+            CIFAR10Config(
+                data_dir=settings.data_dir,
+                batch_size=settings.batch_size,
+                validation_fraction=settings.validation_fraction,
+                seed=settings.seed,
+                num_workers=settings.num_workers,
+                download=settings.download,
+            )
+        )
+
     return create_mnist_dataloaders(
         MNISTConfig(
             dataset=settings.dataset,
@@ -67,6 +84,12 @@ def _create_model(
         categorical_prior=options.categorical_prior,
         prior_hidden_channels=settings.prior_hidden_channels,
         prior_layers=settings.prior_layers,
+        recognition_conv_layers=settings.recognition_conv_layers,
+        decoder_conv_layers=settings.decoder_conv_layers,
+        spatial_grid_size=settings.spatial_grid_size,
+        image_shape=settings.image_shape,
+        observation_model=settings.observation_model,
+        decoder_num_mixtures=settings.decoder_num_mixtures,
         learnable_prior=options.learnable_prior,
 
         recognition_activation=settings.recognition_activation,
@@ -91,7 +114,7 @@ def _create_model(
 
 def _initialize_model(
     model: WakeSleepModel,
-    data: MNISTDataLoaders,
+    data: MNISTDataLoaders | CIFAR10DataLoaders,
     options: ExperimentOptions,
     settings: ExperimentSettings,
 ) -> dict[str, Any]:
@@ -142,6 +165,8 @@ def _initialize_model(
         warmup_info = load_recognition_warmup_checkpoint(
             model,
             options.codebook_warmup_checkpoint,
+            dataset=settings.dataset,
+            seed=settings.seed,
         )
 
         statistics = collect_posterior_statistics(
@@ -208,6 +233,8 @@ def _initialize_model(
         stage2_info = load_stage2_checkpoint(
             model,
             options.stage2_checkpoint,
+            dataset=settings.dataset,
+            seed=settings.seed,
         )
 
         return {
@@ -223,7 +250,7 @@ def _build_experiment_config(
     settings: ExperimentSettings,
     options: ExperimentOptions,
     trainer: WakeSleepTrainer,
-    data: MNISTDataLoaders,
+    data: MNISTDataLoaders | CIFAR10DataLoaders,
 ) -> dict[str, Any]:
     """Build the established checkpoint-compatible experiment metadata."""
     config: dict[str, Any] = {
@@ -234,13 +261,21 @@ def _build_experiment_config(
         "num_workers": settings.num_workers,
         "num_components": settings.num_components,
         "codebook_structure": settings.codebook_structure,
-        "num_latent_positions": 49 if settings.codebook_structure == "spatial" else 1,
+        "num_latent_positions": trainer.model.num_latent_positions,
+        "spatial_grid_size": settings.spatial_grid_size,
+        "spatial_grid_shape": (
+            list(trainer.model.spatial_grid_shape)
+            if trainer.model.spatial_grid_shape is not None
+            else None
+        ),
         "latent_dim": settings.latent_dim,
         "observation_dim": settings.observation_dim,
         "learning_rate": settings.learning_rate,
         "decoder_hidden_dims": list(settings.decoder_hidden_dims),
+        "decoder_conv_layers": settings.decoder_conv_layers,
         "decoder_architecture": settings.decoder_architecture,
         "recognition_hidden_dims": list(settings.recognition_hidden_dims),
+        "recognition_conv_layers": settings.recognition_conv_layers,
         "recognition_architecture": settings.recognition_architecture,
         "recognition_activation": settings.recognition_activation,
         "recognition_weight_init": settings.recognition_weight_init,
@@ -284,7 +319,7 @@ def _build_experiment_config(
             options.sleep_diagnostics_min_effective_mass
         ),
         "sleep_diagnostics_reference_batch_size": (
-            settings.batch_size * (49 if settings.codebook_structure == "spatial" else 1)
+            settings.batch_size * trainer.model.num_latent_positions
         ),
         "objective_config": asdict(options.objective_config),
     }
@@ -296,12 +331,32 @@ def _build_experiment_config(
             "shrinkage_strength": options.codebook_shrinkage_strength,
             "variance_epsilon": 1e-4,
             "posterior_data_split": "training",
-            "posterior_binarization": "fixed",
+            "posterior_binarization": (
+                "not_applied" if settings.dataset == "CIFAR10" else "fixed"
+            ),
+            "posterior_input_transform": (
+                "rgb_uint8_to_signed_float"
+                if settings.dataset == "CIFAR10"
+                else "fixed_binarization"
+            ),
             "posterior_samples": len(data.codebook_initialization.dataset),
         }
 
     if options.initialization == "stage2-checkpoint":
         config["stage2_checkpoint"] = str(options.stage2_checkpoint)
+
+    if settings.dataset == "CIFAR10":
+        config.update(
+            {
+                "image_shape": list(settings.image_shape),
+                "observation_model": settings.observation_model,
+                "decoder_num_mixtures": settings.decoder_num_mixtures,
+                "channel_order": "RGB",
+                "input_range": [-1.0, 1.0],
+                "input_quantization_levels": 256,
+                "pixel_mean_initialization_range": [0.0, 1.0],
+            }
+        )
 
     return config
 
@@ -354,7 +409,7 @@ def create_experiment_components(
                 options.online_moments_variance_epsilon
             ),
             online_moments_reference_batch_size=(
-                settings.batch_size * (49 if settings.codebook_structure == "spatial" else 1)
+                settings.batch_size * model.num_latent_positions
             ),
             sleep_component_sampling=options.sleep_component_sampling,
             sleep_diagnostics_decay=options.sleep_diagnostics_decay,
@@ -362,7 +417,7 @@ def create_experiment_components(
                 options.sleep_diagnostics_min_effective_mass
             ),
             sleep_diagnostics_reference_batch_size=(
-                settings.batch_size * (49 if settings.codebook_structure == "spatial" else 1)
+                settings.batch_size * model.num_latent_positions
             ),
             seed=settings.seed,
             device="auto",

@@ -6,7 +6,14 @@ from typing import Literal
 import torch
 from torch import nn
 from torch.distributions import Bernoulli
+from torch.nn import functional as F
 
+from .image_geometry import (
+    ImageShape,
+    resolve_image_shape,
+    resolve_spatial_grid_shape,
+    spatial_grid_shape,
+)
 from .networks import (
     ACTIVATION_NAMES,
     BIAS_INIT_NAMES,
@@ -14,6 +21,7 @@ from .networks import (
     BiasInitName,
     WeightInitName,
     create_activation,
+    initialize_conv2d_layer,
     initialize_conv_transpose2d_layer,
     initialize_linear_layer,
 )
@@ -23,7 +31,12 @@ DECODER_ARCHITECTURES = ("mlp", "conv")
 
 
 class BernoulliDecoder(nn.Module):
-    """Decoder defining p_theta(x | z) with flattened Bernoulli observations."""
+    """Decoder defining p_theta(x | z) with flattened Bernoulli observations.
+
+    For convolutional architectures, ``conv_layers`` counts hidden
+    convolutional blocks between the latent projection and the output layer.
+    The first block upsamples the feature map; additional blocks refine it.
+    """
 
     def __init__(
         self,
@@ -40,6 +53,9 @@ class BernoulliDecoder(nn.Module):
         negative_slope: float = 0.01,
         architecture: DecoderArchitecture = "mlp",
         codebook_structure: str = "global",
+        image_shape: ImageShape | None = None,
+        conv_layers: int = 1,
+        spatial_grid_size: int | None = None,
     ) -> None:
         super().__init__()
 
@@ -49,8 +65,18 @@ class BernoulliDecoder(nn.Module):
             raise ValueError("observation_dim must be positive.")
         if not hidden_dims or any(dim <= 0 for dim in hidden_dims):
             raise ValueError("hidden_dims must contain positive dimensions.")
+        if (
+            isinstance(conv_layers, bool)
+            or not isinstance(conv_layers, int)
+            or conv_layers <= 0
+        ):
+            raise ValueError("conv_layers must be a positive integer.")
         if codebook_structure not in {"global", "spatial"}:
             raise ValueError("codebook_structure must be 'global' or 'spatial'.")
+        if codebook_structure != "spatial" and spatial_grid_size is not None:
+            raise ValueError(
+                "spatial_grid_size can only be set for a spatial codebook."
+            )
         if codebook_structure == "spatial" and architecture != "conv":
             raise ValueError("A spatial codebook requires the convolutional decoder.")
         if architecture not in DECODER_ARCHITECTURES:
@@ -67,16 +93,36 @@ class BernoulliDecoder(nn.Module):
             or not math.isfinite(output_bias_value)
         ):
             raise ValueError("output_bias_value must be finite.")
-        if architecture == "conv" and observation_dim != 784:
-            raise ValueError(
-                "The convolutional decoder currently requires "
-                "observation_dim=784 (28 x 28 MNIST images)."
-            )
+        resolved_image_shape = (
+            resolve_image_shape(image_shape, observation_dim)
+            if architecture == "conv"
+            else None
+        )
+        decoder_grid_shape = (
+            spatial_grid_shape(resolved_image_shape)
+            if resolved_image_shape is not None
+            else None
+        )
+        grid_shape = (
+            resolve_spatial_grid_shape(resolved_image_shape, spatial_grid_size)
+            if resolved_image_shape is not None and codebook_structure == "spatial"
+            else decoder_grid_shape
+        )
 
         self.latent_dim = latent_dim
         self.observation_dim = observation_dim
         self.architecture = architecture
+        self.conv_layers = conv_layers
         self.codebook_structure = codebook_structure
+        self.image_shape = resolved_image_shape
+        self.grid_shape = grid_shape
+        self.decoder_grid_shape = decoder_grid_shape
+        self.spatial_grid_size = (
+            grid_shape[0] if codebook_structure == "spatial" else None
+        )
+        self.num_latent_positions = (
+            grid_shape[0] * grid_shape[1] if grid_shape is not None else 1
+        )
 
         if architecture == "mlp":
             dimensions = (latent_dim, *hidden_dims, observation_dim)
@@ -123,7 +169,9 @@ class BernoulliDecoder(nn.Module):
             self.network = nn.Sequential(*layers)
         else:
             if codebook_structure == "global":
-                self.projection = nn.Linear(latent_dim, 64 * 7 * 7)
+                self.projection = nn.Linear(
+                    latent_dim, 64 * grid_shape[0] * grid_shape[1]
+                )
                 initialize_linear_layer(
                     self.projection,
                     activation=activation,
@@ -162,7 +210,7 @@ class BernoulliDecoder(nn.Module):
             )
             output_layer = nn.ConvTranspose2d(
                 32,
-                1,
+                resolved_image_shape[0],
                 kernel_size=4,
                 stride=2,
                 padding=1,
@@ -182,20 +230,46 @@ class BernoulliDecoder(nn.Module):
                 weight_init=output_weight_init,
                 bias_init="zeros",
             )
-            self.network = nn.Sequential(
+            layers = [
                 first_upsample,
                 create_activation(
                     activation,
                     negative_slope=negative_slope,
                 ),
-                output_layer,
-            )
+            ]
+            for _ in range(conv_layers - 1):
+                convolution = nn.Conv2d(
+                    32,
+                    32,
+                    kernel_size=3,
+                    stride=1,
+                    padding=1,
+                )
+                initialize_conv2d_layer(
+                    convolution,
+                    activation=activation,
+                    weight_init=weight_init,
+                    bias_init=bias_init,
+                    bias_value=bias_value,
+                    negative_slope=negative_slope,
+                )
+                layers.extend(
+                    (
+                        convolution,
+                        create_activation(
+                            activation,
+                            negative_slope=negative_slope,
+                        ),
+                    )
+                )
+            layers.append(output_layer)
+            self.network = nn.Sequential(*layers)
 
             # A spatial output bias is needed to represent independent
             # empirical pixel frequencies before latent-dependent features
             # have learned useful structure.
             self.spatial_output_bias = nn.Parameter(
-                torch.zeros(1, 1, 28, 28)
+                torch.zeros((1, *resolved_image_shape))
             )
             if output_bias_init == "constant":
                 nn.init.constant_(
@@ -326,14 +400,28 @@ class BernoulliDecoder(nn.Module):
             return self.network(z)
 
         if self.codebook_structure == "spatial":
-            if z.ndim != 3 or z.shape[1:] != (49, self.latent_dim):
+            expected_positions = self.grid_shape[0] * self.grid_shape[1]
+            if z.ndim != 3 or z.shape[1:] != (
+                expected_positions,
+                self.latent_dim,
+            ):
                 raise ValueError(
-                    "Spatial latents must have shape (batch_size, 49, latent_dim)."
+                    "Spatial latents must have shape "
+                    f"(batch_size, {expected_positions}, latent_dim)."
                 )
-            features = z.reshape(-1, 7, 7, self.latent_dim).permute(0, 3, 1, 2)
+            features = z.reshape(
+                z.shape[0], *self.grid_shape, self.latent_dim
+            ).permute(0, 3, 1, 2)
             features = self.spatial_projection_activation(
                 self.spatial_projection(features)
             )
+            if tuple(features.shape[-2:]) != self.decoder_grid_shape:
+                features = F.interpolate(
+                    features,
+                    size=self.decoder_grid_shape,
+                    mode="bilinear",
+                    align_corners=False,
+                )
             logits = self.network(features) + self.spatial_output_bias
             return logits.reshape(z.shape[0], self.observation_dim)
 
@@ -341,7 +429,7 @@ class BernoulliDecoder(nn.Module):
         features = self.projection_activation(
             self.projection(z.reshape(-1, self.latent_dim))
         )
-        features = features.reshape(-1, 64, 7, 7)
+        features = features.reshape(-1, 64, *self.grid_shape)
         logits = self.network(features) + self.spatial_output_bias
 
         return logits.reshape(*leading_shape, self.observation_dim)

@@ -6,6 +6,10 @@ from statistical_wake_sleep.experiment.config import (
     ExperimentSettings,
 )
 from statistical_wake_sleep.experiment.paths import ExperimentPaths
+from statistical_wake_sleep.objectives import (
+    ObjectiveConfig,
+    SleepLossWeights,
+)
 
 
 def test_default_experiment_paths_preserve_existing_names():
@@ -124,7 +128,7 @@ def test_custom_network_initialization_has_distinct_experiment_path():
     gelu_paths = ExperimentPaths.create(options, gelu_settings)
 
     assert leaky_paths.checkpoint_dir != gelu_paths.checkpoint_dir
-    assert "_netcfg_" in leaky_paths.checkpoint_dir.name
+    assert leaky_paths.checkpoint_dir.name.endswith("_netcfg_4bd104edde")
     assert "_netcfg_" in gelu_paths.checkpoint_dir.name
 
 
@@ -142,6 +146,23 @@ def test_network_configuration_path_is_deterministic():
     second = ExperimentPaths.create(options, settings)
 
     assert first.checkpoint_dir == second.checkpoint_dir
+
+
+def test_convolutional_depth_changes_experiment_path():
+    options = ExperimentOptions()
+    defaults = ExperimentSettings(dataset="CIFAR10")
+    deeper = ExperimentSettings(
+        dataset="CIFAR10",
+        recognition_conv_layers=4,
+        decoder_conv_layers=3,
+    )
+
+    default_path = ExperimentPaths.create(options, defaults)
+    deeper_path = ExperimentPaths.create(options, deeper)
+
+    assert default_path.checkpoint_dir != deeper_path.checkpoint_dir
+    assert "_netcfg_" not in default_path.checkpoint_dir.name
+    assert "_netcfg_" in deeper_path.checkpoint_dir.name
 
 
 def test_default_network_configuration_has_no_path_suffix():
@@ -172,4 +193,70 @@ def test_fashion_mnist_pixelcnn_paths_are_dataset_specific():
 
     assert paths.checkpoint_dir.name.startswith(
         "fashion_mnist_ws_seed42_spatial_codebook_pixelcnn"
+    )
+
+
+def test_cifar10_pixelcnn_paths_are_dataset_specific():
+    settings = ExperimentSettings(dataset="CIFAR10")
+    options = ExperimentOptions(
+        categorical_prior="pixelcnn",
+        mutual_information_weight=0.5,
+        wake_codebook_estimator="analytic",
+    )
+    paths = ExperimentPaths.create(options, settings)
+
+    assert paths.checkpoint_dir.name.startswith(
+        "cifar10_ws_seed42_spatial_codebook_pixelcnn"
+    )
+    assert "fashion_mnist" not in paths.checkpoint_dir.name
+
+
+
+def test_custom_spatial_components_and_grid_have_distinct_checkpoint_paths():
+    options = ExperimentOptions(categorical_prior="pixelcnn")
+    defaults = ExperimentSettings(dataset="CIFAR10")
+    custom_components = ExperimentSettings(
+        dataset="CIFAR10",
+        num_components=49,
+    )
+    custom_grid = ExperimentSettings(
+        dataset="CIFAR10",
+        spatial_grid_size=5,
+    )
+    custom_both = ExperimentSettings(
+        dataset="CIFAR10",
+        num_components=49,
+        spatial_grid_size=5,
+    )
+
+    default_path = ExperimentPaths.create(options, defaults).checkpoint_dir
+    components_path = ExperimentPaths.create(
+        options,
+        custom_components,
+    ).checkpoint_dir
+    grid_path = ExperimentPaths.create(options, custom_grid).checkpoint_dir
+    both_path = ExperimentPaths.create(options, custom_both).checkpoint_dir
+
+    assert len({default_path, components_path, grid_path, both_path}) == 4
+    assert "_m49_g8" in components_path.name
+    assert "_m64_g5" in grid_path.name
+    assert "_m49_g5" in both_path.name
+
+
+def test_sleep_moment_matching_weights_have_distinct_checkpoint_paths():
+    settings = ExperimentSettings()
+    default_paths = ExperimentPaths.create(ExperimentOptions(), settings)
+    moment_options = ExperimentOptions(
+        objective_config=ObjectiveConfig(
+            sleep=SleepLossWeights(
+                moment_matching=0.1,
+                moment_matching_variance_weight=2.0,
+            )
+        )
+    )
+    moment_paths = ExperimentPaths.create(moment_options, settings)
+
+    assert default_paths.checkpoint_dir.name == "mnist_ws_seed42"
+    assert moment_paths.checkpoint_dir.name.endswith(
+        "_sleepmm_0p1_var2"
     )

@@ -16,6 +16,9 @@ def test_epoch_accumulator_uses_sample_weighted_means():
             sleep_loss=4.0,
             batch_size=3,
             recognition_categorical_prior_kl=0.2,
+            generative_objective=7.0,
+            recognition_objective=4.0,
+            sleep_moment_matching_loss=2.0,
         )
     )
     accumulator.update(
@@ -24,6 +27,9 @@ def test_epoch_accumulator_uses_sample_weighted_means():
             sleep_loss=8.0,
             batch_size=2,
             recognition_categorical_prior_kl=0.7,
+            generative_objective=13.0,
+            recognition_objective=8.0,
+            sleep_moment_matching_loss=6.0,
         )
     )
 
@@ -36,6 +42,9 @@ def test_epoch_accumulator_uses_sample_weighted_means():
     assert result.wake_loss == pytest.approx(14.0)
     assert result.sleep_loss == pytest.approx(5.6)
     assert result.recognition_categorical_prior_kl == pytest.approx(0.4)
+    assert result.generative_objective == pytest.approx(9.4)
+    assert result.recognition_objective == pytest.approx(5.6)
+    assert result.sleep_moment_matching_loss == pytest.approx(3.6)
 
 
 def test_epoch_accumulator_rejects_empty_epoch():

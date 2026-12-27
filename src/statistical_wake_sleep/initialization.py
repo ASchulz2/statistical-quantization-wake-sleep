@@ -201,6 +201,9 @@ def collect_posterior_statistics(
 def load_recognition_warmup_checkpoint(
     model: WakeSleepModel,
     checkpoint_path: str | Path,
+    *,
+    dataset: str = "MNIST",
+    seed: int = 42,
 ) -> dict[str, str | int | float]:
     """Load a compatible recognition-only, MI-regularized warm-up model.
 
@@ -236,13 +239,15 @@ def load_recognition_warmup_checkpoint(
     _validate_recognition_architecture(config, model)
 
     expected_config = {
-        "dataset": "MNIST",
-        "seed": 42,
+        "dataset": dataset,
+        "seed": seed,
         "num_components": model.num_components,
         "codebook_structure": model.codebook_structure,
         "latent_dim": model.latent_dim,
         "observation_dim": model.observation_dim,
         "decoder_architecture": model.generative.decoder.architecture,
+        "observation_model": model.observation_model,
+        "decoder_num_mixtures": model.decoder_num_mixtures,
         "categorical_prior": "learned",
         "mutual_information_weight": 0.5,
         "initialization": "recognition-only",
@@ -251,6 +256,8 @@ def load_recognition_warmup_checkpoint(
     legacy_defaults = {
         "decoder_architecture": "mlp",
         "codebook_structure": "global",
+        "observation_model": "bernoulli",
+        "decoder_num_mixtures": None,
     }
     mismatches = {}
     for key, expected in expected_config.items():
@@ -308,6 +315,9 @@ def load_recognition_warmup_checkpoint(
 def load_stage2_checkpoint(
     model: WakeSleepModel,
     checkpoint_path: str | Path,
+    *,
+    dataset: str = "MNIST",
+    seed: int = 42,
 ) -> dict[str, str | int | float]:
     """Load a compatible best-MI Stage 2 checkpoint for Stage 3.
 
@@ -341,13 +351,15 @@ def load_stage2_checkpoint(
     _validate_recognition_architecture(config, model)
 
     expected_config = {
-        "dataset": "MNIST",
-        "seed": 42,
+        "dataset": dataset,
+        "seed": seed,
         "num_components": model.num_components,
         "codebook_structure": model.codebook_structure,
         "latent_dim": model.latent_dim,
         "observation_dim": model.observation_dim,
         "decoder_architecture": model.generative.decoder.architecture,
+        "observation_model": model.observation_model,
+        "decoder_num_mixtures": model.decoder_num_mixtures,
         "categorical_prior": "learned",
         "mutual_information_weight": 0.5,
         "initialization": "posterior-codebook",
@@ -356,6 +368,8 @@ def load_stage2_checkpoint(
     legacy_defaults = {
         "decoder_architecture": "mlp",
         "codebook_structure": "global",
+        "observation_model": "bernoulli",
+        "decoder_num_mixtures": None,
     }
     mismatches = {}
     for key, expected in expected_config.items():

@@ -344,6 +344,28 @@ def test_convolutional_encoder_preserves_posterior_shapes_and_leading_dims():
     assert torch.isfinite(model.encoder[0].weight.grad).all()
 
 
+def test_convolutional_encoder_supports_configurable_depth():
+    model = RecognitionModel(
+        observation_dim=784,
+        num_components=5,
+        latent_dim=2,
+        hidden_dims=(16,),
+        architecture="conv",
+        conv_layers=4,
+    )
+
+    logits, means, variances = model(torch.rand(3, 784))
+    convolutional_layers = [
+        layer for layer in model.encoder if isinstance(layer, nn.Conv2d)
+    ]
+
+    assert model.conv_layers == 4
+    assert len(convolutional_layers) == 4
+    assert logits.shape == (3, 5)
+    assert means.shape == (3, 5, 2)
+    assert variances.shape == (3, 5, 2)
+
+
 def test_convolutional_encoder_rejects_non_mnist_observation_dimension():
     with pytest.raises(ValueError, match="observation dimension 784"):
         RecognitionModel(
