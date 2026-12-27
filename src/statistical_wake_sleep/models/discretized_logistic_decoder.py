@@ -16,6 +16,7 @@ from .networks import (
     BiasInitName,
     WeightInitName,
     create_activation,
+    initialize_conv2d_layer,
     initialize_conv_transpose2d_layer,
     initialize_linear_layer,
 )
@@ -45,6 +46,7 @@ class DiscretizedLogisticMixtureDecoder(nn.Module):
         output_bias_init: BiasInitName = "zeros",
         output_bias_value: float = 0.0,
         negative_slope: float = 0.01,
+        conv_layers: int = 1,
     ) -> None:
         super().__init__()
 
@@ -60,6 +62,12 @@ class DiscretizedLogisticMixtureDecoder(nn.Module):
             or num_mixtures <= 0
         ):
             raise ValueError("num_mixtures must be a positive integer.")
+        if (
+            isinstance(conv_layers, bool)
+            or not isinstance(conv_layers, int)
+            or conv_layers <= 0
+        ):
+            raise ValueError("conv_layers must be a positive integer.")
         if codebook_structure not in {"global", "spatial"}:
             raise ValueError("codebook_structure must be 'global' or 'spatial'.")
         if activation not in ACTIVATION_NAMES:
@@ -90,6 +98,7 @@ class DiscretizedLogisticMixtureDecoder(nn.Module):
         self.num_latent_positions = grid_shape[0] * grid_shape[1]
         self.num_mixtures = num_mixtures
         self.num_parameter_channels = 10 * num_mixtures
+        self.conv_layers = conv_layers
         self.codebook_structure = codebook_structure
 
         if codebook_structure == "global":
@@ -159,14 +168,40 @@ class DiscretizedLogisticMixtureDecoder(nn.Module):
             weight_init=output_weight_init,
             bias_init="zeros",
         )
-        self.network = nn.Sequential(
+        layers = [
             first_upsample,
             create_activation(
                 activation,
                 negative_slope=negative_slope,
             ),
-            output_layer,
-        )
+        ]
+        for _ in range(conv_layers - 1):
+            convolution = nn.Conv2d(
+                32,
+                32,
+                kernel_size=3,
+                stride=1,
+                padding=1,
+            )
+            initialize_conv2d_layer(
+                convolution,
+                activation=activation,
+                weight_init=weight_init,
+                bias_init=bias_init,
+                bias_value=bias_value,
+                negative_slope=negative_slope,
+            )
+            layers.extend(
+                (
+                    convolution,
+                    create_activation(
+                        activation,
+                        negative_slope=negative_slope,
+                    ),
+                )
+            )
+        layers.append(output_layer)
+        self.network = nn.Sequential(*layers)
         self.spatial_output_bias = nn.Parameter(
             torch.zeros(1, self.num_parameter_channels, *resolved_image_shape[1:])
         )
