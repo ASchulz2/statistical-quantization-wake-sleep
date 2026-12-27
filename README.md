@@ -34,6 +34,7 @@ If you are new to the repository, begin with the probabilistic model below, then
 - **Wake estimator:** sampled, analytic, or disabled Gaussian codebook contribution.
 - **Codebook optimization:** gradient-based or online responsibility-weighted moment updates.
 - **Sleep sampling:** standard prior sampling or stratified component sampling with importance correction.
+- **Sleep objectives:** categorical and conditional-Gaussian posterior NLLs, with optional differentiable aggregate moment matching.
 - **Sleep diagnostics:** EMA comparisons between generated codebook moments and recognition-recovered moments.
 - **Optional regularization:** mutual-information regularization of categorical assignments.
 - **Datasets:** MNIST and Fashion-MNIST use dynamic/fixed Bernoulli binarization; CIFAR-10 retains native 8-bit RGB values without binarization.
@@ -629,6 +630,8 @@ The main options are:
 | --online-moments-min-effective-mass | 1.0 | Minimum decayed responsibility mass for updating a component |
 | --online-moments-variance-epsilon | 0.0001 | Positive variance margin above the codebook variance floor |
 | --sleep-component-sampling | standard | standard prior sampling or stratified component sampling; PixelCNN requires standard sampling |
+| --sleep-moment-matching-weight | 0.0 | Outer weight of the aggregate Sleep moment-matching loss (disabled by default) |
+| --sleep-moment-matching-variance-weight | 1.0 | Relative weight of variance matching within the aggregate moment loss |
 | --sleep-diagnostics-decay | 0.99 | EMA decay per reference batch for Sleep moment diagnostics |
 | --sleep-diagnostics-min-effective-mass | 1.0 | Minimum decayed component mass used in moment comparisons |
 
@@ -714,6 +717,48 @@ weight `B * p_pi(k) / n_k`, where `n_k` is its component's allocated sample
 count. If `B < M`, a uniformly selected subset of distinct components is
 sampled and the Horvitz-Thompson weight `M * p_pi(k)` is used. Both estimators
 target the same prior-weighted Sleep objective as ordinary sampling.
+
+### Aggregate Sleep moment matching
+
+The ordinary Sleep objective trains the recognition model to recover each
+generated component assignment and latent sample. An optional auxiliary term
+also matches the aggregate conditional posterior moments for each component
+represented in the current Sleep batch. For component $k$, the generated
+assignments provide the batch moments
+
+\[
+\widehat{\mu}^{\mathrm{rec}}_k
+=
+\frac{1}{n_k}\sum_{a:k_a=k}m_\phi(x_a,k),
+\qquad
+\widehat{v}^{\mathrm{rec}}_k
+=
+\frac{1}{n_k}\sum_{a:k_a=k}
+\left(u_\phi(x_a,k)+m_\phi(x_a,k)^2\right)
+-
+\left(\widehat{\mu}^{\mathrm{rec}}_k\right)^2.
+\]
+
+The auxiliary penalty is the component-weighted squared error between these
+aggregate means and variances and the Gaussian codebook parameters. The
+variance term is scaled by **--sleep-moment-matching-variance-weight**; the
+complete penalty is scaled by **--sleep-moment-matching-weight**. For
+factorized categorical priors, active components are weighted by their prior
+probabilities and renormalized over components present in the batch. For
+PixelCNN, empirical component frequencies are used because the joint
+autoregressive prior does not define a single factorized component marginal.
+Components absent from the batch do not contribute.
+
+The objective is disabled by default, preserving the previous training
+objective. To enable it, for example:
+
+ws-train --sleep-moment-matching-weight 0.1 --sleep-moment-matching-variance-weight 1.0 --epochs 50
+
+The history records the raw mean and variance penalties as well as the actual
+generative and recognition optimizer objectives. Console output reports the
+configured weights and each weighted contribution, including the negative
+mutual-information reward. The detached Sleep moment EMA remains a separate
+diagnostic and is not used to compute gradients.
 
 ### Convolutional recognition encoder
 
