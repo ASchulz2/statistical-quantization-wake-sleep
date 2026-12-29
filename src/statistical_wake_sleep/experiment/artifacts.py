@@ -89,6 +89,8 @@ def _save_component_digit_diagnostics(
         evaluate_component_digit_associations(
             model,
             run.components.data.validation,
+            num_shared_latent_samples=8,
+            seed=int(run.components.experiment_config.get("seed", 42)),
         )
     )
 
@@ -198,7 +200,7 @@ def _plot_shared_latent_posterior_diagnostics(
                 run.paths.plots
                 / f"shared_latent_posterior_maps_{filename_suffix}.png",
                 num_images=4,
-                num_channels=4,
+                num_channels=min(4, model.latent_dim),
                 device=run.components.trainer.device,
                 image_shape=tuple(settings.get("image_shape", (1, 28, 28))),
                 checkpoint_label=checkpoint_label,
