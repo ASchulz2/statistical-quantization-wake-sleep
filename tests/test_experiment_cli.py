@@ -159,7 +159,7 @@ def test_parse_arguments_accepts_online_moments_configuration() -> None:
     assert config.options.wake_codebook_estimator == "analytic"
 
 
-def test_parse_arguments_rejects_invalid_stage2_configuration() -> None:
+def test_parse_arguments_rejects_removed_initialization_argument() -> None:
     import pytest
 
     with pytest.raises(SystemExit):
