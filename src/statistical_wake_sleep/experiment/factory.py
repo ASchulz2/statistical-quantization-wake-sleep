@@ -26,7 +26,10 @@ from statistical_wake_sleep.initialization import (
     load_stage2_checkpoint,
 )
 from statistical_wake_sleep.models import WakeSleepModel
-from statistical_wake_sleep.models.image_geometry import spatial_downsampling_stages
+from statistical_wake_sleep.models.image_geometry import (
+    spatial_downsampling_stages,
+    spatial_pyramid_shapes,
+)
 from statistical_wake_sleep.reproducibility import seed_everything
 from statistical_wake_sleep.training import WakeSleepTrainer
 
@@ -286,6 +289,17 @@ def _build_experiment_config(
                 settings.image_shape,
                 (settings.spatial_grid_size, settings.spatial_grid_size),
             )
+            if settings.codebook_structure == "spatial"
+            else None
+        ),
+        "spatial_pyramid_shapes": (
+            [
+                list(shape)
+                for shape in spatial_pyramid_shapes(
+                    settings.image_shape,
+                    (settings.spatial_grid_size, settings.spatial_grid_size),
+                )
+            ]
             if settings.codebook_structure == "spatial"
             else None
         ),
