@@ -25,7 +25,11 @@ ObservationModel = Literal["bernoulli", "discretized_logistic"]
 
 
 class GenerativeModel(nn.Module):
-    """Generative model p(x, z, k) = p(k) p(z | k) p(x | z)."""
+    """Generative model for p(u,k,z,x).
+
+    Without a shared latent the model is p_pi(k) p_eta(z|k) p_theta(x|z).
+    With one, it is p_omega(u) p_pi(k|u) p_eta(z|k) p_theta(x|z,u).
+    """
 
     def __init__(
         self,
@@ -330,7 +334,16 @@ class GenerativeModel(nn.Module):
         *,
         generator: torch.Generator | None = None,
     ) -> tuple[torch.Tensor, torch.Tensor]:
-        """Sample categorical assignments and codebook latents."""
+        """Sample categorical assignments and codebook latents.
+
+        Shared-latent models must use sample_joint_latents so u is not
+        silently discarded.
+        """
+        if self.shared_latent_enabled:
+            raise RuntimeError(
+                "sample_latents() cannot discard the shared latent; "
+                "use sample_joint_latents()."
+            )
         _, component_indices, latent_vectors = self.sample_joint_latents(
             num_samples,
             generator=generator,
@@ -415,7 +428,16 @@ class GenerativeModel(nn.Module):
         *,
         generator: torch.Generator | None = None,
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-        """Generate samples (k, z, x), preserving the legacy return interface."""
+        """Generate (k,z,x) for models without a shared latent.
+
+        Shared-latent models must use sample_observations_with_latents so the
+        generated shared field is available to subsequent density evaluation.
+        """
+        if self.shared_latent_enabled:
+            raise RuntimeError(
+                "sample_observations() cannot discard the shared latent; "
+                "use sample_observations_with_latents()."
+            )
         _, component_indices, latent_vectors, observations = (
             self.sample_observations_with_latents(
                 num_samples,

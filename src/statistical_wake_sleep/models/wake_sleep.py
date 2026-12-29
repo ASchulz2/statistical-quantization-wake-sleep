@@ -20,13 +20,15 @@ from .recognition import RecognitionModel
 class WakeSleepModel(nn.Module):
     """Own the generative model and recognition model.
 
-    The generative model represents
+    Without a shared latent, the model represents
 
-        p(x, z, k) = p_pi(k) p_eta(z | k) p_theta(x | z),
+        p(x,z,k) = p_pi(k) p_eta(z|k) p_theta(x|z)
+        q(k,z|x) = q_phi(k|x) q_phi(z|x,k).
 
-    while the recognition model represents
+    With a shared spatial latent, it represents
 
-        q_phi(k, z | x) = q_phi(k | x) q_phi(z | x, k).
+        p(u,k,z,x) = p_omega(u) p_pi(k|u) p_eta(z|k) p_theta(x|z,u)
+        q(u,k,z|x) = q_phi(u|x) product_s q_phi(k_s|x,u) q_phi(z_s|x,u,k_s).
 
     The two parameter groups remain independent. Gradient ownership and
     detachment are handled by the corresponding training objectives.
@@ -212,7 +214,12 @@ class WakeSleepModel(nn.Module):
         *,
         generator: torch.Generator | None = None,
     ) -> tuple[torch.Tensor, torch.Tensor]:
-        """Sample component indices and latents from q_phi(k, z | x)."""
+        """Sample (k,z) for models without a shared latent."""
+        if self.shared_latent_enabled:
+            raise RuntimeError(
+                "sample_posterior() cannot discard the shared latent; "
+                "use sample_posterior_joint()."
+            )
         return self.recognition.sample(x, generator=generator)
 
     def sample_posterior_joint(
@@ -246,7 +253,12 @@ class WakeSleepModel(nn.Module):
         *,
         generator: torch.Generator | None = None,
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-        """Sample (k, z, x), preserving the legacy return interface."""
+        """Sample (k,z,x) for models without a shared latent."""
+        if self.shared_latent_enabled:
+            raise RuntimeError(
+                "sample_prior() cannot discard the shared latent; "
+                "use sample_prior_joint()."
+            )
         return self.generative.sample_observations(
             num_samples,
             generator=generator,

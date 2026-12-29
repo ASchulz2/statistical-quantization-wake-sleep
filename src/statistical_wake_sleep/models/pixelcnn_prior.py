@@ -51,12 +51,13 @@ class _MaskedConv2d(nn.Conv2d):
 
 
 class PixelCNNCategoricalPrior(nn.Module):
-    """PixelCNN prior p(k) over a configurable row-major component grid.
+    """Autoregressive prior over row-major categorical component maps.
 
-    The output at each site depends only on component assignments at
-    preceding raster positions. The joint log probability is therefore
-    evaluated in parallel with teacher forcing, while ancestral sampling
-    proceeds one site at a time.
+    It represents p(k) when unconditioned and p(k|u) when a shared spatial
+    latent field is supplied. Causality is enforced only on categorical
+    assignments: all positions of u are available to each prediction.
+    Density evaluation uses parallel teacher forcing; sampling proceeds one
+    categorical site at a time.
     """
 
     grid_size = 7
