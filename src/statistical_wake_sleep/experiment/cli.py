@@ -922,6 +922,11 @@ def parse_arguments(
     ):
         parser.error("--categorical-prior pixelcnn requires --codebook-structure spatial.")
 
+    if settings.shared_latent and options.categorical_prior != "pixelcnn":
+        parser.error(
+            "--shared-latent currently requires --categorical-prior pixelcnn."
+        )
+
     return ExperimentCLIConfig(
         settings=settings,
         options=options,
