@@ -16,6 +16,7 @@ from statistical_wake_sleep.models.multiscale import (
     [
         ((3, 32, 32), (4, 4), 3),
         ((3, 32, 32), (8, 8), 2),
+        ((3, 32, 32), (5, 5), 3),
         ((1, 28, 28), (7, 7), 2),
         ((1, 28, 28), (14, 14), 1),
     ],
@@ -31,9 +32,8 @@ def test_spatial_downsampling_depth_is_derived_from_image_and_grid(
 @pytest.mark.parametrize(
     ("image_shape", "grid_shape"),
     [
-        ((3, 32, 32), (5, 5)),
         ((3, 32, 32), (4, 8)),
-        ((3, 30, 30), (4, 4)),
+        ((3, 32, 32), (33, 33)),
     ],
 )
 def test_spatial_pyramid_rejects_non_mirrored_image_grid_geometry(
@@ -42,6 +42,29 @@ def test_spatial_pyramid_rejects_non_mirrored_image_grid_geometry(
 ):
     with pytest.raises(ValueError):
         spatial_downsampling_stages(image_shape, grid_shape)
+
+
+def test_non_power_of_two_grid_uses_an_exact_final_scale_transition():
+    encoder = SpatialPyramidEncoder(
+        image_shape=(3, 32, 32),
+        grid_shape=(5, 5),
+        channels=(16, 24, 32, 48),
+    )
+    decoder = SpatialPyramidDecoder(
+        latent_dim=2,
+        image_shape=(3, 32, 32),
+        grid_shape=(5, 5),
+        channels=(48, 32, 24, 16),
+    )
+
+    assert encoder.scale_shapes == ((32, 32), (16, 16), (8, 8), (5, 5))
+    assert decoder.scale_shapes == encoder.scale_shapes
+    images = torch.randn(2, 3, 32, 32)
+    latent_features = encoder(images)
+    assert latent_features.shape == (2, 48, 5, 5)
+
+    generated_features = decoder(torch.randn(2, 2, 5, 5))
+    assert generated_features.shape == (2, 16, 32, 32)
 
 
 def test_default_multiscale_channels_grow_and_saturate():
