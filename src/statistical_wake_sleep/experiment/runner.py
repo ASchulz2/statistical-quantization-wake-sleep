@@ -134,6 +134,7 @@ def _validate_resume_configuration(
     saved_config.setdefault("decoder_conv_kernel_size", 3)
     saved_config.setdefault("decoder_upsampling_mode", "nearest")
     saved_config.setdefault("spatial_downsampling_stages", None)
+    saved_config.setdefault("spatial_pyramid_shapes", None)
     saved_config.setdefault(
         "convolutional_block_type",
         "legacy",
@@ -198,6 +199,7 @@ def _validate_resume_configuration(
     current_config.setdefault("decoder_conv_kernel_size", 3)
     current_config.setdefault("decoder_upsampling_mode", "nearest")
     current_config.setdefault("spatial_downsampling_stages", None)
+    current_config.setdefault("spatial_pyramid_shapes", None)
     current_config.setdefault("convolutional_block_type", "legacy")
 
     _set_spatial_geometry_defaults(current_config)
