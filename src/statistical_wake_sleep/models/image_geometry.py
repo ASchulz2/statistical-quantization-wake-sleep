@@ -78,16 +78,16 @@ def resolve_spatial_grid_shape(
 
 
 
-def spatial_downsampling_stages(
+def spatial_pyramid_shapes(
     image_shape: ImageShape,
     grid_shape: tuple[int, int],
-) -> int:
-    """Return the number of factor-two stages needed to reach a latent grid.
+) -> tuple[tuple[int, int], ...]:
+    """Return image-to-latent spatial sizes for a mirrored pyramid.
 
-    A mirrored pyramid uses isotropic, factor-two transitions. Therefore the
-    image-to-grid ratios must be equal powers of two in both dimensions.
-    This makes the latent grid the actual encoder bottleneck and decoder
-    starting resolution; no adaptive resize is needed between them.
+    Intermediate scales halve both dimensions. If the requested latent grid
+    is not reached by another exact halving, the final transition targets the
+    grid directly. This supports arbitrary square grid sizes while ensuring
+    the recognition bottleneck and generative starting map coincide exactly.
     """
     if (
         not isinstance(grid_shape, tuple)
@@ -103,23 +103,37 @@ def spatial_downsampling_stages(
 
     height, width = image_shape[1:]
     grid_height, grid_width = grid_shape
-    if height % grid_height != 0 or width % grid_width != 0:
+    if grid_height > height or grid_width > width:
         raise ValueError(
-            f"Image shape {image_shape[1:]} must be divisible by grid shape "
-            f"{grid_shape} for a mirrored factor-two pyramid."
+            f"Latent grid {grid_shape} cannot exceed image shape {(height, width)}."
+        )
+    if height * grid_width != width * grid_height:
+        raise ValueError(
+            "Image and latent-grid aspect ratios must match; "
+            f"received image {(height, width)} and grid {grid_shape}."
         )
 
-    height_ratio = height // grid_height
-    width_ratio = width // grid_width
-    if height_ratio != width_ratio:
-        raise ValueError(
-            "Image-to-grid scale factors must be equal in both dimensions; "
-            f"received {height_ratio} and {width_ratio}."
+    shapes = [(height, width)]
+    current_height, current_width = height, width
+    while (current_height, current_width) != grid_shape:
+        next_shape = (
+            max(grid_height, current_height // 2),
+            max(grid_width, current_width // 2),
         )
-    if height_ratio < 1 or height_ratio & (height_ratio - 1):
-        raise ValueError(
-            "The image-to-grid scale factor must be a nonnegative power of two; "
-            f"received {height_ratio}."
-        )
+        if next_shape == (current_height, current_width):
+            raise ValueError(
+                f"Could not derive a decreasing pyramid from {(height, width)} "
+                f"to latent grid {grid_shape}."
+            )
+        shapes.append(next_shape)
+        current_height, current_width = next_shape
 
-    return height_ratio.bit_length() - 1
+    return tuple(shapes)
+
+
+def spatial_downsampling_stages(
+    image_shape: ImageShape,
+    grid_shape: tuple[int, int],
+) -> int:
+    """Return the number of transitions required to reach the latent grid."""
+    return len(spatial_pyramid_shapes(image_shape, grid_shape)) - 1
