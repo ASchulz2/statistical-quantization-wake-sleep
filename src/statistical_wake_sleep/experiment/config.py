@@ -265,13 +265,6 @@ class ExperimentSettings:
 
         if self.codebook_structure == "spatial":
             recognition_bottleneck = self.recognition_conv_channels[-1]
-            decoder_bottleneck = self.decoder_conv_channels[0]
-            if recognition_bottleneck != decoder_bottleneck:
-                raise ValueError(
-                    "Spatial codebook channel dimensions must agree: "
-                    "recognition_conv_channels[-1] must equal "
-                    "decoder_conv_channels[0]."
-                )
             resolved_latent_dim = (
                 recognition_bottleneck
                 if self.latent_dim is None
@@ -279,10 +272,9 @@ class ExperimentSettings:
             )
             if resolved_latent_dim != recognition_bottleneck:
                 raise ValueError(
-                    "For a spatial codebook, latent_dim must equal both "
-                    "the recognition bottleneck channels and the decoder "
-                    f"input channels ({recognition_bottleneck}); received "
-                    f"{resolved_latent_dim}."
+                    "For a spatial codebook, latent_dim must equal the "
+                    "recognition bottleneck output channels "
+                    f"({recognition_bottleneck}); received {resolved_latent_dim}."
                 )
         else:
             resolved_latent_dim = 2 if self.latent_dim is None else self.latent_dim
