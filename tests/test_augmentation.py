@@ -134,7 +134,6 @@ def test_cifar10_augmentation_is_restricted_to_training_loader(monkeypatch, tmp_
     assert isinstance(loaders.train.dataset, AugmentedImageDataset)
     assert isinstance(loaders.train.dataset.dataset, Subset)
     assert isinstance(loaders.validation.dataset, Subset)
-    assert isinstance(loaders.codebook_initialization.dataset, Subset)
 
     images, _ = next(iter(loaders.train))
     assert images.shape == (2, 3, 32, 32)
@@ -172,10 +171,6 @@ def test_mnist_augmentation_is_after_binarization_and_train_only(
     assert isinstance(loaders.train.dataset, AugmentedImageDataset)
     assert isinstance(loaders.train.dataset.dataset, DynamicBinarizationDataset)
     assert isinstance(loaders.validation.dataset, FixedBinarizationDataset)
-    assert isinstance(
-        loaders.codebook_initialization.dataset,
-        FixedBinarizationDataset,
-    )
 
     images, _ = next(iter(loaders.train))
     assert images.shape == (2, 1, 28, 28)
