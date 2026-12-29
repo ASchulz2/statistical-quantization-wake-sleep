@@ -10,8 +10,8 @@ from statistical_wake_sleep.models.decoder import (
     DECODER_ARCHITECTURES,
     DecoderArchitecture,
 )
-from statistical_wake_sleep.models.multiscale import default_multiscale_channels
 from statistical_wake_sleep.models.image_geometry import spatial_downsampling_stages
+from statistical_wake_sleep.models.multiscale import default_multiscale_channels
 from statistical_wake_sleep.models.networks import (
     ACTIVATION_NAMES,
     ARCHITECTURE_NAMES,
