@@ -377,7 +377,7 @@ def test_convolutional_encoder_rejects_non_mnist_observation_dimension():
         )
 
 
-def test_recognition_uses_configurable_convolutional_channel_schedule():
+def test_recognition_uses_configurable_non_residual_spatial_pyramid():
     model = RecognitionModel(
         observation_dim=3 * 32 * 32,
         num_components=5,
@@ -386,16 +386,22 @@ def test_recognition_uses_configurable_convolutional_channel_schedule():
         codebook_structure="spatial",
         image_shape=(3, 32, 32),
         spatial_grid_size=4,
-        conv_layers=3,
-        conv_channels=(16, 24, 40),
+        conv_channels=(16, 24, 40, 56),
+        convs_per_scale=2,
+        conv_kernel_size=5,
+        downsampling_mode="max_pool",
     )
-    convolutions = [layer for layer in model.encoder if isinstance(layer, nn.Conv2d)]
-    assert [(layer.in_channels, layer.out_channels) for layer in convolutions] == [
-        (3, 16), (16, 24), (24, 40)
+    convolutions = [
+        layer for layer in model.encoder.modules() if isinstance(layer, nn.Conv2d)
     ]
-    assert model.component_head.in_channels == 40
-    assert model.mean_head.in_channels == 40
-    assert model.raw_variance_head.in_channels == 40
+    assert model.encoder.num_downsampling_stages == 3
+    assert model.encoder.channels == (16, 24, 40, 56)
+    assert len(model.encoder.stages) == 4
+    assert model.component_head.in_channels == 56
+    assert model.mean_head.in_channels == 56
+    assert model.raw_variance_head.in_channels == 56
+    assert all(layer.kernel_size == (5, 5) for layer in convolutions)
+    assert not any(isinstance(layer, nn.ConvTranspose2d) for layer in model.encoder.modules())
 
     observations = torch.rand(2, 3 * 32 * 32) * 2.0 - 1.0
     logits, means, variances = model(observations)
@@ -406,16 +412,28 @@ def test_recognition_uses_configurable_convolutional_channel_schedule():
     assert all(layer.weight.grad is not None for layer in convolutions)
 
 
-def test_recognition_rejects_invalid_convolutional_channel_schedules():
+def test_recognition_rejects_invalid_spatial_pyramid_channel_schedules():
     common = {
         "observation_dim": 3 * 32 * 32,
         "architecture": "conv",
         "codebook_structure": "spatial",
         "image_shape": (3, 32, 32),
         "spatial_grid_size": 4,
-        "conv_layers": 2,
     }
-    with pytest.raises(ValueError, match="exactly one width"):
-        RecognitionModel(**common, conv_channels=(32,))
+    with pytest.raises(ValueError, match="one width per spatial scale"):
+        RecognitionModel(**common, conv_channels=(32, 64))
     with pytest.raises(ValueError, match="positive integers"):
-        RecognitionModel(**common, conv_channels=(32, 0))
+        RecognitionModel(**common, conv_channels=(32, 64, 96, 0))
+
+
+def test_recognition_spatial_encoder_requires_exact_power_of_two_grid():
+    with pytest.raises(ValueError, match="power of two"):
+        RecognitionModel(
+            observation_dim=3 * 32 * 32,
+            num_components=5,
+            latent_dim=2,
+            architecture="conv",
+            codebook_structure="spatial",
+            image_shape=(3, 32, 32),
+            spatial_grid_size=5,
+        )
