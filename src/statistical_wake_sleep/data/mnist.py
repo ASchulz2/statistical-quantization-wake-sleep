@@ -132,8 +132,6 @@ class MNISTDataLoaders:
     train: DataLoader
     validation: DataLoader
     test: DataLoader
-    pixel_means: Tensor
-    codebook_initialization: DataLoader
 
 
 def create_mnist_dataloaders(
@@ -182,40 +180,6 @@ def create_mnist_dataloaders(
     training_subset = Subset(full_train_dataset, training_indices)
     validation_subset = Subset(full_train_dataset, validation_indices)
 
-    # Estimate Bernoulli pixel probabilities from the raw grayscale
-    # training images, before dynamic binarization.
-    pixel_mean_generator = torch.Generator().manual_seed(
-        config.seed + 4_000_000
-    )
-
-    pixel_mean_loader = DataLoader(
-        training_subset,
-        batch_size=config.batch_size,
-        shuffle=False,
-        num_workers=0,
-        generator=pixel_mean_generator,
-    )
-
-    pixel_sum: Tensor | None = None
-
-    for images, _ in pixel_mean_loader:
-        flattened_images = images.to(dtype=torch.float64).flatten(
-            start_dim=1
-        )
-        batch_sum = flattened_images.sum(dim=0)
-
-        if pixel_sum is None:
-            pixel_sum = batch_sum
-        else:
-            pixel_sum += batch_sum
-
-    if pixel_sum is None:
-        raise RuntimeError("Cannot estimate pixel means from an empty dataset.")
-
-    pixel_means = (
-        pixel_sum / len(training_subset)
-    ).to(dtype=torch.float32)
-
     training_dataset = DynamicBinarizationDataset(training_subset)
     if train_augmentation is not None:
         training_dataset = AugmentedImageDataset(
@@ -252,22 +216,6 @@ def create_mnist_dataloaders(
         "persistent_workers": config.num_workers > 0,
     }
 
-    codebook_initialization_dataset = FixedBinarizationDataset(
-        training_subset,
-        seed=config.seed + 5_000_000,
-    )
-
-    codebook_initialization_generator = torch.Generator().manual_seed(
-        config.seed + 6_000_000
-    )
-
-    codebook_initialization_loader = DataLoader(
-        codebook_initialization_dataset,
-        shuffle=False,
-        generator=codebook_initialization_generator,
-        **common_loader_args,
-    )
-
     training_generator = torch.Generator().manual_seed(config.seed + 3_000_000)
 
     train_loader = DataLoader(
@@ -293,6 +241,4 @@ def create_mnist_dataloaders(
         train=train_loader,
         validation=validation_loader,
         test=test_loader,
-        pixel_means=pixel_means,
-        codebook_initialization=codebook_initialization_loader,
     )
