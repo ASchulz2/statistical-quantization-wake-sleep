@@ -158,11 +158,11 @@ def test_rgb_logistic_model_supports_wake_and_sleep_objectives():
         decoder_architecture="conv",
         codebook_structure="spatial",
         image_shape=(3, 32, 32),
+        recognition_conv_channels=(32, 64, 3),
+        decoder_conv_channels=(3, 64, 32),
         observation_model="discretized_logistic",
         decoder_num_mixtures=2,
     )
-    model.initialize_pixel_bias(torch.rand(3 * 32 * 32))
-
     observations = torch.rand(2, 3 * 32 * 32) * 2.0 - 1.0
     wake_terms = wake_objective_terms(
         model,
@@ -219,6 +219,8 @@ def test_wake_sleep_model_integrates_rgb_spatial_geometry_and_pixelcnn():
         recognition_architecture="conv",
         decoder_architecture="conv",
         codebook_structure="spatial",
+        recognition_conv_channels=(32, 64, 3),
+        decoder_conv_channels=(3, 64, 32),
         categorical_prior="pixelcnn",
         prior_hidden_channels=8,
         prior_layers=6,
