@@ -225,8 +225,8 @@ class ExperimentSettings:
                 and self.recognition_conv_layers < 2
             ):
                 raise ValueError(
-                    "A global convolutional recognition encoder requires "
-                    "at least two convolutional layers."
+                    "recognition_conv_layers must be at least two for a global "
+                    "convolutional recognition encoder."
                 )
             recognition_default_channels = (
                 (32, 64) + (64,) * (self.recognition_conv_layers - 2)
