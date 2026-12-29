@@ -1108,7 +1108,7 @@ def test_spatial_model_completes_posterior_driven_codebook_update_step(
     torch.manual_seed(51)
     model = WakeSleepModel(
         num_components=49,
-        latent_dim=2,
+        latent_dim=128,
         observation_dim=784,
         recognition_architecture="conv",
         decoder_architecture="conv",
