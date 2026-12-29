@@ -73,6 +73,7 @@ class RecognitionModel(nn.Module):
         image_shape: ImageShape | None = None,
         conv_layers: int = 2,
         spatial_grid_size: int | None = None,
+        conv_channels: tuple[int, ...] | None = None,
     ) -> None:
         super().__init__()
 
@@ -104,6 +105,25 @@ class RecognitionModel(nn.Module):
             raise ValueError(
                 "A convolutional recognition encoder requires at least two layers."
             )
+        if conv_channels is None:
+            resolved_conv_channels = (
+                (32, 64) + (64,) * (conv_layers - 2)
+                if conv_layers >= 2
+                else (32,) * conv_layers
+            )
+        else:
+            if not isinstance(conv_channels, (tuple, list)):
+                raise TypeError("conv_channels must be a sequence of positive integers.")
+            resolved_conv_channels = tuple(conv_channels)
+        if len(resolved_conv_channels) != conv_layers:
+            raise ValueError(
+                "conv_channels must contain exactly one width per recognition convolution."
+            )
+        if any(
+            isinstance(width, bool) or not isinstance(width, int) or width <= 0
+            for width in resolved_conv_channels
+        ):
+            raise ValueError("conv_channels must contain only positive integers.")
         if variance_floor <= 0:
             raise ValueError("variance_floor must be positive.")
         if initial_variance <= variance_floor:
@@ -138,6 +158,7 @@ class RecognitionModel(nn.Module):
         self.num_components = num_components
         self.latent_dim = latent_dim
         self.conv_layers = conv_layers
+        self.conv_channels = resolved_conv_channels
         self.variance_floor = float(variance_floor)
 
         # Shared observation encoder. The MLP path preserves the original
@@ -171,44 +192,30 @@ class RecognitionModel(nn.Module):
                 )
 
             self.encoder = nn.Sequential(*layers)
-        elif codebook_structure == "global":
-            convolutional_layers = (
-                nn.Conv2d(
-                    resolved_image_shape[0], 32, kernel_size=4, stride=2, padding=1
-                ),
-                nn.Conv2d(32, 64, kernel_size=4, stride=2, padding=1),
-            )
-
-            for convolution in convolutional_layers:
-                initialize_conv2d_layer(
-                    convolution,
-                    activation=activation,
-                    weight_init=weight_init,
-                    bias_init=bias_init,
-                    bias_value=bias_value,
-                    negative_slope=negative_slope,
+        elif architecture == "conv":
+            layers: list[nn.Module] = []
+            for index, out_channels in enumerate(resolved_conv_channels):
+                in_channels = (
+                    resolved_image_shape[0]
+                    if index == 0
+                    else resolved_conv_channels[index - 1]
                 )
-
-            layers = [
-                convolutional_layers[0],
-                create_activation(
-                    activation,
-                    negative_slope=negative_slope,
-                ),
-                convolutional_layers[1],
-                create_activation(
-                    activation,
-                    negative_slope=negative_slope,
-                ),
-            ]
-            for _ in range(conv_layers - 2):
-                convolution = nn.Conv2d(
-                    64,
-                    64,
-                    kernel_size=3,
-                    stride=1,
-                    padding=1,
-                )
+                if index < 2:
+                    convolution = nn.Conv2d(
+                        in_channels,
+                        out_channels,
+                        kernel_size=4,
+                        stride=2,
+                        padding=1,
+                    )
+                else:
+                    convolution = nn.Conv2d(
+                        in_channels,
+                        out_channels,
+                        kernel_size=3,
+                        stride=1,
+                        padding=1,
+                    )
                 initialize_conv2d_layer(
                     convolution,
                     activation=activation,
@@ -226,83 +233,35 @@ class RecognitionModel(nn.Module):
                         ),
                     )
                 )
-            layers.append(nn.Flatten(start_dim=1))
 
-            # Two stride-two convolutions map 28x28 images to 7x7 feature maps.
-            dimensions = (64 * grid_shape[0] * grid_shape[1], *hidden_dims)
-
-            for in_features, out_features in zip(
-                dimensions[:-1],
-                dimensions[1:],
-                strict=True,
-            ):
-                linear = nn.Linear(in_features, out_features)
-
-                initialize_linear_layer(
-                    linear,
-                    activation=activation,
-                    weight_init=weight_init,
-                    bias_init=bias_init,
-                    bias_value=bias_value,
-                    negative_slope=negative_slope,
+            if codebook_structure == "global":
+                layers.append(nn.Flatten(start_dim=1))
+                dimensions = (
+                    resolved_conv_channels[-1] * grid_shape[0] * grid_shape[1],
+                    *hidden_dims,
                 )
-
-                layers.append(linear)
-                layers.append(
-                    create_activation(
-                        activation,
+                for in_features, out_features in zip(
+                    dimensions[:-1], dimensions[1:], strict=True
+                ):
+                    linear = nn.Linear(in_features, out_features)
+                    initialize_linear_layer(
+                        linear,
+                        activation=activation,
+                        weight_init=weight_init,
+                        bias_init=bias_init,
+                        bias_value=bias_value,
                         negative_slope=negative_slope,
                     )
-                )
-
-            self.encoder = nn.Sequential(*layers)
-        else:
-            convolutional_layers = (
-                nn.Conv2d(
-                    resolved_image_shape[0], 32, kernel_size=4, stride=2, padding=1
-                ),
-                nn.Conv2d(32, 64, kernel_size=4, stride=2, padding=1),
-            )
-            for convolution in convolutional_layers:
-                initialize_conv2d_layer(
-                    convolution,
-                    activation=activation,
-                    weight_init=weight_init,
-                    bias_init=bias_init,
-                    bias_value=bias_value,
-                    negative_slope=negative_slope,
-                )
-            layers = [
-                convolutional_layers[0],
-                create_activation(activation, negative_slope=negative_slope),
-                convolutional_layers[1],
-                create_activation(activation, negative_slope=negative_slope),
-            ]
-            for _ in range(conv_layers - 2):
-                convolution = nn.Conv2d(
-                    64,
-                    64,
-                    kernel_size=3,
-                    stride=1,
-                    padding=1,
-                )
-                initialize_conv2d_layer(
-                    convolution,
-                    activation=activation,
-                    weight_init=weight_init,
-                    bias_init=bias_init,
-                    bias_value=bias_value,
-                    negative_slope=negative_slope,
-                )
-                layers.extend(
-                    (
-                        convolution,
-                        create_activation(
-                            activation,
-                            negative_slope=negative_slope,
-                        ),
+                    layers.extend(
+                        (
+                            linear,
+                            create_activation(
+                                activation,
+                                negative_slope=negative_slope,
+                            ),
+                        )
                     )
-                )
+
             self.encoder = nn.Sequential(*layers)
 
         feature_dim = self.feature_dim
@@ -310,12 +269,14 @@ class RecognitionModel(nn.Module):
         # Global heads preserve the original state-dictionary layout. Spatial
         # heads emit one categorical/Gaussian parameter set at every grid site.
         if codebook_structure == "spatial":
-            self.component_head = nn.Conv2d(64, num_components, kernel_size=1)
+            self.component_head = nn.Conv2d(
+                resolved_conv_channels[-1], num_components, kernel_size=1
+            )
             self.mean_head = nn.Conv2d(
-                64, num_components * latent_dim, kernel_size=1
+                resolved_conv_channels[-1], num_components * latent_dim, kernel_size=1
             )
             self.raw_variance_head = nn.Conv2d(
-                64, num_components * latent_dim, kernel_size=1
+                resolved_conv_channels[-1], num_components * latent_dim, kernel_size=1
             )
         else:
             self.component_head = nn.Linear(feature_dim, num_components)

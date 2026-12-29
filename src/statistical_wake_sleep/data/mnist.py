@@ -11,6 +11,11 @@ from torch import Tensor
 from torch.utils.data import DataLoader, Dataset, Subset
 from torchvision import datasets, transforms
 
+from statistical_wake_sleep.data.augmentation import (
+    AugmentedImageDataset,
+    ImageTransform,
+)
+
 
 class DynamicBinarizationDataset(Dataset):
     """Apply a fresh Bernoulli binarization whenever an image is accessed."""
@@ -133,6 +138,8 @@ class MNISTDataLoaders:
 
 def create_mnist_dataloaders(
     config: MNISTConfig | None = None,
+    *,
+    train_augmentation: ImageTransform | None = None,
 ) -> MNISTDataLoaders:
     """Create reproducible MNIST or Fashion-MNIST train, validation, and test loaders.
 
@@ -210,6 +217,11 @@ def create_mnist_dataloaders(
     ).to(dtype=torch.float32)
 
     training_dataset = DynamicBinarizationDataset(training_subset)
+    if train_augmentation is not None:
+        training_dataset = AugmentedImageDataset(
+            training_dataset,
+            train_augmentation,
+        )
     validation_dataset = FixedBinarizationDataset(
         validation_subset,
         seed=config.seed + 1_000_000,

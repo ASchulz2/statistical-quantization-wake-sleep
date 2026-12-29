@@ -116,6 +116,17 @@ def _validate_resume_configuration(
     saved_config.setdefault("num_latent_positions", 1)
     saved_config.setdefault("prior_hidden_channels", 32)
     saved_config.setdefault("prior_layers", 5)
+    saved_recognition_layers = saved_config.get("recognition_conv_layers", 2)
+    saved_recognition_channels = (
+        [32, 64] + [64] * (saved_recognition_layers - 2)
+        if saved_recognition_layers >= 2
+        else [32] * saved_recognition_layers
+    )
+    saved_config.setdefault("recognition_conv_channels", saved_recognition_channels)
+    saved_decoder_layers = saved_config.get("decoder_conv_layers", 1)
+    saved_config.setdefault("decoder_conv_channels", [64] + [32] * saved_decoder_layers)
+    saved_config.setdefault("horizontal_flip_probability", 0.0)
+    saved_config.setdefault("random_crop_padding", 0)
     saved_config.setdefault("initialization", "random")
     saved_config.setdefault("wake_codebook_estimator", "sampled")
     saved_config.setdefault("codebook_update", "gradient")
@@ -156,6 +167,20 @@ def _validate_resume_configuration(
     current_config.setdefault("num_latent_positions", 1)
     current_config.setdefault("prior_hidden_channels", 32)
     current_config.setdefault("prior_layers", 5)
+    current_recognition_layers = current_config.get("recognition_conv_layers", 2)
+    current_recognition_channels = (
+        [32, 64] + [64] * (current_recognition_layers - 2)
+        if current_recognition_layers >= 2
+        else [32] * current_recognition_layers
+    )
+    current_config.setdefault("recognition_conv_channels", current_recognition_channels)
+    current_decoder_layers = current_config.get("decoder_conv_layers", 1)
+    current_config.setdefault("decoder_conv_channels", [64] + [32] * current_decoder_layers)
+
+    # Defaults for configurations created before image augmentation.
+    current_config.setdefault("horizontal_flip_probability", 0.0)
+    current_config.setdefault("random_crop_padding", 0)
+
     _set_spatial_geometry_defaults(current_config)
 
     if saved_config != current_config:

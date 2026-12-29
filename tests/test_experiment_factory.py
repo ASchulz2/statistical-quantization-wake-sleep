@@ -43,7 +43,7 @@ def install_fake_data(monkeypatch) -> None:
     monkeypatch.setattr(
         factory,
         "create_mnist_dataloaders",
-        lambda config: make_fake_data(),
+        lambda config, *, train_augmentation=None: make_fake_data()
     )
     monkeypatch.setattr(factory, "seed_everything", lambda seed: None)
 
@@ -110,7 +110,7 @@ def test_factory_creates_default_experiment(monkeypatch):
 def test_factory_forwards_fashion_mnist_dataset(monkeypatch):
     captured = {}
 
-    def fake_loader(config):
+    def fake_loader(config, *, train_augmentation=None):
         captured["dataset"] = config.dataset
         return make_fake_data()
 
@@ -459,7 +459,7 @@ def test_factory_applies_stage1_pixel_bias_for_convolutional_decoder(
     monkeypatch.setattr(
         factory,
         "create_mnist_dataloaders",
-        lambda config: SimpleNamespace(
+        lambda config, *, train_augmentation=None: SimpleNamespace(
             pixel_means=torch.full((784,), 0.3),
             train=[],
             validation=[],
@@ -503,8 +503,9 @@ def test_factory_wires_native_cifar10_rgb_pipeline(monkeypatch):
         codebook_initialization=[],
     )
 
-    def fake_cifar10_loader(config):
+    def fake_cifar10_loader(config, *, train_augmentation=None):
         captured["config"] = config
+        captured["train_augmentation"] = train_augmentation
         return fake_data
 
     monkeypatch.setattr(
@@ -539,6 +540,7 @@ def test_factory_wires_native_cifar10_rgb_pipeline(monkeypatch):
     assert captured["config"].batch_size == settings.batch_size
     assert captured["config"].seed == settings.seed
     assert captured["config"].download is False
+    assert captured["train_augmentation"] is None
 
     assert components.model.image_shape == (3, 32, 32)
     assert components.model.observation_dim == 3072
@@ -577,3 +579,39 @@ def test_factory_wires_native_cifar10_rgb_pipeline(monkeypatch):
     assert metadata["input_range"] == [-1.0, 1.0]
     assert metadata["input_quantization_levels"] == 256
     assert metadata["pixel_mean_initialization_range"] == [0.0, 1.0]
+
+
+def test_factory_forwards_custom_convolutional_channel_schedules():
+    settings = ExperimentSettings(
+        dataset="CIFAR10",
+        num_components=8,
+        spatial_grid_size=4,
+        recognition_conv_channels=(48, 96),
+        decoder_conv_channels=(128, 64),
+        recognition_conv_layers=2,
+        decoder_conv_layers=1,
+        decoder_num_mixtures=1,
+        prior_hidden_channels=8,
+        prior_layers=1,
+    )
+    model = factory._create_model(
+        settings,
+        ExperimentOptions(categorical_prior="pixelcnn"),
+    )
+    recognition_convolutions = [
+        layer for layer in model.recognition.encoder if isinstance(layer, nn.Conv2d)
+    ]
+    assert [(layer.in_channels, layer.out_channels) for layer in recognition_convolutions] == [
+        (3, 48), (48, 96)
+    ]
+    assert model.recognition.component_head.in_channels == 96
+
+    decoder = model.generative.decoder
+    assert decoder.spatial_projection.out_channels == 128
+    decoder_convolutions = [
+        layer for layer in decoder.network
+        if isinstance(layer, (nn.Conv2d, nn.ConvTranspose2d))
+    ]
+    assert [(layer.in_channels, layer.out_channels) for layer in decoder_convolutions] == [
+        (128, 64), (64, 10)
+    ]

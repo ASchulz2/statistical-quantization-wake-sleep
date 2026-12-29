@@ -392,3 +392,24 @@ def test_spatial_grid_size_must_be_a_positive_integer(grid_size):
 def test_spatial_grid_size_is_only_valid_for_spatial_codebooks():
     with pytest.raises(ValueError, match="only be set"):
         ExperimentSettings(spatial_grid_size=5)
+
+
+def test_experiment_settings_resolve_and_validate_convolutional_channels():
+    defaults = ExperimentSettings(dataset="CIFAR10")
+    assert defaults.recognition_conv_channels == (32, 64)
+    assert defaults.decoder_conv_channels == (64, 32)
+
+    custom = ExperimentSettings(
+        dataset="CIFAR10",
+        recognition_conv_channels=(48, 96),
+        decoder_conv_channels=(128, 64),
+    )
+    assert custom.recognition_conv_channels == (48, 96)
+    assert custom.decoder_conv_channels == (128, 64)
+
+    with pytest.raises(ValueError, match="recognition_conv_channels"):
+        ExperimentSettings(dataset="CIFAR10", recognition_conv_channels=(32,))
+    with pytest.raises(ValueError, match="decoder_conv_channels"):
+        ExperimentSettings(dataset="CIFAR10", decoder_conv_channels=(64,))
+    with pytest.raises(ValueError, match="positive integers"):
+        ExperimentSettings(dataset="CIFAR10", recognition_conv_channels=(32, 0))

@@ -11,6 +11,11 @@ from torch import Tensor
 from torch.utils.data import DataLoader, Subset
 from torchvision import datasets, transforms
 
+from statistical_wake_sleep.data.augmentation import (
+    AugmentedImageDataset,
+    ImageTransform,
+)
+
 
 @dataclass(frozen=True)
 class CIFAR10Config:
@@ -76,12 +81,15 @@ class CIFAR10DataLoaders:
 
 def create_cifar10_dataloaders(
     config: CIFAR10Config | None = None,
+    *,
+    train_augmentation: ImageTransform | None = None,
 ) -> CIFAR10DataLoaders:
-    """Create reproducible CIFAR-10 loaders without binarization or augmentation.
+    """Create reproducible CIFAR-10 loaders with optional training augmentation.
 
     The official training split is divided into disjoint training and
     validation subsets. The image transform maps the original uint8 values
-    exactly onto the 256-level lattice in [-1, 1].
+    exactly onto the 256-level lattice in [-1, 1]. Optional augmentation is
+    applied only to the training loader, after this image transform.
     """
     config = config or CIFAR10Config()
     transform = transforms.Compose(
@@ -117,6 +125,11 @@ def create_cifar10_dataloaders(
     training_indices = permutation[validation_size:]
     training_subset = Subset(full_train_dataset, training_indices)
     validation_subset = Subset(full_train_dataset, validation_indices)
+    training_dataset = (
+        AugmentedImageDataset(training_subset, train_augmentation)
+        if train_augmentation is not None
+        else training_subset
+    )
 
     # Estimate means from the unaugmented RGB training subset. Convert the
     # signed normalized observations back to [0, 1] for decoder initialization.
@@ -178,7 +191,7 @@ def create_cifar10_dataloaders(
         config.seed + 3_000_000
     )
     train_loader = DataLoader(
-        training_subset,
+        training_dataset,
         shuffle=True,
         generator=training_generator,
         **common_loader_args,

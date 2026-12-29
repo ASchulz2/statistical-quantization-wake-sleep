@@ -12,6 +12,7 @@ from statistical_wake_sleep.data import (
     CIFAR10DataLoaders,
     MNISTConfig,
     MNISTDataLoaders,
+    build_image_augmentation,
     create_cifar10_dataloaders,
     create_mnist_dataloaders,
 )
@@ -43,6 +44,10 @@ class ExperimentComponents:
 def _create_data(
     settings: ExperimentSettings,
 ) -> MNISTDataLoaders | CIFAR10DataLoaders:
+    train_augmentation = build_image_augmentation(
+        horizontal_flip_probability=settings.horizontal_flip_probability,
+        random_crop_padding=settings.random_crop_padding,
+    )
     if settings.dataset == "CIFAR10":
         return create_cifar10_dataloaders(
             CIFAR10Config(
@@ -52,7 +57,8 @@ def _create_data(
                 seed=settings.seed,
                 num_workers=settings.num_workers,
                 download=settings.download,
-            )
+            ),
+            train_augmentation=train_augmentation,
         )
 
     return create_mnist_dataloaders(
@@ -64,7 +70,8 @@ def _create_data(
             seed=settings.seed,
             num_workers=settings.num_workers,
             download=settings.download,
-        )
+        ),
+        train_augmentation=train_augmentation,
     )
 
 
@@ -87,6 +94,8 @@ def _create_model(
         recognition_conv_layers=settings.recognition_conv_layers,
         decoder_conv_layers=settings.decoder_conv_layers,
         spatial_grid_size=settings.spatial_grid_size,
+        recognition_conv_channels=settings.recognition_conv_channels,
+        decoder_conv_channels=settings.decoder_conv_channels,
         image_shape=settings.image_shape,
         observation_model=settings.observation_model,
         decoder_num_mixtures=settings.decoder_num_mixtures,
@@ -259,6 +268,8 @@ def _build_experiment_config(
         "batch_size": settings.batch_size,
         "validation_fraction": settings.validation_fraction,
         "num_workers": settings.num_workers,
+        "horizontal_flip_probability": settings.horizontal_flip_probability,
+        "random_crop_padding": settings.random_crop_padding,
         "num_components": settings.num_components,
         "codebook_structure": settings.codebook_structure,
         "num_latent_positions": trainer.model.num_latent_positions,
@@ -273,9 +284,11 @@ def _build_experiment_config(
         "learning_rate": settings.learning_rate,
         "decoder_hidden_dims": list(settings.decoder_hidden_dims),
         "decoder_conv_layers": settings.decoder_conv_layers,
+        "decoder_conv_channels": list(settings.decoder_conv_channels),
         "decoder_architecture": settings.decoder_architecture,
         "recognition_hidden_dims": list(settings.recognition_hidden_dims),
         "recognition_conv_layers": settings.recognition_conv_layers,
+        "recognition_conv_channels": list(settings.recognition_conv_channels),
         "recognition_architecture": settings.recognition_architecture,
         "recognition_activation": settings.recognition_activation,
         "recognition_weight_init": settings.recognition_weight_init,

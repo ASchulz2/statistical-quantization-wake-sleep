@@ -125,6 +125,19 @@ def positive_float(value: str) -> float:
     return result
 
 
+def probability_float(value: str) -> float:
+    """Parse a probability in the closed interval [0, 1]."""
+    try:
+        result = float(value)
+    except ValueError as error:
+        raise argparse.ArgumentTypeError("Value must be a number.") from error
+
+    if not math.isfinite(result) or not 0.0 <= result <= 1.0:
+        raise argparse.ArgumentTypeError("Value must be finite and in [0, 1].")
+
+    return result
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Build the experiment command-line parser."""
     settings_defaults = ExperimentSettings()
@@ -187,6 +200,21 @@ def build_parser() -> argparse.ArgumentParser:
         help=(
             "Fraction of the training split reserved for validation "
             f"(default: {settings_defaults.validation_fraction})."
+        ),
+    )
+    parser.add_argument(
+        "--horizontal-flip-probability",
+        type=probability_float,
+        default=settings_defaults.horizontal_flip_probability,
+        help="Training-only probability of applying a horizontal flip (default: 0).",
+    )
+    parser.add_argument(
+        "--random-crop-padding",
+        type=nonnegative_int,
+        default=settings_defaults.random_crop_padding,
+        help=(
+            "Training-only reflection padding for random crops, in pixels "
+            "(default: 0, disabled)."
         ),
     )
     parser.add_argument(
@@ -455,6 +483,16 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument(
+        "--decoder-conv-channels",
+        type=positive_int,
+        nargs="+",
+        default=None,
+        help=(
+            "Decoder channel widths: projection width followed by one width "
+            "for each upsampling/refinement block (default: legacy 64, 32, ...)."
+        ),
+    )
+    parser.add_argument(
         "--num-mixtures",
         type=positive_int,
         default=settings_defaults.decoder_num_mixtures,
@@ -485,6 +523,16 @@ def build_parser() -> argparse.ArgumentParser:
             "Number of convolutional layers in the recognition encoder, "
             "including its two downsampling layers (only used with "
             "--recognition-architecture conv; minimum 2)."
+        ),
+    )
+    parser.add_argument(
+        "--recognition-conv-channels",
+        type=positive_int,
+        nargs="+",
+        default=None,
+        help=(
+            "Output channel widths for each recognition convolution, including "
+            "the two downsampling layers (default: legacy 32, 64, ...)."
         ),
     )
     parser.add_argument(
@@ -630,10 +678,22 @@ def parse_arguments(
             prior_layers=args.prior_layers,
             recognition_conv_layers=args.recognition_conv_layers,
             decoder_conv_layers=args.decoder_conv_layers,
+            recognition_conv_channels=(
+                None
+                if args.recognition_conv_channels is None
+                else tuple(args.recognition_conv_channels)
+            ),
+            decoder_conv_channels=(
+                None
+                if args.decoder_conv_channels is None
+                else tuple(args.decoder_conv_channels)
+            ),
             recognition_hidden_dims=tuple(args.recognition_hidden_dims),
             validation_fraction=args.validation_fraction,
             num_posterior_samples=args.num_posterior_samples,
             download=args.download,
+            horizontal_flip_probability=args.horizontal_flip_probability,
+            random_crop_padding=args.random_crop_padding,
             recognition_architecture=(
                 default_recognition_architecture
                 if args.recognition_architecture is None

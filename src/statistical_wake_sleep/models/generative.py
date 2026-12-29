@@ -53,6 +53,7 @@ class GenerativeModel(nn.Module):
         decoder_num_mixtures: int = 5,
         decoder_conv_layers: int = 1,
         spatial_grid_size: int | None = None,
+        decoder_conv_channels: tuple[int, ...] | None = None,
     ) -> None:
         super().__init__()
 
@@ -146,6 +147,7 @@ class GenerativeModel(nn.Module):
             "negative_slope": decoder_negative_slope,
             "conv_layers": decoder_conv_layers,
             "spatial_grid_size": spatial_grid_size,
+            "conv_channels": decoder_conv_channels,
         }
         if observation_model == "bernoulli":
             self.decoder = BernoulliDecoder(
