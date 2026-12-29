@@ -31,7 +31,6 @@ def make_settings() -> ExperimentSettings:
 
 def make_fake_data():
     return SimpleNamespace(
-        pixel_means=torch.full((12,), 0.3),
         train=[],
         validation=[],
         test=[],
@@ -90,7 +89,7 @@ def test_factory_forwards_fashion_mnist_dataset(monkeypatch):
     assert components.experiment_config["dataset"] == "FashionMNIST"
 
 
-def test_factory_allows_analytic_estimator_with_random_initialization(monkeypatch):
+def test_factory_allows_analytic_wake_estimator(monkeypatch):
     install_fake_data(monkeypatch)
 
     components = factory.create_experiment_components(
@@ -317,11 +316,9 @@ def test_factory_wires_native_cifar10_rgb_pipeline(monkeypatch):
     captured = {}
 
     fake_data = SimpleNamespace(
-        pixel_means=torch.full((3072,), 0.4),
         train=[],
         validation=[],
         test=[],
-        codebook_initialization=[],
     )
 
     def fake_cifar10_loader(config, *, train_augmentation=None):
@@ -351,7 +348,6 @@ def test_factory_wires_native_cifar10_rgb_pipeline(monkeypatch):
     )
     options = ExperimentOptions(
         categorical_prior="pixelcnn",
-        initialization="random",
         mutual_information_weight=0.5,
     )
 
