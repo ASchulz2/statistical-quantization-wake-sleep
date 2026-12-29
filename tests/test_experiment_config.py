@@ -283,8 +283,12 @@ def test_spatial_codebook_allows_independent_component_count_and_grid():
     assert custom.recognition_conv_channels == (32, 64, 128, 128)
     assert custom.decoder_conv_channels == (128, 128, 64, 32)
 
-    with pytest.raises(ValueError, match="power of two"):
-        make_cifar10_settings(spatial_grid_size=5)
+    non_power_of_two = make_cifar10_settings(
+        num_components=11,
+        spatial_grid_size=5,
+    )
+    assert non_power_of_two.recognition_conv_channels == (32, 64, 128, 128)
+    assert non_power_of_two.decoder_conv_channels == (128, 128, 64, 32)
 
 
 def test_pixelcnn_prior_requires_standard_sleep_sampling():
