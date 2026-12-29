@@ -159,10 +159,12 @@ def test_factory_wires_objective_config(monkeypatch):
             "decoder_nll": 2.0,
             "categorical_prior_nll": 0.5,
             "codebook_nll": 0.0,
+            "shared_latent_prior_nll": 1.0,
         },
         "sleep": {
             "categorical_posterior_nll": 0.25,
             "conditional_gaussian_posterior_nll": 3.0,
+            "shared_gaussian_posterior_nll": 1.0,
             "moment_matching": 0.0,
             "moment_matching_variance_weight": 1.0,
         },

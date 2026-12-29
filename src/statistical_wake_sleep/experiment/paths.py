@@ -131,9 +131,20 @@ class ExperimentPaths:
                 f"{options.warmup_reconstruction_weight:g}".replace(".", "p"),
                 f"{options.warmup_conditional_codebook_kl_weight:g}".replace(".", "p"),
                 f"{options.warmup_commitment_mse_weight:g}".replace(".", "p"),
-                f"{options.warmup_shared_latent_kl_weight:g}".replace(".", "p"),
-                f"{options.warmup_mutual_information_weight:g}".replace(".", "p"),
             ]
+            if settings.shared_latent:
+                tags.append(
+                    f"{options.warmup_shared_latent_kl_weight:g}".replace(
+                        ".",
+                        "p",
+                    )
+                )
+            tags.append(
+                f"{options.warmup_mutual_information_weight:g}".replace(
+                    ".",
+                    "p",
+                )
+            )
             name += "_warmup" + "_".join(tags)
 
         recognition_objectives = options.objective_config.recognition

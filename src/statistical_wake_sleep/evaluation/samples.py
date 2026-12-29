@@ -589,11 +589,17 @@ def _sample_scaled_prior_latents(
         num_samples,
         generator=generator,
     )
-    component_indices = model.generative.sample_component_indices(
-        num_samples,
-        shared_latents=shared_latents,
-        generator=generator,
-    )
+    if shared_latents is None:
+        component_indices = model.generative.sample_component_indices(
+            num_samples,
+            generator=generator,
+        )
+    else:
+        component_indices = model.generative.sample_component_indices(
+            num_samples,
+            shared_latents=shared_latents,
+            generator=generator,
+        )
     means = codebook.means[component_indices]
     standard_deviations = torch.sqrt(
         codebook.variances[component_indices]
@@ -607,7 +613,7 @@ def _sample_scaled_prior_latents(
     latent_vectors = (
         means + standard_deviation_scale * standard_deviations * noise
     )
-    return component_indices, latent_vectors
+    return component_indices, latent_vectors, shared_latents
 
 
 def plot_generation_comparison(

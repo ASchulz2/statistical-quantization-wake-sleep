@@ -36,6 +36,14 @@ def test_reconstruction_warmup_trains_shared_posterior_with_standard_normal_kl()
         batch_size=2,
         shuffle=False,
     )
+    codebook_grad_flags = [
+        parameter.requires_grad
+        for parameter in model.generative.codebook.parameters()
+    ]
+    prior_grad_flags = [
+        parameter.requires_grad
+        for parameter in model.generative.spatial_prior.parameters()
+    ]
     warmup = ReconstructionWarmup(
         model,
         learning_rate=1e-3,
@@ -53,11 +61,11 @@ def test_reconstruction_warmup_trains_shared_posterior_with_standard_normal_kl()
     assert torch.isfinite(torch.tensor(metrics.total_objective))
     assert torch.isfinite(torch.tensor(metrics.shared_latent_kl))
     assert metrics.shared_latent_kl > 0.0
-    assert all(
+    assert [
         parameter.requires_grad
         for parameter in model.generative.codebook.parameters()
-    )
-    assert all(
+    ] == codebook_grad_flags
+    assert [
         parameter.requires_grad
         for parameter in model.generative.spatial_prior.parameters()
-    )
+    ] == prior_grad_flags

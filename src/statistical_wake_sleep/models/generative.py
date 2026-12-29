@@ -387,6 +387,11 @@ class GenerativeModel(nn.Module):
                 if self.pixelcnn_condition_on_shared_latents
                 else None
             )
+            if conditioning_latents is None:
+                return self.spatial_prior.sample(
+                    num_samples,
+                    generator=generator,
+                )
             return self.spatial_prior.sample(
                 num_samples,
                 conditioning_latents,

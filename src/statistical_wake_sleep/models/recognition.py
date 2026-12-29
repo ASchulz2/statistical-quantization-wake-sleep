@@ -954,6 +954,7 @@ class RecognitionModel(nn.Module):
         posterior_parameters: tuple[
             torch.Tensor, torch.Tensor, torch.Tensor
         ] | None = None,
+        shared_latents: torch.Tensor | None = None,
     ) -> torch.Tensor:
         """Evaluate log q_phi(z | x, k) for all components.
 
@@ -964,11 +965,21 @@ class RecognitionModel(nn.Module):
         Returns:
             Log densities with shape (..., M).
         """
-        _, means, variances = (
-            self.forward(x, shared_latents=shared_latents)
-            if posterior_parameters is None
-            else posterior_parameters
-        )
+        if posterior_parameters is None:
+            if self.shared_latent_enabled:
+                if shared_latents is None:
+                    raise ValueError(
+                        "shared_latents are required to evaluate the "
+                        "conditional Gaussian posterior."
+                    )
+                _, means, variances = self.forward(
+                    x,
+                    shared_latents=shared_latents,
+                )
+            else:
+                _, means, variances = self.forward(x)
+        else:
+            _, means, variances = posterior_parameters
 
         expected_shape = (*means.shape[:-2], self.latent_dim)
         if z.shape != expected_shape:
@@ -996,12 +1007,14 @@ class RecognitionModel(nn.Module):
         posterior_parameters: tuple[
             torch.Tensor, torch.Tensor, torch.Tensor
         ] | None = None,
+        shared_latents: torch.Tensor | None = None,
     ) -> torch.Tensor:
         """Evaluate log q_phi(z | x,u,k) for supplied shared-latent context."""
         all_log_probs = self.component_log_probs(
             x,
             z,
             posterior_parameters=posterior_parameters,
+            shared_latents=shared_latents,
         )
 
         indices = torch.as_tensor(

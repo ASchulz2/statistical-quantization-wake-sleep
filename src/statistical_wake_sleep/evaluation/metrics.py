@@ -895,11 +895,21 @@ def evaluate_model(
             )
         else:
             prior_shared_latents = None
-        prior_assignments = model.generative.sample_component_indices(
+        if model.shared_latent_enabled:
+            prior_assignments = model.generative.sample_component_indices(
+                prior_marginal_estimation_samples,
+                shared_latents=prior_shared_latents,
+                generator=prior_generator,
+            )
+        else:
+            prior_assignments = model.generative.sample_component_indices(
+                prior_marginal_estimation_samples,
+                generator=prior_generator,
+            )
+        prior_assignments = prior_assignments.reshape(
             prior_marginal_estimation_samples,
-            shared_latents=prior_shared_latents,
-            generator=prior_generator,
-        ).reshape(prior_marginal_estimation_samples, model.num_latent_positions)
+            model.num_latent_positions,
+        )
         prior_counts_by_position = torch.nn.functional.one_hot(
             prior_assignments,
             num_classes=num_components,
