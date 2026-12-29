@@ -259,6 +259,8 @@ def test_spatial_codebook_model_forward_sampling_and_joint_shapes():
         recognition_architecture="conv",
         decoder_architecture="conv",
         codebook_structure="spatial",
+        recognition_conv_channels=(32, 64, 2),
+        decoder_conv_channels=(2, 64, 32),
     )
     observations = torch.bernoulli(torch.full((3, 784), 0.5))
 
@@ -318,6 +320,8 @@ def test_spatial_codebook_allows_independent_component_count_and_grid():
         recognition_architecture="conv",
         decoder_architecture="conv",
         codebook_structure="spatial",
+        recognition_conv_channels=(32, 64, 2),
+        decoder_conv_channels=(2, 64, 32),
     )
     observations = torch.rand(3, 784)
 
