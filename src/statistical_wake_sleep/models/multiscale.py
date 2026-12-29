@@ -28,10 +28,15 @@ def default_multiscale_channels(
     maximum_channels: int = 128,
 ) -> tuple[int, ...]:
     """Return a compact increasing channel schedule for a spatial pyramid."""
-    if num_scales <= 0:
-        raise ValueError("num_scales must be positive.")
-    if base_channels <= 0 or maximum_channels <= 0:
-        raise ValueError("Channel counts must be positive.")
+    for name, value in (
+        ("num_scales", num_scales),
+        ("base_channels", base_channels),
+        ("maximum_channels", maximum_channels),
+    ):
+        if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+            raise ValueError(f"{name} must be a positive integer.")
+    if base_channels > maximum_channels:
+        raise ValueError("base_channels cannot exceed maximum_channels.")
     return tuple(
         min(base_channels * (2**index), maximum_channels)
         for index in range(num_scales)
@@ -120,10 +125,10 @@ class ConvScaleBlock(nn.Module):
 class SpatialPyramidEncoder(nn.Module):
     """Encode an image down to the exact spatial latent-grid resolution.
 
-    The first scale operates at image resolution. Every subsequent scale
-    halves both spatial dimensions. The number of downsampling transitions is
-    derived from the image and latent-grid geometry, not from a separate
-    layer-count setting.
+    The first scale operates at image resolution. Intermediate scales halve
+    both spatial dimensions; the final transition targets the requested grid
+    exactly, including for non-power-of-two grid sizes. The number of
+    transitions is derived from image and latent-grid geometry.
     """
 
     def __init__(
