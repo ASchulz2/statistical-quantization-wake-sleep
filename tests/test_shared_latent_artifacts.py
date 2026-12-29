@@ -113,3 +113,25 @@ def test_shared_latent_posterior_plot_is_created_and_restores_model_mode(
     assert output_path.is_file()
     assert output_path.stat().st_size > 0
     assert model.training
+
+def test_component_associations_preserve_non_shared_model_path() -> None:
+    torch.manual_seed(1404)
+    model = WakeSleepModel(
+        num_components=4,
+        latent_dim=2,
+        observation_dim=12,
+        decoder_hidden_dims=(8,),
+        recognition_hidden_dims=(8,),
+    )
+    observations = torch.randint(0, 2, (5, 12)).float()
+    labels = torch.tensor([0, 1, 2, 3, 4])
+
+    result = evaluate_component_digit_associations(
+        model,
+        [(observations, labels)],
+    )
+
+    assert result.num_samples == observations.shape[0]
+    assert int(result.counts.sum()) == observations.shape[0]
+    assert model.training
+
