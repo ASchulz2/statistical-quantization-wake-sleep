@@ -446,7 +446,10 @@ def _print_experiment_configuration(
         print("  Variance epsilon:  ", options.online_moments_variance_epsilon)
     print("  Checkpoint folder:  ", paths.checkpoint_dir)
     print_model_specifications(components.model, settings)
-    print_objective_configuration(options.objective_config)
+    print_objective_configuration(
+        options.objective_config,
+        shared_latent_enabled=settings.shared_latent,
+    )
 
 
 def _synchronize_device(device: Any) -> None:
@@ -665,6 +668,11 @@ def run_experiment(
             codebook_structure=settings.codebook_structure,
             epoch_runtime_seconds=epoch_runtime_seconds,
             num_pixels=settings.image_shape[-2] * settings.image_shape[-1],
+            num_latent_scalars=(
+                components.model.num_latent_positions
+                * settings.latent_dim
+            ),
+            shared_latent_enabled=settings.shared_latent,
             objective_config=options.objective_config,
         )
 
