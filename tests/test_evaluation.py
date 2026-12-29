@@ -246,7 +246,7 @@ def test_spatial_validation_metrics_preserve_position_resolved_statistics(
     assert len(metrics.hard_components_used_by_position) == 49
     assert len(metrics.recognition_posterior_mean_vectors_by_position) == 49
     assert all(
-        len(vector) == 2
+        len(vector) == 128
         for vector in metrics.recognition_posterior_mean_vectors_by_position
     )
 
@@ -254,7 +254,7 @@ def test_spatial_validation_metrics_preserve_position_resolved_statistics(
         metrics.recognition_component_mean_vectors_by_position,
         dtype=torch.float64,
     )
-    assert component_means_by_position.shape == (49, 49, 2)
+    assert component_means_by_position.shape == (49, 49, 128)
     torch.testing.assert_close(
         component_means_by_position,
         expected_component_means,
@@ -281,7 +281,7 @@ def test_spatial_validation_metrics_preserve_position_resolved_statistics(
             getattr(metrics, field),
             dtype=torch.float64,
         )
-        assert actual.shape == (49, 49, 2)
+        assert actual.shape == (49, 49, 128)
         torch.testing.assert_close(
             actual,
             expected,
