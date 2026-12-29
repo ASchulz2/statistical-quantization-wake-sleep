@@ -6,9 +6,9 @@ param(
     [ValidateRange(0, 2147483647)]
     [int]$Seed = 42,
 
-    [int[]]$RecognitionConvChannels = @(32, 64),
+    [int[]]$RecognitionConvChannels = @(32, 64, 128, 128),
 
-    [int[]]$DecoderConvChannels = @(64, 32),
+    [int[]]$DecoderConvChannels = @(128, 128, 64, 32),
 
     [ValidateRange(0.0, 1.0)]
     [double]$HorizontalFlipProbability = 0.5,
@@ -25,11 +25,11 @@ param(
 
 $ErrorActionPreference = "Stop"
 
-if ($RecognitionConvChannels.Length -ne 2) {
-    throw "RecognitionConvChannels must contain exactly two widths."
+if ($RecognitionConvChannels.Length -ne 4) {
+    throw "RecognitionConvChannels must contain exactly four widths."
 }
 
-if ($DecoderConvChannels.Length -ne 2) {
+if ($DecoderConvChannels.Length -ne 4) {
     throw "DecoderConvChannels must contain exactly two widths."
 }
 
@@ -56,7 +56,7 @@ $varianceWeightTag = $SleepMomentMatchingVarianceWeight.ToString("G", $invariant
 # The name records the scientific configuration, augmentation, seed, and epoch target.
 $recognitionChannelsTag = $RecognitionConvChannels -join "x"
 $decoderChannelsTag = $DecoderConvChannels -join "x"
-$experimentName = "cifar10_rgb_codebook_update_m256_g4_tanh_bs128_recch{0}_decch{1}_aug_hflip{2}_crop{3}_seed{4}_ep{5}_sleepmm{6}_var{7}" -f `
+$experimentName = "cifar10_rgb_codebook_update_m256_g4_tanh_bs32_d128_warmup5_recch{0}_decch{1}_aug_hflip{2}_crop{3}_seed{4}_ep{5}_sleepmm{6}_var{7}" -f `
     $recognitionChannelsTag, $decoderChannelsTag, $flipProbabilityTag, $RandomCropPadding, $Seed, $Epochs, $momentWeightTag, $varianceWeightTag
 
 $experimentRoot = Join-Path ".\runs" $experimentName
@@ -128,21 +128,22 @@ $commonArgs = @(
     "--dataset", "CIFAR10",
     "--data-dir", ".\data",
     "--epochs", $Epochs.ToString($invariantCulture),
-    "--batch-size", "128",
+    "--batch-size", "32",
     "--validation-fraction", "0.2",
     "--num-posterior-samples", "1",
     "--seed", $Seed.ToString($invariantCulture),
     "--learning-rate", "0.001",
     "--num-components", "256",
     "--spatial-grid-size", "4",
+    "--latent-dim", "128",
+    "--warmup-epochs", "5",
     "--codebook-structure", "spatial",
     "--categorical-prior", "pixelcnn",
     "--prior-hidden-channels", "32",
     "--prior-layers", "4",
     "--mutual-information-weight", "0.5",
     "--wake-codebook-estimator", "posterior",
-    "--initialization", "random",
-    "--recognition-architecture", "conv",
+    "    "--recognition-architecture", "conv",
     "--recognition-conv-layers", "2",
     "--recognition-activation", "tanh",
     "--decoder-architecture", "conv",
