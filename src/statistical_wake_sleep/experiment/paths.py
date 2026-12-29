@@ -113,6 +113,13 @@ class ExperimentPaths:
         if settings.codebook_structure == "spatial" or settings.latent_dim != 2:
             name += f"_d{settings.latent_dim}"
 
+        if settings.shared_latent:
+            name += "_shared_u"
+            if not settings.pixelcnn_condition_on_shared_latents:
+                name += "_pixelcnn_unconditional"
+            if settings.shared_conditioning_layers != 4:
+                name += f"_ucondl{settings.shared_conditioning_layers}"
+
         if options.wake_codebook_estimator == "analytic":
             name += "_wake_analytic"
         elif options.wake_codebook_estimator == "disabled":

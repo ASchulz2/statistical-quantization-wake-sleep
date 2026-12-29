@@ -99,6 +99,11 @@ def _create_model(
         decoder_convs_per_scale=settings.decoder_convs_per_scale,
         decoder_conv_kernel_size=settings.decoder_conv_kernel_size,
         decoder_upsampling_mode=settings.decoder_upsampling_mode,
+        shared_latent=settings.shared_latent,
+        pixelcnn_condition_on_shared_latents=(
+            settings.pixelcnn_condition_on_shared_latents
+        ),
+        shared_conditioning_layers=settings.shared_conditioning_layers,
         image_shape=settings.image_shape,
         observation_model=settings.observation_model,
         decoder_num_mixtures=settings.decoder_num_mixtures,
@@ -173,6 +178,11 @@ def _build_experiment_config(
             else None
         ),
         "latent_dim": settings.latent_dim,
+        "shared_latent": settings.shared_latent,
+        "pixelcnn_condition_on_shared_latents": (
+            settings.pixelcnn_condition_on_shared_latents
+        ),
+        "shared_conditioning_layers": settings.shared_conditioning_layers,
         "observation_dim": settings.observation_dim,
         "learning_rate": settings.learning_rate,
         "decoder_hidden_dims": list(settings.decoder_hidden_dims),

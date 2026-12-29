@@ -463,6 +463,33 @@ def build_parser() -> argparse.ArgumentParser:
         help="Hidden channels in the spatial PixelCNN categorical prior.",
     )
     parser.add_argument(
+        "--shared-latent",
+        action="store_true",
+        default=settings_defaults.shared_latent,
+        help=(
+            "Enable a shared spatial Gaussian latent field and conditional "
+            "PixelCNN prior. Requires a spatial codebook."
+        ),
+    )
+    parser.add_argument(
+        "--pixelcnn-condition-on-shared-latents",
+        action=argparse.BooleanOptionalAction,
+        default=settings_defaults.pixelcnn_condition_on_shared_latents,
+        help=(
+            "Condition the PixelCNN categorical prior on the complete shared "
+            "latent field (disable for the unconditional-prior ablation)."
+        ),
+    )
+    parser.add_argument(
+        "--shared-conditioning-layers",
+        type=positive_int,
+        default=settings_defaults.shared_conditioning_layers,
+        help=(
+            "Number of unmasked 3x3 convolution layers in the shared-latent "
+            "conditioning pathways."
+        ),
+    )
+    parser.add_argument(
         "--prior-layers",
         type=positive_int,
         default=settings_defaults.prior_layers,
@@ -693,7 +720,9 @@ def parse_arguments(
         "conv" if is_cifar10 else settings_defaults.decoder_architecture
     )
     default_categorical_prior = (
-        "pixelcnn" if is_cifar10 else options_defaults.categorical_prior
+        "pixelcnn"
+        if is_cifar10 or args.shared_latent
+        else options_defaults.categorical_prior
     )
 
     try:
@@ -746,6 +775,11 @@ def parse_arguments(
             decoder_convs_per_scale=args.decoder_convs_per_scale,
             decoder_conv_kernel_size=args.decoder_conv_kernel_size,
             decoder_upsampling_mode=args.decoder_upsampling_mode,
+            shared_latent=args.shared_latent,
+            pixelcnn_condition_on_shared_latents=(
+                args.pixelcnn_condition_on_shared_latents
+            ),
+            shared_conditioning_layers=args.shared_conditioning_layers,
             recognition_hidden_dims=tuple(args.recognition_hidden_dims),
             validation_fraction=args.validation_fraction,
             num_posterior_samples=args.num_posterior_samples,
