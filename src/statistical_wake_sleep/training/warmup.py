@@ -7,17 +7,11 @@ import pathlib
 import random
 import typing
 
-import numpy as np
+import numpy
 import torch
-from torch import Tensor
-from torch.optim import Adam
 
-from statistical_wake_sleep.models import WakeSleepModel
-from statistical_wake_sleep.objectives import (
-    categorical_mutual_information,
-    conditional_codebook_kl,
-    soft_commitment_mse,
-)
+import statistical_wake_sleep.models
+import statistical_wake_sleep.objectives
 
 
 WARMUP_CHECKPOINT_VERSION = 1
@@ -30,7 +24,7 @@ class WarmupEpochMetrics:
     epoch: int
     num_samples: int
     reconstruction_nll: float
-    conditional_codebook_kl: float
+    statistical_wake_sleep.objectives.conditional_codebook_kl: float
     commitment_mse: float
     mutual_information: float
     total_objective: float
@@ -38,12 +32,12 @@ class WarmupEpochMetrics:
 
 def _capture_rng_state() -> dict[str, typing.Any]:
     """Capture Python, NumPy, CPU, and CUDA RNG state in safe primitives."""
-    numpy_state = np.random.get_state()
+    numpy_state = numpy.random.get_state()
     return {
         "python": random.getstate(),
         "numpy": {
             "bit_generator": numpy_state[0],
-            "keys": numpy_state[1].astype(np.uint32).tolist(),
+            "keys": numpy_state[1].astype(numpy.uint32).tolist(),
             "position": int(numpy_state[2]),
             "has_gauss": int(numpy_state[3]),
             "cached_gaussian": float(numpy_state[4]),
@@ -61,10 +55,10 @@ def _restore_rng_state(state: dict[str, typing.Any]) -> None:
     """Restore Python, NumPy, CPU, and CUDA RNG state."""
     random.setstate(state["python"])
     numpy_state = state["numpy"]
-    np.random.set_state(
+    numpy.random.set_state(
         (
             numpy_state["bit_generator"],
-            np.asarray(numpy_state["keys"], dtype=np.uint32),
+            numpy.asarray(numpy_state["keys"], dtype=numpy.uint32),
             numpy_state["position"],
             numpy_state["has_gauss"],
             numpy_state["cached_gaussian"],
@@ -134,7 +128,7 @@ class ReconstructionWarmup:
 
     def __init__(
         self,
-        model: WakeSleepModel,
+        model: statistical_wake_sleep.models.WakeSleepModel,
         *,
         learning_rate: float,
         reconstruction_weight: float,
@@ -155,18 +149,18 @@ class ReconstructionWarmup:
             *model.recognition_parameters(),
             *model.generative.decoder.parameters(),
         ]
-        self.optimizer = Adam(parameters, lr=learning_rate)
+        self.optimizer = torch.optim.Adam(parameters, lr=learning_rate)
         self.completed_epochs = 0
         self.history: list[WarmupEpochMetrics] = []
 
-    def _prepare_observations(self, batch: object) -> Tensor:
+    def _prepare_observations(self, batch: object) -> torch.Tensor:
         """Extract, flatten, and transfer an image batch."""
-        if isinstance(batch, Tensor):
+        if isinstance(batch, torch.Tensor):
             observations = batch
         elif (
             isinstance(batch, (tuple, list))
             and batch
-            and isinstance(batch[0], Tensor)
+            and isinstance(batch[0], torch.Tensor)
         ):
             observations = batch[0]
         else:
@@ -204,7 +198,7 @@ class ReconstructionWarmup:
 
         totals = {
             "reconstruction_nll": 0.0,
-            "conditional_codebook_kl": 0.0,
+            "statistical_wake_sleep.objectives.conditional_codebook_kl": 0.0,
             "commitment_mse": 0.0,
             "mutual_information": 0.0,
             "total_objective": 0.0,
@@ -225,17 +219,17 @@ class ReconstructionWarmup:
                     observations,
                     expected_latents,
                 ).mean()
-                codebook_kl = conditional_codebook_kl(
+                codebook_kl = statistical_wake_sleep.objectives.conditional_codebook_kl(
                     self.model,
                     observations,
                     posterior_parameters=posterior_parameters,
                 )
-                commitment = soft_commitment_mse(
+                commitment = statistical_wake_sleep.objectives.soft_commitment_mse(
                     self.model,
                     observations,
                     posterior_parameters=posterior_parameters,
                 )
-                mutual_information = categorical_mutual_information(
+                mutual_information = statistical_wake_sleep.objectives.categorical_mutual_information(
                     self.model,
                     observations,
                     posterior_parameters=posterior_parameters,
@@ -253,7 +247,7 @@ class ReconstructionWarmup:
 
                 values = {
                     "reconstruction_nll": reconstruction_nll,
-                    "conditional_codebook_kl": codebook_kl,
+                    "statistical_wake_sleep.objectives.conditional_codebook_kl": codebook_kl,
                     "commitment_mse": commitment,
                     "mutual_information": mutual_information,
                     "total_objective": objective,
