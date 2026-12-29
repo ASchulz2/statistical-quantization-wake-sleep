@@ -1,7 +1,7 @@
 
+from pathlib import Path
 from types import SimpleNamespace
 
-import pytest
 import torch
 from torch import nn
 
@@ -10,7 +10,6 @@ from statistical_wake_sleep.experiment.config import (
     ExperimentOptions,
     ExperimentSettings,
 )
-from statistical_wake_sleep.models import WakeSleepModel
 from statistical_wake_sleep.objectives import (
     ObjectiveConfig,
     RecognitionObjectiveWeights,
