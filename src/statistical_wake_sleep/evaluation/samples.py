@@ -1813,6 +1813,7 @@ def plot_shared_latent_posterior_maps(
         standard_deviation_maps.amax(dim=(0, 1, 2)).clamp_min(1e-8)
     )
 
+    signed_rgb = model.observation_model == "discretized_logistic"
     actual_count = observations.shape[0]
     figure, axes = plt.subplots(
         2 * actual_count,
@@ -1832,11 +1833,13 @@ def plot_shared_latent_posterior_maps(
             axes[mean_row, 0],
             observations[image_index],
             normalized_shape,
+            signed_rgb=signed_rgb,
         )
         _draw_image(
             axes[standard_deviation_row, 0],
             observations[image_index],
             normalized_shape,
+            signed_rgb=signed_rgb,
         )
         axes[mean_row, 0].set_ylabel(
             f"Example {image_index + 1}\nInput"
