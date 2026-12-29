@@ -139,19 +139,26 @@ The default recognition encoder is an MLP with hidden dimensions $(512,256)$. An
 
 The recognition encoder and generative decoder architectures are configured independently. Either network can remain an MLP while the other is convolutional, or both can use their convolutional implementation.
 
-For MLP architectures, the number of hidden layers is the length of the corresponding `--recognition-hidden-dims` or `--decoder-hidden-dims` list. For convolutional architectures, depth is configured independently:
-- `--recognition-conv-layers` counts the recognition encoder's convolutional layers. The first two downsample the image; additional layers are 64-channel, stride-one 3x3 refinements that preserve the latent-grid geometry.
-- `--decoder-conv-layers` counts the decoder's hidden convolutional blocks between the latent projection and the output layer. The first block upsamples the feature map; additional blocks refine the 32-channel feature map before the final upsampling/output layer.
+For global codebooks, the legacy convolutional architectures retain their configurable convolution counts:
+- `--recognition-conv-layers` controls the global-latent recognition encoder.
+- `--decoder-conv-layers` controls the global-latent decoder trunk.
 
-The defaults preserve the original convolutional architectures: two recognition convolutions and one hidden decoder convolutional block. The PixelCNN categorical prior has its own independent depth setting, `--prior-layers`.
+For spatial codebooks, convolutional recognition and generation use mirrored, **non-residual multiscale pyramids**. The spatial latent grid is the actual bottleneck of recognition and the starting resolution of generation. Intermediate scales are halved; a final target-sized transition reaches the exact requested grid, including for non-power-of-two grid sizes. Generation follows the same scale sequence in reverse. The two networks have independent parameters and no recognition-to-generation skip connections.
 
-For example, to increase convolutional depth for a CIFAR-10 experiment:
+The spatial pyramid is configured with the following command-line options:
+- `--recognition-conv-channels` and `--decoder-conv-channels` set one channel width per spatial scale. Recognition lists widths from image resolution to the latent bottleneck; decoder lists widths from the bottleneck to image resolution.
+- `--recognition-convs-per-scale` and `--decoder-convs-per-scale` set the number of plain convolutions within each scale block.
+- `--recognition-conv-kernel-size` and `--decoder-conv-kernel-size` set the odd convolution kernel sizes.
+- `--recognition-downsampling-mode {strided_conv,max_pool}` selects the encoder's downsampling operation.
+- `--decoder-upsampling-mode {nearest,bilinear}` selects the decoder's interpolation mode.
+
+The default channel schedule doubles with depth up to 128 channels and is reversed for generation. All architecture settings are recorded in experiment metadata and used when reconstructing models from checkpoints. The PixelCNN categorical prior has its own independent depth setting, `--prior-layers`.
+
+For a 32×32 CIFAR-10 image and a 4×4 latent grid, the default spatial channel schedules are recognition `32 64 128 128` and decoder `128 128 64 32`. To customize the complete spatial pyramid:
 
 ```powershell
-python -m statistical_wake_sleep.experiment --dataset CIFAR10 --recognition-conv-layers 4 --decoder-conv-layers 3 --prior-layers 5 --mutual-information-weight 0.5 --epochs 10
+python -m statistical_wake_sleep.experiment --dataset CIFAR10 --spatial-grid-size 4 --recognition-conv-channels 32 64 128 128 --decoder-conv-channels 128 128 64 32 --recognition-convs-per-scale 2 --decoder-convs-per-scale 1 --recognition-conv-kernel-size 3 --decoder-conv-kernel-size 3 --recognition-downsampling-mode strided_conv --decoder-upsampling-mode nearest --epochs 10
 ```
-
-The selected depths are stored in experiment metadata and used when reconstructing a model from its checkpoint.
 
 ## Independent spatial-grid and codebook sizes
 
@@ -160,9 +167,11 @@ of the number of latent grid positions $N$. The command-line option
 `--num-components M` sets the number of shared Gaussian codebook entries and
 the number of categories predicted at every spatial position. The option
 `--spatial-grid-size G` sets a square $G\times G$ latent grid, so
-$N=G^2$. The default grid is the image feature-map size after the two initial
-stride-two encoder convolutions: $7\times7$ for 28×28 grayscale images and
-$8\times8$ for CIFAR-10.
+$N=G^2$. The default grid is the image size after two factor-two reductions:
+$7\times7$ for 28×28 grayscale images and $8\times8$ for CIFAR-10. Other
+grid sizes are also supported when they fit the image geometry. The spatial
+pyramid halves intermediate scales where possible and makes a final
+target-sized transition to the exact $G\times G$ bottleneck.
 
 For example, the following CIFAR-10 configuration uses 32 categorical
 components at each of 25 latent positions:
@@ -175,14 +184,15 @@ python -m statistical_wake_sleep.experiment `
     --categorical-prior pixelcnn
 ```
 
-The convolutional recognition encoder maps its feature map to the requested
-latent grid before producing position-wise categorical logits and
-component-conditioned Gaussian parameters. PixelCNN models a map with
-$G^2$ positions and $M$ categories per position. The spatial generative
-decoder accepts the corresponding $G^2$ latent vectors, projects them to
-features, and resamples those features to the image decoder's native internal
-resolution before its upsampling trunk. The observation geometry and DMoL
-output remain 32×32 RGB, with $10K$ parameter channels for $K$ logistic
+The recognition pyramid terminates at the requested latent grid before
+producing position-wise categorical logits and component-conditioned
+Gaussian parameters. PixelCNN models a map with $G^2$ positions and $M$
+categories per position. The spatial generative decoder accepts the
+corresponding $G^2$ latent vectors, projects them at that exact grid size,
+and upsamples through the reverse spatial-scale sequence to the image
+resolution. No residual additions or recognition-to-generation skip
+connections are used in these spatial pyramids. The observation geometry and
+DMoL output remain 32×32 RGB, with $10K$ parameter channels for $K$ logistic
 mixtures. The same geometry interface is used by spatial Bernoulli decoders.
 
 Default MNIST/Fashion-MNIST (49 components on a 7×7 grid) and CIFAR-10
@@ -930,12 +940,13 @@ From the repository root, run `scripts/run_fashion_mnist_pixelcnn_comparison.ps1
 
 ## Spatial statistical codebook
 
-The convolutional model can retain the encoder's $7\times7$ feature map and
-quantize each of its 49 spatial positions using a shared statistical Gaussian
-codebook. Each position has its own categorical assignment, while all
-positions share the same 49 diagonal-Gaussian codewords. With latent channel
-dimension $d$, the latent map has shape $d\times7\times7$ and is passed
-directly to the convolutional decoder.
+The spatial convolutional recognition pyramid downsamples the 28×28 image
+through intermediate scales and terminates at a $7\times7$ latent bottleneck.
+Each of its 49 positions has a categorical assignment, while all positions
+share the same 49 diagonal-Gaussian codewords. With latent channel dimension
+$d$, the latent map has shape $d\times7\times7$. The generative pyramid
+starts at that same spatial grid and upsamples through the corresponding
+scales to reconstruct the image.
 
 ```powershell
 ws-train --recognition-architecture conv --decoder-architecture conv --codebook-structure spatial --num-components 49 --latent-dim 2 --epochs 50 --checkpoint-root .\runs\spatial_cnn_cnn_49
