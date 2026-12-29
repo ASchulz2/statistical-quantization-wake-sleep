@@ -12,8 +12,8 @@ from .image_geometry import (
     ImageShape,
     resolve_image_shape,
     resolve_spatial_grid_shape,
-    spatial_grid_shape,
     spatial_downsampling_stages,
+    spatial_grid_shape,
 )
 from .multiscale import SpatialPyramidDecoder, default_multiscale_channels
 from .networks import (
