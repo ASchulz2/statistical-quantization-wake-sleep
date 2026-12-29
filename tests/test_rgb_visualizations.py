@@ -26,6 +26,8 @@ def _rgb_spatial_pixelcnn_model(
         recognition_architecture="conv",
         decoder_architecture="conv",
         codebook_structure="spatial",
+        recognition_conv_channels=(16, 32, 2),
+        decoder_conv_channels=(2, 32, 16),
         categorical_prior=categorical_prior,
         prior_hidden_channels=4,
         prior_layers=1,
