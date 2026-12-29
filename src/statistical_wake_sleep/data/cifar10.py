@@ -7,7 +7,6 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import torch
-from torch import Tensor
 from torch.utils.data import DataLoader, Subset
 from torchvision import datasets, transforms
 
@@ -75,8 +74,6 @@ class CIFAR10DataLoaders:
     train: DataLoader
     validation: DataLoader
     test: DataLoader
-    pixel_means: Tensor
-    codebook_initialization: DataLoader
 
 
 def create_cifar10_dataloaders(
@@ -131,33 +128,6 @@ def create_cifar10_dataloaders(
         else training_subset
     )
 
-    # Estimate means from the unaugmented RGB training subset. Convert the
-    # signed normalized observations back to [0, 1] for decoder initialization.
-    pixel_mean_generator = torch.Generator().manual_seed(
-        config.seed + 4_000_000
-    )
-    pixel_mean_loader = DataLoader(
-        training_subset,
-        batch_size=config.batch_size,
-        shuffle=False,
-        num_workers=0,
-        generator=pixel_mean_generator,
-    )
-
-    pixel_sum: Tensor | None = None
-    for images, _ in pixel_mean_loader:
-        batch_sum = images.to(dtype=torch.float64).flatten(start_dim=1).sum(dim=0)
-        if pixel_sum is None:
-            pixel_sum = batch_sum
-        else:
-            pixel_sum += batch_sum
-
-    if pixel_sum is None:
-        raise RuntimeError("Cannot estimate pixel means from an empty dataset.")
-
-    signed_means = pixel_sum / len(training_subset)
-    pixel_means = ((signed_means + 1.0) / 2.0).to(dtype=torch.float32)
-
     full_test_dataset = datasets.CIFAR10(
         root=str(config.data_dir),
         train=False,
@@ -176,16 +146,6 @@ def create_cifar10_dataloaders(
         "pin_memory": pin_memory,
         "persistent_workers": config.num_workers > 0,
     }
-
-    codebook_generator = torch.Generator().manual_seed(
-        config.seed + 6_000_000
-    )
-    codebook_loader = DataLoader(
-        training_subset,
-        shuffle=False,
-        generator=codebook_generator,
-        **common_loader_args,
-    )
 
     training_generator = torch.Generator().manual_seed(
         config.seed + 3_000_000
@@ -211,6 +171,4 @@ def create_cifar10_dataloaders(
         train=train_loader,
         validation=validation_loader,
         test=test_loader,
-        pixel_means=pixel_means,
-        codebook_initialization=codebook_loader,
     )
