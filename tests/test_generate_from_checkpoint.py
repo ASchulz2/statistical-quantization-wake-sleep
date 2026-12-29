@@ -282,7 +282,7 @@ def test_load_generation_model_reconstructs_spatial_codebook_checkpoint(
 ) -> None:
     original = WakeSleepModel(
         num_components=49,
-        latent_dim=2,
+        latent_dim=128,
         observation_dim=784,
         recognition_architecture="conv",
         decoder_architecture="conv",
@@ -292,7 +292,7 @@ def test_load_generation_model_reconstructs_spatial_codebook_checkpoint(
     experiment_config = {
         "dataset": "MNIST",
         "num_components": 49,
-        "latent_dim": 2,
+        "latent_dim": 128,
         "observation_dim": 784,
         "decoder_architecture": "conv",
         "recognition_architecture": "conv",
@@ -318,7 +318,7 @@ def test_load_generation_model_reconstructs_spatial_codebook_checkpoint(
     assert loaded.codebook_structure == "spatial"
     components, latents, observations = loaded.sample_prior(2)
     assert components.shape == (2, 49)
-    assert latents.shape == (2, 49, 2)
+    assert latents.shape == (2, 49, 128)
     assert observations.shape == (2, 784)
 
 
@@ -328,7 +328,7 @@ def test_interactive_generation_uses_spatial_pixelcnn_map_visualization(
 ) -> None:
     model = WakeSleepModel(
         num_components=64,
-        latent_dim=2,
+        latent_dim=128,
         observation_dim=3072,
         recognition_architecture="conv",
         decoder_architecture="conv",
@@ -400,7 +400,7 @@ def test_load_generation_model_reconstructs_pixelcnn_spatial_checkpoint(
 ) -> None:
     original = WakeSleepModel(
         num_components=49,
-        latent_dim=2,
+        latent_dim=128,
         observation_dim=784,
         recognition_architecture="conv",
         decoder_architecture="conv",
@@ -416,7 +416,7 @@ def test_load_generation_model_reconstructs_pixelcnn_spatial_checkpoint(
     checkpoint_path = tmp_path / "pixelcnn_model.pt"
     experiment_config = {
         "num_components": 49,
-        "latent_dim": 2,
+        "latent_dim": 128,
         "observation_dim": 784,
         "decoder_architecture": "conv",
         "recognition_architecture": "conv",
@@ -466,7 +466,7 @@ def test_load_generation_model_reconstructs_native_cifar10_rgb_checkpoint(
 ) -> None:
     original = WakeSleepModel(
         num_components=64,
-        latent_dim=2,
+        latent_dim=128,
         observation_dim=3072,
         decoder_hidden_dims=(16,),
         recognition_hidden_dims=(16,),
@@ -486,7 +486,7 @@ def test_load_generation_model_reconstructs_native_cifar10_rgb_checkpoint(
     experiment_config = {
         "dataset": "CIFAR10",
         "num_components": 64,
-        "latent_dim": 2,
+        "latent_dim": 128,
         "observation_dim": 3072,
         "decoder_hidden_dims": [16],
         "recognition_hidden_dims": [16],
@@ -533,7 +533,7 @@ def test_load_generation_model_reconstructs_native_cifar10_rgb_checkpoint(
 
     component_maps, latent_vectors, observations = loaded.sample_prior(1)
     assert component_maps.shape == (1, 64)
-    assert latent_vectors.shape == (1, 64, 2)
+    assert latent_vectors.shape == (1, 64, 128)
     assert observations.shape == (1, 3072)
     assert torch.isfinite(observations).all()
     assert observations.min().item() >= -1.0
@@ -545,7 +545,7 @@ def test_load_generation_model_reconstructs_independent_rgb_grid_geometry(
 ) -> None:
     original = WakeSleepModel(
         num_components=7,
-        latent_dim=2,
+        latent_dim=40,
         observation_dim=3072,
         recognition_architecture="conv",
         decoder_architecture="conv",
@@ -570,7 +570,7 @@ def test_load_generation_model_reconstructs_independent_rgb_grid_geometry(
     experiment_config = {
         "dataset": "CIFAR10",
         "num_components": 7,
-        "latent_dim": 2,
+        "latent_dim": 40,
         "observation_dim": 3072,
         "decoder_architecture": "conv",
         "recognition_architecture": "conv",
@@ -636,6 +636,6 @@ def test_load_generation_model_reconstructs_independent_rgb_grid_geometry(
     for name, value in original.state_dict().items():
         torch.testing.assert_close(loaded.state_dict()[name], value)
     assert components.shape == (2, 25)
-    assert latents.shape == (2, 25, 2)
+    assert latents.shape == (2, 25, 40)
     assert observations.shape == (2, 3072)
     assert torch.isfinite(observations).all()
