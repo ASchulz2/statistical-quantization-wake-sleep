@@ -4,8 +4,6 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass
 from typing import Any
 
-import torch
-
 from statistical_wake_sleep.config import TrainingConfig
 from statistical_wake_sleep.data import (
     CIFAR10Config,
@@ -19,11 +17,6 @@ from statistical_wake_sleep.data import (
 from statistical_wake_sleep.experiment.config import (
     ExperimentOptions,
     ExperimentSettings,
-)
-from statistical_wake_sleep.initialization import (
-    collect_posterior_statistics,
-    load_recognition_warmup_checkpoint,
-    load_stage2_checkpoint,
 )
 from statistical_wake_sleep.models import WakeSleepModel
 from statistical_wake_sleep.models.image_geometry import (
@@ -131,140 +124,6 @@ def _create_model(
     )
 
 
-def _initialize_model(
-    model: WakeSleepModel,
-    data: MNISTDataLoaders | CIFAR10DataLoaders,
-    options: ExperimentOptions,
-    settings: ExperimentSettings,
-) -> dict[str, Any]:
-    """Apply the selected initialization and return diagnostic metadata."""
-    mode = options.initialization
-
-    if mode == "random":
-        return {"method": "random"}
-
-    if mode == "stage1":
-        model.initialize_stage1(data.pixel_means)
-
-        return {
-            "method": "stage1",
-            "pixel_mean_min": float(data.pixel_means.min().item()),
-            "pixel_mean_max": float(data.pixel_means.max().item()),
-            "mean_decoder_output_bias": float(
-                model.generative.decoder.output_bias.mean().item()
-            ),
-        }
-
-    if mode == "pixel-bias":
-        model.initialize_pixel_bias(data.pixel_means)
-
-        return {
-            "method": "pixel-bias",
-            "pixel_mean_min": float(data.pixel_means.min().item()),
-            "pixel_mean_max": float(data.pixel_means.max().item()),
-            "mean_decoder_output_bias": float(
-                model.generative.decoder.output_bias.mean().item()
-            ),
-        }
-
-    if mode == "recognition-only":
-        model.initialize_recognition_only()
-
-        return {
-            "method": "recognition-only",
-            "recognition_weight_std": 1e-2,
-        }
-
-    initialization_device = torch.device(
-        "cuda" if torch.cuda.is_available() else "cpu"
-    )
-    model.to(initialization_device)
-
-    if mode == "posterior-codebook":
-        warmup_info = load_recognition_warmup_checkpoint(
-            model,
-            options.codebook_warmup_checkpoint,
-            dataset=settings.dataset,
-            seed=settings.seed,
-        )
-
-        statistics = collect_posterior_statistics(
-            model,
-            data.codebook_initialization,
-        )
-
-        masses = model.initialize_codebook_from_posterior(
-            statistics.responsibilities,
-            statistics.means,
-            statistics.variances,
-            shrinkage_strength=options.codebook_shrinkage_strength,
-            variance_epsilon=1e-4,
-        )
-
-        probabilities = statistics.responsibilities.reshape(
-            -1, settings.num_components
-        ).mean(dim=0)
-        hard_counts = torch.bincount(
-            statistics.responsibilities.argmax(dim=-1).reshape(-1),
-            minlength=settings.num_components,
-        )
-
-        tiny = torch.finfo(probabilities.dtype).tiny
-        entropy = -(
-            probabilities * probabilities.clamp_min(tiny).log()
-        ).sum()
-
-        shrinkage = (
-            options.codebook_shrinkage_strength
-            / (masses + options.codebook_shrinkage_strength)
-        )
-
-        codebook_variances = model.generative.codebook.variances.detach()
-
-        return {
-            "method": "recognition_posterior_moment_matching",
-            "warmup_checkpoint": str(options.codebook_warmup_checkpoint),
-            "warmup_best_mi_epoch": warmup_info[
-                "best_mutual_information_epoch"
-            ],
-            "warmup_best_validation_mi": warmup_info[
-                "best_validation_mutual_information"
-            ],
-            "posterior_observations": statistics.num_samples,
-            "aggregate_posterior_perplexity": float(entropy.exp().item()),
-            "hard_components_used": int((hard_counts > 0).sum().item()),
-            "shrinkage_strength": options.codebook_shrinkage_strength,
-            "components_shrinkage_at_least_half": int(
-                (shrinkage >= 0.5).sum().item()
-            ),
-            "initialized_variance_min": float(
-                codebook_variances.min().item()
-            ),
-            "initialized_variance_mean": float(
-                codebook_variances.mean().item()
-            ),
-            "initialized_variance_max": float(
-                codebook_variances.max().item()
-            ),
-        }
-
-    if mode == "stage2-checkpoint":
-        stage2_info = load_stage2_checkpoint(
-            model,
-            options.stage2_checkpoint,
-            dataset=settings.dataset,
-            seed=settings.seed,
-        )
-
-        return {
-            "method": "stage2_best_mutual_information_checkpoint",
-            **stage2_info,
-            "optimizer_states": "fresh",
-        }
-
-    raise ValueError(f"Unsupported initialization mode: {mode}")
-
-
 def _build_experiment_config(
     settings: ExperimentSettings,
     options: ExperimentOptions,
@@ -356,7 +215,20 @@ def _build_experiment_config(
         "prior_hidden_channels": settings.prior_hidden_channels,
         "prior_layers": settings.prior_layers,
         "mutual_information_weight": options.mutual_information_weight,
-        "initialization": options.initialization,
+        "warmup": {
+            "epochs": options.warmup_epochs,
+            "reconstruction_weight": options.warmup_reconstruction_weight,
+            "conditional_codebook_kl_weight": (
+                options.warmup_conditional_codebook_kl_weight
+            ),
+            "commitment_mse_weight": options.warmup_commitment_mse_weight,
+            "mutual_information_weight": (
+                options.warmup_mutual_information_weight
+            ),
+            "optimizer": "Adam",
+            "learning_rate": settings.learning_rate,
+            "codebook_and_prior_updates": False,
+        },
         "wake_codebook_estimator": options.wake_codebook_estimator,
         "codebook_update": options.codebook_update,
         "online_moments_decay": options.online_moments_decay,
@@ -376,27 +248,6 @@ def _build_experiment_config(
         ),
         "objective_config": asdict(options.objective_config),
     }
-
-    if options.initialization == "posterior-codebook":
-        config["codebook_initialization"] = {
-            "method": "recognition_posterior_moment_matching",
-            "warmup_checkpoint": str(options.codebook_warmup_checkpoint),
-            "shrinkage_strength": options.codebook_shrinkage_strength,
-            "variance_epsilon": 1e-4,
-            "posterior_data_split": "training",
-            "posterior_binarization": (
-                "not_applied" if settings.dataset == "CIFAR10" else "fixed"
-            ),
-            "posterior_input_transform": (
-                "rgb_uint8_to_signed_float"
-                if settings.dataset == "CIFAR10"
-                else "fixed_binarization"
-            ),
-            "posterior_samples": len(data.codebook_initialization.dataset),
-        }
-
-    if options.initialization == "stage2-checkpoint":
-        config["stage2_checkpoint"] = str(options.stage2_checkpoint)
 
     if settings.dataset == "CIFAR10":
         config.update(
@@ -433,18 +284,10 @@ def create_experiment_components(
     data = _create_data(settings)
     model = _create_model(settings, options)
 
-    if options.resume:
-        initialization_summary = {
-            "method": options.initialization,
-            "restored_from": "latest.pt",
-        }
-    else:
-        initialization_summary = _initialize_model(
-            model,
-            data,
-            options,
-            settings,
-        )
+    initialization_summary = {
+        "method": "standard_parameter_initialization",
+        "restored_from": "latest.pt" if options.resume else None,
+    }
 
     trainer = WakeSleepTrainer(
         model,
