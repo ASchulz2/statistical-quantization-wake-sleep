@@ -124,7 +124,7 @@ def make_components(
             "mutual_information_weight": 0.0,
             "objective_config": asdict(ObjectiveConfig()),
         },
-        initialization_summary={},
+        warmup_summary={},
     )
 
 
