@@ -185,7 +185,7 @@ def install_artifact_mocks(monkeypatch):
     monkeypatch.setattr(
         artifacts,
         "evaluate_component_digit_associations",
-        lambda model, data_loader: make_associations(),
+        lambda model, data_loader, **kwargs: make_associations(),
     )
 
     monkeypatch.setattr(
@@ -441,6 +441,7 @@ def test_rgb_artifact_dispatch_uses_signed_image_geometry_and_spatial_maps(
     assert calls["prior_generations"]["image_shape"] == (3, 32, 32)
     assert calls["spatial_prior_maps"]["image_shape"] == (3, 32, 32)
     assert "spatial_component_mean_decodings" not in wake_paths
+
 
 def test_shared_latent_artifacts_include_posterior_field_maps(
     tmp_path,
