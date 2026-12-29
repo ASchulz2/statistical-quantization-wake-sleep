@@ -729,13 +729,19 @@ def parse_arguments(
     is_cifar10 = args.dataset == "CIFAR10"
     default_num_components = 64 if is_cifar10 else settings_defaults.num_components
     default_codebook_structure = (
-        "spatial" if is_cifar10 else settings_defaults.codebook_structure
+        "spatial"
+        if is_cifar10 or args.shared_latent
+        else settings_defaults.codebook_structure
     )
     default_recognition_architecture = (
-        "conv" if is_cifar10 else settings_defaults.recognition_architecture
+        "conv"
+        if is_cifar10 or args.shared_latent
+        else settings_defaults.recognition_architecture
     )
     default_decoder_architecture = (
-        "conv" if is_cifar10 else settings_defaults.decoder_architecture
+        "conv"
+        if is_cifar10 or args.shared_latent
+        else settings_defaults.decoder_architecture
     )
     default_categorical_prior = (
         "pixelcnn"

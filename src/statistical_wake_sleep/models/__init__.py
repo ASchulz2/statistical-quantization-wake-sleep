@@ -13,6 +13,12 @@ from .multiscale import (
 )
 from .pixelcnn_prior import PixelCNNCategoricalPrior
 from .recognition import RecognitionModel
+from .shared_latent import (
+    SharedLatentContext,
+    StandardNormalSpatialPrior,
+    diagonal_normal_log_prob,
+    sample_diagonal_normal,
+)
 from .wake_sleep import WakeSleepModel
 
 __all__ = [
@@ -27,5 +33,9 @@ __all__ = [
     "default_multiscale_channels",
     "PixelCNNCategoricalPrior",
     "RecognitionModel",
+    "SharedLatentContext",
+    "StandardNormalSpatialPrior",
+    "diagonal_normal_log_prob",
+    "sample_diagonal_normal",
     "WakeSleepModel",
 ]

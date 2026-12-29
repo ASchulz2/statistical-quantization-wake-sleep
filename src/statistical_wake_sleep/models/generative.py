@@ -286,9 +286,15 @@ class GenerativeModel(nn.Module):
         x: torch.Tensor,
         z: torch.Tensor,
         component_indices: torch.Tensor,
+        shared_latents: torch.Tensor | None = None,
     ) -> torch.Tensor:
-        """Evaluate log p(x, z, k)."""
-        terms = self.log_joint_terms(x, z, component_indices)
+        """Evaluate the complete generative joint log density."""
+        terms = self.log_joint_terms(
+            x,
+            z,
+            component_indices,
+            shared_latents,
+        )
 
         return sum(terms)
 

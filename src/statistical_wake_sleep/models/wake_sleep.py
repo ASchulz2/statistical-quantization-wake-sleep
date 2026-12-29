@@ -287,12 +287,21 @@ class WakeSleepModel(nn.Module):
         x: torch.Tensor,
         z: torch.Tensor,
         component_indices: torch.Tensor,
+        shared_latents: torch.Tensor | None = None,
     ) -> tuple[torch.Tensor, torch.Tensor]:
-        """Return log q_phi(k | x) and log q_phi(z | x, k).
+        """Evaluate the conditional categorical and Gaussian posterior terms.
 
-        Both terms reuse the same recognition forward pass.
+        Shared-latent models require the corresponding sampled u field. Use
+        log_posterior_joint_terms to include log q_phi(u | x) as well.
         """
-        posterior_parameters = self.recognition(x)
+        if self.shared_latent_enabled and shared_latents is None:
+            raise ValueError(
+                "shared_latents are required to evaluate the conditional posterior."
+            )
+        posterior_parameters = self.recognition(
+            x,
+            shared_latents=shared_latents,
+        )
 
         log_component = self.recognition.log_prob_component(
             x,
@@ -350,8 +359,28 @@ class WakeSleepModel(nn.Module):
         x: torch.Tensor,
         z: torch.Tensor,
         component_indices: torch.Tensor,
+        shared_latents: torch.Tensor | None = None,
     ) -> torch.Tensor:
-        """Evaluate log q_phi(k,z | x), conditional on the shared mean."""
+        """Evaluate the full recognition joint log density."""
+        if self.shared_latent_enabled:
+            if shared_latents is None:
+                raise ValueError(
+                    "shared_latents are required to evaluate the joint posterior."
+                )
+            shared_log_prob, component_log_prob, latent_log_prob = (
+                self.log_posterior_joint_terms(
+                    x,
+                    shared_latents,
+                    z,
+                    component_indices,
+                )
+            )
+            return (
+                shared_log_prob
+                + component_log_prob.sum(dim=-1)
+                + latent_log_prob.sum(dim=-1)
+            )
+
         terms = self.log_posterior_terms(x, z, component_indices)
         log_posterior = sum(terms)
         if self.codebook_structure == "spatial":
