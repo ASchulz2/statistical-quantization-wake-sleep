@@ -244,6 +244,36 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument(
+        "--warmup-epochs",
+        type=nonnegative_int,
+        default=options_defaults.warmup_epochs,
+        help="Number of reconstruction warm-up epochs before Wake-Sleep training (0 disables warm-up).",
+    )
+    parser.add_argument(
+        "--warmup-reconstruction-weight",
+        type=nonnegative_float,
+        default=options_defaults.warmup_reconstruction_weight,
+        help="Weight of the real-data reconstruction NLL during warm-up.",
+    )
+    parser.add_argument(
+        "--warmup-conditional-codebook-kl-weight",
+        type=nonnegative_float,
+        default=options_defaults.warmup_conditional_codebook_kl_weight,
+        help="Weight of the recognition conditional codebook KL during warm-up.",
+    )
+    parser.add_argument(
+        "--warmup-commitment-mse-weight",
+        type=nonnegative_float,
+        default=options_defaults.warmup_commitment_mse_weight,
+        help="Weight of the recognition soft-commitment MSE during warm-up.",
+    )
+    parser.add_argument(
+        "--warmup-mutual-information-weight",
+        type=nonnegative_float,
+        default=options_defaults.warmup_mutual_information_weight,
+        help="Warm-up MI reward weight (default: reuse --mutual-information-weight).",
+    )
+    parser.add_argument(
         "--categorical-prior",
         choices=("learned", "uniform", "pixelcnn"),
         default=None,
@@ -301,42 +331,6 @@ def build_parser() -> argparse.ArgumentParser:
         help="Relative weight of the variance MSE within Sleep moment matching.",
     )
 
-    # Initialization settings.
-    parser.add_argument(
-        "--initialization",
-        choices=(
-            "random",
-            "stage1",
-            "pixel-bias",
-            "recognition-only",
-            "posterior-codebook",
-            "stage2-checkpoint",
-        ),
-        default=options_defaults.initialization,
-        help=(
-            "Model initialization strategy: random, Stage 1, pixel bias, "
-            "recognition-only, Stage 2 posterior moments, or Stage 3 "
-            "checkpoint loading."
-        ),
-    )
-    parser.add_argument(
-        "--codebook-warmup-checkpoint",
-        type=Path,
-        default=options_defaults.codebook_warmup_checkpoint,
-        help="Recognition warm-up checkpoint used for Stage 2.",
-    )
-    parser.add_argument(
-        "--codebook-shrinkage-strength",
-        type=nonnegative_float,
-        default=options_defaults.codebook_shrinkage_strength,
-        help="Pseudo-count controlling codebook moment shrinkage.",
-    )
-    parser.add_argument(
-        "--stage2-checkpoint",
-        type=Path,
-        default=options_defaults.stage2_checkpoint,
-        help="Stage 2 best-MI checkpoint used to initialize Stage 3.",
-    )
     parser.add_argument(
         "--codebook-update",
         choices=("gradient", "online-moments"),
@@ -431,6 +425,16 @@ def build_parser() -> argparse.ArgumentParser:
         help=(
             "Number of categorical codebook components "
             "(default: 32 for MNIST/Fashion-MNIST, 64 for CIFAR10)."
+        ),
+    )
+    parser.add_argument(
+        "--latent-dim",
+        type=positive_int,
+        default=None,
+        help=(
+            "Gaussian codebook channel dimension. For spatial convolutional "
+            "models, defaults to the recognition bottleneck and must match "
+            "the decoder bottleneck input channels."
         ),
     )
     parser.add_argument(
@@ -701,6 +705,7 @@ def parse_arguments(
                 if args.num_components is None
                 else args.num_components
             ),
+            latent_dim=args.latent_dim,
             observation_dim=3072 if is_cifar10 else settings_defaults.observation_dim,
             decoder_hidden_dims=tuple(args.decoder_hidden_dims),
             decoder_architecture=(
@@ -815,9 +820,13 @@ def parse_arguments(
                 else args.categorical_prior
             ),
             objective_config=objective_config,
-            initialization=args.initialization,
-            codebook_warmup_checkpoint=args.codebook_warmup_checkpoint,
-            codebook_shrinkage_strength=args.codebook_shrinkage_strength,
+            warmup_epochs=args.warmup_epochs,
+            warmup_reconstruction_weight=args.warmup_reconstruction_weight,
+            warmup_conditional_codebook_kl_weight=(
+                args.warmup_conditional_codebook_kl_weight
+            ),
+            warmup_commitment_mse_weight=args.warmup_commitment_mse_weight,
+            warmup_mutual_information_weight=args.warmup_mutual_information_weight,
             wake_codebook_estimator=args.wake_codebook_estimator,
             codebook_update=args.codebook_update,
             online_moments_decay=args.online_moments_decay,
@@ -832,7 +841,6 @@ def parse_arguments(
             sleep_diagnostics_min_effective_mass=(
                 args.sleep_diagnostics_min_effective_mass
             ),
-            stage2_checkpoint=args.stage2_checkpoint,
         )
 
     except (TypeError, ValueError) as error:
