@@ -441,3 +441,47 @@ def test_rgb_artifact_dispatch_uses_signed_image_geometry_and_spatial_maps(
     assert calls["prior_generations"]["image_shape"] == (3, 32, 32)
     assert calls["spatial_prior_maps"]["image_shape"] == (3, 32, 32)
     assert "spatial_component_mean_decodings" not in wake_paths
+
+def test_shared_latent_artifacts_include_posterior_field_maps(
+    tmp_path,
+    monkeypatch,
+) -> None:
+    import statistical_wake_sleep.experiment.artifacts as artifacts
+
+    run = make_run(tmp_path)
+    run.components.model.shared_latent_enabled = True
+    plot_calls, _ = install_artifact_mocks(monkeypatch)
+
+    def fake_shared_latent_plot(
+        model,
+        data_loader,
+        output_path,
+        **kwargs,
+    ):
+        path = Path(output_path)
+        plot_calls.append(
+            (
+                "shared_latent_posterior_maps",
+                float(model.weight.detach().item()),
+                path,
+            )
+        )
+        return path
+
+    monkeypatch.setattr(
+        artifacts,
+        "plot_shared_latent_posterior_maps",
+        fake_shared_latent_plot,
+    )
+
+    result = generate_experiment_artifacts(run)
+
+    assert "shared_latent_posterior_maps" in result.plot_paths
+    assert "shared_latent_posterior_maps_best_mi" in result.plot_paths
+    shared_plot_calls = [
+        call for call in plot_calls
+        if call[0] == "shared_latent_posterior_maps"
+    ]
+    assert [call[1] for call in shared_plot_calls] == [2.0, 9.0]
+    assert all(call[2].is_absolute() for call in shared_plot_calls)
+
