@@ -175,10 +175,6 @@ def _plot_spatial_prior_diagnostics(
         ),
     }
 
-
-
-
-
 def _plot_shared_latent_posterior_diagnostics(
     model: torch.nn.Module,
     run: ExperimentRun,
