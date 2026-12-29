@@ -8,10 +8,10 @@ import random
 import typing
 
 import numpy
-import torch
 
 import statistical_wake_sleep.models
 import statistical_wake_sleep.objectives
+import torch
 
 
 WARMUP_CHECKPOINT_VERSION = 1
