@@ -471,11 +471,11 @@ def test_cli_exposes_multiscale_block_configuration():
     assert config.settings.decoder_upsampling_mode == "bilinear"
 
 
-def test_cli_rejects_spatial_grid_without_factor_two_alignment():
-    import pytest
-
-    with pytest.raises(SystemExit):
-        cli.parse_arguments([
-            "--dataset", "CIFAR10",
-            "--spatial-grid-size", "5",
-        ])
+def test_cli_accepts_non_power_of_two_spatial_grid():
+    config = cli.parse_arguments([
+        "--dataset", "CIFAR10",
+        "--spatial-grid-size", "5",
+    ])
+    assert config.settings.spatial_grid_size == 5
+    assert config.settings.recognition_conv_channels == (32, 64, 128, 128)
+    assert config.settings.decoder_conv_channels == (128, 128, 64, 32)
