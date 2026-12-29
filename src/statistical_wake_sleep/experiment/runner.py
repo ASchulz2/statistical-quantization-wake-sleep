@@ -38,6 +38,7 @@ from statistical_wake_sleep.experiment.reporting import (
 from statistical_wake_sleep.experiment.state import ExperimentState
 from statistical_wake_sleep.objectives import ObjectiveConfig
 from statistical_wake_sleep.reproducibility import seed_everything
+from statistical_wake_sleep.training.warmup import ReconstructionWarmup
 
 
 @dataclass(frozen=True, slots=True)
@@ -55,9 +56,15 @@ def _prepare_checkpoint_directory(
 ) -> None:
     """Validate the experiment directory and apply restart semantics."""
     if options.resume and not paths.latest.is_file():
-        raise FileNotFoundError(
-            f"Cannot resume: latest checkpoint not found at {paths.latest}"
-        )
+        if not (
+            options.warmup_epochs > 0
+            and paths.warmup_latest.is_file()
+        ):
+            raise FileNotFoundError(
+                "Cannot resume: neither the Wake-Sleep checkpoint nor an "
+                f"active warm-up checkpoint exists at {paths.latest} or "
+                f"{paths.warmup_latest}."
+            )
 
     if options.restart:
         for path in paths.checkpoint_files:
@@ -139,13 +146,18 @@ def _validate_resume_configuration(
         "convolutional_block_type",
         "legacy",
     )
-    saved_config.setdefault("initialization", "random")
     saved_config.setdefault("wake_codebook_estimator", "sampled")
     saved_config.setdefault("codebook_update", "gradient")
     saved_config.setdefault("online_moments_decay", 0.99)
     saved_config.setdefault("online_moments_min_effective_mass", 1.0)
     saved_config.setdefault("online_moments_variance_epsilon", 1e-4)
     saved_config.setdefault("mutual_information_weight", 0.0)
+    for obsolete_key in (
+        "initialization",
+        "codebook_initialization",
+        "stage2_checkpoint",
+    ):
+        saved_config.pop(obsolete_key, None)
     _set_spatial_geometry_defaults(saved_config)
 
     # Older checkpoints stored the MI weight separately and had no
@@ -203,6 +215,15 @@ def _validate_resume_configuration(
     current_config.setdefault("convolutional_block_type", "legacy")
 
     _set_spatial_geometry_defaults(current_config)
+
+    if "warmup" not in saved_config and "warmup" in current_config:
+        if current_config["warmup"].get("epochs") == 0:
+            saved_config["warmup"] = current_config["warmup"]
+        else:
+            raise ValueError(
+                "This checkpoint predates integrated reconstruction warm-up. "
+                "Resume it only with --warmup-epochs 0, or start a new run."
+            )
 
     if saved_config != current_config:
         missing = object()
@@ -378,7 +399,21 @@ def _print_experiment_configuration(
         print("  PixelCNN channels:  ", settings.prior_hidden_channels)
         print("  PixelCNN B layers:  ", settings.prior_layers)
         print("  Raster order:        row-major")
-    print("  Initialization:     ", options.initialization)
+    print("  Reconstruction warm-up epochs:", options.warmup_epochs)
+    if options.warmup_epochs > 0:
+        print(
+            "  Warm-up objective weights:",
+            {
+                "reconstruction": options.warmup_reconstruction_weight,
+                "conditional_codebook_kl": (
+                    options.warmup_conditional_codebook_kl_weight
+                ),
+                "commitment_mse": options.warmup_commitment_mse_weight,
+                "mutual_information": (
+                    options.warmup_mutual_information_weight
+                ),
+            },
+        )
     print("  Wake codebook estimator:", options.wake_codebook_estimator)
     print("  Codebook update:    ", options.codebook_update)
     if options.codebook_update == "online-moments":
@@ -432,8 +467,100 @@ def run_experiment(
     )
 
     state = ExperimentState()
+    has_main_checkpoint = options.resume and paths.latest.is_file()
 
-    if options.resume:
+    if not has_main_checkpoint and options.warmup_epochs > 0:
+        if settings.num_workers != 0:
+            raise ValueError(
+                "Resumable reconstruction warm-up currently requires "
+                "num_workers=0."
+            )
+
+        warmup = ReconstructionWarmup(
+            components.model,
+            learning_rate=settings.learning_rate,
+            reconstruction_weight=options.warmup_reconstruction_weight,
+            conditional_codebook_kl_weight=(
+                options.warmup_conditional_codebook_kl_weight
+            ),
+            commitment_mse_weight=options.warmup_commitment_mse_weight,
+            mutual_information_weight=(
+                options.warmup_mutual_information_weight
+            ),
+            device=components.trainer.device,
+        )
+
+        if options.resume:
+            print(f"\nLoading warm-up checkpoint: {paths.warmup_latest}")
+            warmup.load_checkpoint(
+                paths.warmup_latest,
+                train_loader=components.data.train,
+                experiment_config=components.experiment_config,
+            )
+            print(
+                "Resuming reconstruction warm-up after epoch "
+                f"{warmup.completed_epochs}."
+            )
+        else:
+            warmup.save_checkpoint(
+                paths.warmup_latest,
+                train_loader=components.data.train,
+                experiment_config=components.experiment_config,
+            )
+            warmup.save_history(
+                paths.warmup_history,
+                experiment_config=components.experiment_config,
+            )
+
+        while warmup.completed_epochs < options.warmup_epochs:
+            warmup_metrics = warmup.train_epoch(components.data.train)
+            print(
+                f"\nWarm-up epoch {warmup_metrics.epoch}/"
+                f"{options.warmup_epochs}"
+            )
+            print(
+                "  Reconstruction NLL:       "
+                f"{warmup_metrics.reconstruction_nll:.6f}"
+            )
+            print(
+                "  Conditional codebook KL:   "
+                f"{warmup_metrics.conditional_codebook_kl:.6f}"
+            )
+            print(
+                "  Soft commitment MSE:      "
+                f"{warmup_metrics.commitment_mse:.6f}"
+            )
+            print(
+                "  Sum position-wise MI:      "
+                f"{warmup_metrics.mutual_information:.6f} nats"
+            )
+            print(
+                "  Total warm-up objective:   "
+                f"{warmup_metrics.total_objective:.6f}"
+            )
+            warmup.save_checkpoint(
+                paths.warmup_latest,
+                train_loader=components.data.train,
+                experiment_config=components.experiment_config,
+            )
+            warmup.save_history(
+                paths.warmup_history,
+                experiment_config=components.experiment_config,
+            )
+            print(f"  Warm-up checkpoint saved: {paths.warmup_latest}")
+
+        warmup.save_history(
+            paths.warmup_history,
+            experiment_config=components.experiment_config,
+        )
+        components.warmup_summary["reconstruction"] = {
+            "completed_epochs": warmup.completed_epochs,
+            "checkpoint": str(paths.warmup_latest),
+            "history": str(paths.warmup_history),
+        }
+        print("\nReconstruction warm-up completed.")
+
+    if has_main_checkpoint:
         print(f"\nLoading checkpoint: {paths.latest}")
 
         checkpoint_info = load_checkpoint(

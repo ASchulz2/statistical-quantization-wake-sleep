@@ -138,7 +138,7 @@ def test_spatial_sleep_objective_reconstructs_latent_grid_and_diagnostics():
     torch.manual_seed(31)
     model = WakeSleepModel(
         num_components=49,
-        latent_dim=2,
+        latent_dim=128,
         observation_dim=784,
         recognition_architecture="conv",
         decoder_architecture="conv",
@@ -171,15 +171,15 @@ def test_spatial_sleep_objective_reconstructs_latent_grid_and_diagnostics():
         -log_latent.sum(dim=-1).mean(),
     )
     assert terms.diagnostics.component_indices.shape == (3 * 49,)
-    assert terms.diagnostics.posterior_means.shape == (3 * 49, 2)
-    assert terms.diagnostics.posterior_variances.shape == (3 * 49, 2)
+    assert terms.diagnostics.posterior_means.shape == (3 * 49, 128)
+    assert terms.diagnostics.posterior_variances.shape == (3 * 49, 128)
 
 
 def test_spatial_stratified_sleep_uses_all_codewords_and_finite_weights():
     torch.manual_seed(32)
     model = WakeSleepModel(
         num_components=49,
-        latent_dim=2,
+        latent_dim=128,
         observation_dim=784,
         recognition_architecture="conv",
         decoder_architecture="conv",

@@ -26,22 +26,17 @@ def test_default_experiment_settings():
 def test_default_experiment_options():
     options = ExperimentOptions()
 
-    assert options.initialization == "random"
     assert options.wake_codebook_estimator == "sampled"
     assert options.learnable_prior
+    assert options.warmup_epochs == 5
+    assert options.warmup_reconstruction_weight == 1.0
+    assert options.warmup_conditional_codebook_kl_weight == 0.05
+    assert options.warmup_commitment_mse_weight == 0.05
+    assert options.warmup_mutual_information_weight == 0.0
 
 
-@pytest.mark.parametrize(
-    "initialization",
-    ["random", "stage1", "pixel-bias", "recognition-only"],
-)
-def test_analytic_estimator_is_independent_of_initialization(initialization):
-    options = ExperimentOptions(
-        initialization=initialization,
-        wake_codebook_estimator="analytic",
-    )
-
-    assert options.initialization == initialization
+def test_analytic_estimator_is_independent_of_initialization_modes():
+    options = ExperimentOptions(wake_codebook_estimator="analytic")
     assert options.wake_codebook_estimator == "analytic"
 
 
@@ -49,9 +44,6 @@ def test_analytic_estimator_is_independent_of_initialization(initialization):
     "kwargs",
     [
         {"resume": True, "restart": True},
-        {"categorical_prior": "uniform", "initialization": "stage2-checkpoint",
-         "mutual_information_weight": 0.5},
-        {"initialization": "stage2-checkpoint", "mutual_information_weight": 0.0},
         {"wake_codebook_estimator": "invalid"},
         {"codebook_update": "invalid"},
         {"online_moments_decay": 1.0},
@@ -80,7 +72,6 @@ def test_online_moments_configuration_is_valid():
         online_moments_min_effective_mass=2.0,
         online_moments_variance_epsilon=1e-5,
         wake_codebook_estimator="analytic",
-        initialization="random",
     )
 
     assert options.codebook_update == "online-moments"
@@ -136,16 +127,41 @@ def test_disabled_wake_estimator_is_valid():
     assert options.wake_codebook_estimator == "disabled"
     assert options.codebook_update == "online-moments"
 
-def test_posterior_codebook_initialization_allows_zero_training_mi():
-    options = ExperimentOptions(
-        initialization="posterior-codebook",
-        mutual_information_weight=0.0,
-        wake_codebook_estimator="disabled",
-        codebook_update="online-moments",
-    )
 
-    assert options.mutual_information_weight == 0.0
-    assert options.initialization == "posterior-codebook"
+def test_spatial_latent_dimension_is_derived_from_bottleneck_channels():
+    settings = ExperimentSettings(dataset="CIFAR10")
+    assert settings.latent_dim == 128
+    assert settings.recognition_conv_channels[-1] == settings.latent_dim
+
+    custom = ExperimentSettings(
+        dataset="CIFAR10",
+        recognition_conv_channels=(32, 64, 96),
+        decoder_conv_channels=(64, 64, 32),
+    )
+    assert custom.latent_dim == 96
+
+    with pytest.raises(ValueError, match="latent_dim"):
+        ExperimentSettings(dataset="CIFAR10", latent_dim=2)
+
+    with pytest.raises(ValueError, match="recognition bottleneck output channels"):
+        ExperimentSettings(
+            dataset="CIFAR10",
+            latent_dim=128,
+            recognition_conv_channels=(32, 64, 96),
+            decoder_conv_channels=(128, 64, 32),
+        )
+
+
+def test_warmup_configuration_is_validated_and_inherits_main_mi_weight():
+    options = ExperimentOptions(mutual_information_weight=0.25)
+    assert options.warmup_mutual_information_weight == 0.25
+
+    with pytest.raises(ValueError, match="warmup_epochs"):
+        ExperimentOptions(warmup_epochs=-1)
+    with pytest.raises(ValueError, match="warmup_commitment_mse_weight"):
+        ExperimentOptions(warmup_commitment_mse_weight=-0.1)
+    with pytest.raises(ValueError, match="warmup_reconstruction_weight"):
+        ExperimentOptions(warmup_reconstruction_weight=float("nan"))
 
 def test_default_experiment_options_have_default_objective_config():
     options = ExperimentOptions()

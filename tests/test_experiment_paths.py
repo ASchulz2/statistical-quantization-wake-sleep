@@ -18,61 +18,34 @@ def test_default_experiment_paths_preserve_existing_names():
         ExperimentSettings(),
     )
 
-    assert paths.checkpoint_dir == Path("checkpoints/mnist_ws_seed42")
+    assert paths.checkpoint_dir == Path(
+        "checkpoints/mnist_ws_seed42_warmup5_1_0p05_0p05_0"
+    )
     assert paths.latest.name == "latest.pt"
     assert paths.best_wake.name == "best.pt"
     assert paths.best_soft_commitment.name == "best_soft_commitment.pt"
     assert paths.best_reconstruction_nll.name == "best_reconstruction_nll.pt"
     assert paths.history.name == "history.json"
+    assert paths.warmup_latest == paths.checkpoint_dir / "warmup" / "latest.pt"
+    assert paths.warmup_history == paths.checkpoint_dir / "warmup" / "history.json"
+    assert paths.warmup_latest in paths.checkpoint_files
     assert paths.best_soft_commitment in paths.checkpoint_files
     assert paths.best_reconstruction_nll in paths.checkpoint_files
 
 
-def test_stage2_experiment_path():
+def test_analytic_estimator_has_distinct_path_without_staged_initialization():
     paths = ExperimentPaths.create(
         ExperimentOptions(
-            initialization="posterior-codebook",
-            mutual_information_weight=0.5,
-        ),
-        ExperimentSettings(),
-    )
-
-    assert paths.checkpoint_dir == Path(
-        "checkpoints/mnist_ws_seed42_mi_0p5_init_posterior_codebook"
-    )
-
-
-def test_stage3_experiment_paths():
-    for estimator in ("sampled", "analytic"):
-        paths = ExperimentPaths.create(
-            ExperimentOptions(
-                initialization="stage2-checkpoint",
-                wake_codebook_estimator=estimator,
-                mutual_information_weight=0.5,
-            ),
-            ExperimentSettings(),
-        )
-
-        assert paths.checkpoint_dir.name == (
-            f"mnist_ws_seed42_mi_0p5_stage3_{estimator}"
-        )
-
-
-def test_analytic_estimator_has_distinct_path_for_non_stage3_initialization():
-    paths = ExperimentPaths.create(
-        ExperimentOptions(
-            initialization="random",
             wake_codebook_estimator="analytic",
         ),
         ExperimentSettings(),
     )
 
-    assert paths.checkpoint_dir.name == "mnist_ws_seed42_wake_analytic"
+    assert paths.checkpoint_dir.name == "mnist_ws_seed42_wake_analytic_warmup5_1_0p05_0p05_0"
 
 
 def test_online_moments_hyperparameters_are_part_of_experiment_path():
     options = ExperimentOptions(
-        initialization="random",
         codebook_update="online-moments",
         online_moments_decay=0.95,
         online_moments_min_effective_mass=2.0,
@@ -81,9 +54,35 @@ def test_online_moments_hyperparameters_are_part_of_experiment_path():
     paths = ExperimentPaths.create(options, ExperimentSettings())
 
     assert paths.checkpoint_dir.name == (
-        "mnist_ws_seed42_codebook_online_bs128_d0p95_mass2_vareps1e-05"
+        "mnist_ws_seed42_warmup5_1_0p05_0p05_0_codebook_online_bs128_d0p95_mass2_vareps1e-05"
     )
 
+
+
+def test_warmup_hyperparameters_are_part_of_experiment_path():
+    defaults = ExperimentPaths.create(
+        ExperimentOptions(),
+        ExperimentSettings(),
+    )
+    changed = ExperimentPaths.create(
+        ExperimentOptions(
+            warmup_epochs=8,
+            warmup_reconstruction_weight=2.0,
+            warmup_conditional_codebook_kl_weight=0.1,
+            warmup_commitment_mse_weight=0.2,
+            warmup_mutual_information_weight=0.5,
+        ),
+        ExperimentSettings(),
+    )
+    assert defaults.checkpoint_dir != changed.checkpoint_dir
+    assert "_warmup8_2_0p1_0p2_0p5" in changed.checkpoint_dir.name
+
+
+def test_spatial_latent_dimension_is_part_of_experiment_path():
+    options = ExperimentOptions()
+    settings = ExperimentSettings(dataset="CIFAR10")
+    paths = ExperimentPaths.create(options, settings)
+    assert "_d128" in paths.checkpoint_dir.name
 
 def test_checkpoint_files_include_temporary_paths():
     paths = ExperimentPaths.create(
@@ -107,7 +106,6 @@ def test_disabled_wake_estimator_has_distinct_experiment_path():
 
 def test_custom_network_initialization_has_distinct_experiment_path():
     options = ExperimentOptions(
-        initialization="recognition-only",
         mutual_information_weight=1.0,
     )
 
@@ -133,7 +131,7 @@ def test_custom_network_initialization_has_distinct_experiment_path():
 
 
 def test_network_configuration_path_is_deterministic():
-    options = ExperimentOptions(initialization="recognition-only")
+    options = ExperimentOptions()
 
     settings = ExperimentSettings(
         recognition_activation="leaky_relu",
@@ -172,7 +170,7 @@ def test_default_network_configuration_has_no_path_suffix():
     )
 
     assert "_netcfg_" not in paths.checkpoint_dir.name
-    assert paths.checkpoint_dir == Path("checkpoints/mnist_ws_seed42")
+    assert paths.checkpoint_dir == Path("checkpoints/mnist_ws_seed42_warmup5_1_0p05_0p05_0")
 
 
 
@@ -256,7 +254,7 @@ def test_sleep_moment_matching_weights_have_distinct_checkpoint_paths():
     )
     moment_paths = ExperimentPaths.create(moment_options, settings)
 
-    assert default_paths.checkpoint_dir.name == "mnist_ws_seed42"
+    assert default_paths.checkpoint_dir.name == "mnist_ws_seed42_warmup5_1_0p05_0p05_0"
     assert moment_paths.checkpoint_dir.name.endswith(
         "_sleepmm_0p1_var2"
     )

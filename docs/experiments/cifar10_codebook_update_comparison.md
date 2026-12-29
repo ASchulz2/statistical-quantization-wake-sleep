@@ -19,20 +19,21 @@ moment errors are still recorded for diagnostics.
 |---|---:|
 | Dataset | CIFAR-10, native 32×32 RGB |
 | Epochs | 50 per method by default |
-| Batch size | 128 |
+| Batch size | 32 |
 | Seed | 42 by default |
 | Learning rate | 0.001 |
 | Posterior samples | 1 |
 | MI reward coefficient | 0.5 |
 | Codebook components $M$ | 64 |
 | Spatial grid | 8×8 (64 positions) |
-| Recognition encoder | 4 convolutional layers, tanh |
-| Observation decoder | 3 hidden convolutional blocks, tanh |
+| Recognition encoder | Three spatial scales with channel widths 32, 64, 128; tanh |
+| Observation decoder | Three spatial scales with feature widths 128, 64, 32; tanh |
 | Categorical prior | PixelCNN, 32 channels, 5 residual layers |
 | Observation likelihood | RGB discretized mixture of logistics |
 | Logistic mixtures per pixel | 5 |
 | Wake codebook estimator | Sampled |
-| Initialization | Random |
+| Gaussian codebook latent dimension $d$ | 128, derived from the recognition bottleneck |
+| Initialization | Standard parameter initialization followed by 5 reconstruction warm-up epochs |
 | Sleep component sampling | Standard prior sampling |
 | Sleep moment-matching outer weight | 0.0 for the baseline pair |
 | Sleep moment-matching variance weight | 1.0 (inactive at outer weight 0) |
@@ -104,7 +105,7 @@ generative and recognition objective totals.
 
 ## Interpretation
 
-The zero-weight pair answers the narrow question of how gradient-based and
+The zero Sleep moment-matching-weight pair answers the narrow question of how gradient-based and
 online-moment codebook updates compare under a fixed training objective.
 A positive-weight repeat adds a second experimental factor and tests
 whether the Sleep moment-matching penalty interacts with the codebook update

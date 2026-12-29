@@ -110,25 +110,32 @@ class ExperimentPaths:
             )
             name += f"_mi_{weight}"
 
-        initialization_suffixes = {
-            "stage1": "_init_stage1",
-            "pixel-bias": "_init_pixel_bias",
-            "recognition-only": "_init_recognition_only",
-            "posterior-codebook": "_init_posterior_codebook",
-        }
+        if settings.codebook_structure == "spatial" or settings.latent_dim != 2:
+            name += f"_d{settings.latent_dim}"
 
-        if options.initialization == "stage2-checkpoint":
-            name += f"_stage3_{options.wake_codebook_estimator}"
-        else:
-            name += initialization_suffixes.get(
-                options.initialization,
-                "",
-            )
+        if options.wake_codebook_estimator == "analytic":
+            name += "_wake_analytic"
+        elif options.wake_codebook_estimator == "disabled":
+            name += "_wake_disabled"
 
-            if options.wake_codebook_estimator == "analytic":
-                name += "_wake_analytic"
-            elif options.wake_codebook_estimator == "disabled":
-                name += "_wake_disabled"
+        if options.warmup_epochs > 0:
+            tags = [
+                str(options.warmup_epochs),
+                f"{options.warmup_reconstruction_weight:g}".replace(".", "p"),
+                f"{options.warmup_conditional_codebook_kl_weight:g}".replace(".", "p"),
+                f"{options.warmup_commitment_mse_weight:g}".replace(".", "p"),
+                f"{options.warmup_mutual_information_weight:g}".replace(".", "p"),
+            ]
+            name += "_warmup" + "_".join(tags)
+
+        recognition_objectives = options.objective_config.recognition
+        if (
+            recognition_objectives.conditional_codebook_kl > 0.0
+            or recognition_objectives.commitment_mse > 0.0
+        ):
+            kl_tag = f"{recognition_objectives.conditional_codebook_kl:g}".replace(".", "p")
+            commitment_tag = f"{recognition_objectives.commitment_mse:g}".replace(".", "p")
+            name += f"_regkl{kl_tag}_commit{commitment_tag}"
 
         if settings.codebook_structure == "spatial":
             legacy_geometry = (
@@ -187,6 +194,18 @@ class ExperimentPaths:
         return cls(checkpoint_dir=root / name)
 
     @property
+    def warmup_dir(self) -> Path:
+        return self.checkpoint_dir / "warmup"
+
+    @property
+    def warmup_latest(self) -> Path:
+        return self.warmup_dir / "latest.pt"
+
+    @property
+    def warmup_history(self) -> Path:
+        return self.warmup_dir / "history.json"
+
+    @property
     def latest(self) -> Path:
         return self.checkpoint_dir / "latest.pt"
 
@@ -227,6 +246,8 @@ class ExperimentPaths:
             self.best_soft_commitment,
             self.best_reconstruction_nll,
             self.history,
+            self.warmup_latest,
+            self.warmup_history,
         )
         return files + tuple(
             path.with_name(path.name + ".tmp")

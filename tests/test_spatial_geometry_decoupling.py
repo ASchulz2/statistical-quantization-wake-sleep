@@ -19,7 +19,7 @@ from statistical_wake_sleep.training import WakeSleepTrainer
 def make_independent_geometry_model() -> WakeSleepModel:
     return WakeSleepModel(
         num_components=7,
-        latent_dim=2,
+        latent_dim=128,
         observation_dim=3 * 32 * 32,
         recognition_architecture="conv",
         decoder_architecture="conv",
@@ -46,8 +46,8 @@ def test_recognition_pixelcnn_and_dmol_support_independent_geometry():
     assert model.num_latent_positions == 25
     assert model.spatial_grid_shape == (5, 5)
     assert logits.shape == (2, 25, 7)
-    assert means.shape == (2, 25, 7, 2)
-    assert variances.shape == (2, 25, 7, 2)
+    assert means.shape == (2, 25, 7, 128)
+    assert variances.shape == (2, 25, 7, 128)
 
     component_maps, latent_vectors, generated = model.sample_prior(
         2,
@@ -65,7 +65,7 @@ def test_recognition_pixelcnn_and_dmol_support_independent_geometry():
     assert torch.all((component_maps >= 0) & (component_maps < 7))
     assert prior_logits.shape == (2, 25, 7)
     assert prior_log_prob.shape == (2,)
-    assert latent_vectors.shape == (2, 25, 2)
+    assert latent_vectors.shape == (2, 25, 128)
     assert decoder_parameters.shape == (2, 20, 32, 32)
     assert generated.shape == (2, 3072)
     assert decoder_log_prob.shape == (2,)

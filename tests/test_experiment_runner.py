@@ -116,7 +116,6 @@ def make_components(
         experiment_config={
             "dataset": settings.dataset,
             "seed": settings.seed,
-            "initialization": "random",
             "wake_codebook_estimator": "sampled",
             "codebook_update": "gradient",
             "online_moments_decay": 0.99,
@@ -125,7 +124,7 @@ def make_components(
             "mutual_information_weight": 0.0,
             "objective_config": asdict(ObjectiveConfig()),
         },
-        initialization_summary={},
+        warmup_summary={},
     )
 
 
@@ -182,7 +181,7 @@ def test_fresh_run_trains_and_saves_all_best_checkpoints(
     import statistical_wake_sleep.experiment.runner as runner
 
     settings = ExperimentSettings(num_components=2)
-    options = ExperimentOptions(epochs=1)
+    options = ExperimentOptions(epochs=1, warmup_epochs=0)
     clock_values = iter((10.0, 13.25))
     monkeypatch.setattr(
         runner.time,
@@ -246,7 +245,7 @@ def test_resume_recovers_interrupted_best_checkpoint_updates(
     import statistical_wake_sleep.experiment.runner as runner
 
     settings = ExperimentSettings(num_components=2)
-    options = ExperimentOptions(epochs=1, resume=True)
+    options = ExperimentOptions(epochs=1, warmup_epochs=0, resume=True)
 
     components, validation_metrics, saved_checkpoints = (
         install_runner_mocks(monkeypatch, settings)
@@ -331,7 +330,7 @@ def test_resume_requires_latest_checkpoint(
     import statistical_wake_sleep.experiment.runner as runner
 
     settings = ExperimentSettings(num_components=2)
-    options = ExperimentOptions(epochs=1, resume=True)
+    options = ExperimentOptions(epochs=1, warmup_epochs=0, resume=True)
 
     def unexpected_factory(**kwargs):
         raise AssertionError("Factory must not run without a latest checkpoint.")
@@ -357,7 +356,7 @@ def test_restart_removes_previous_checkpoint_files(
     monkeypatch,
 ) -> None:
     settings = ExperimentSettings(num_components=2)
-    options = ExperimentOptions(epochs=1, restart=True)
+    options = ExperimentOptions(epochs=1, warmup_epochs=0, restart=True)
 
     components, _, _ = install_runner_mocks(monkeypatch, settings)
 
@@ -409,7 +408,6 @@ def test_resume_accepts_legacy_flat_objective_configuration():
     )
 
     current_config = {
-        "initialization": "random",
         "wake_codebook_estimator": "sampled",
         "codebook_update": "gradient",
         "online_moments_decay": 0.99,
@@ -439,7 +437,6 @@ def test_resume_accepts_legacy_default_spatial_geometry_metadata():
         "image_shape": [3, 32, 32],
         "prior_hidden_channels": 32,
         "prior_layers": 5,
-        "initialization": "random",
         "wake_codebook_estimator": "sampled",
         "codebook_update": "gradient",
         "online_moments_decay": 0.99,
@@ -473,7 +470,6 @@ def test_resume_rejects_a_custom_grid_that_differs_from_legacy_default():
         "image_shape": [3, 32, 32],
         "prior_hidden_channels": 32,
         "prior_layers": 5,
-        "initialization": "random",
         "wake_codebook_estimator": "sampled",
         "codebook_update": "gradient",
         "online_moments_decay": 0.99,
@@ -512,7 +508,6 @@ def test_resume_normalizes_legacy_nested_sleep_objective_weights():
         "num_components": 4,
         "codebook_structure": "global",
         "num_latent_positions": 1,
-        "initialization": "random",
         "wake_codebook_estimator": "sampled",
         "codebook_update": "gradient",
         "online_moments_decay": 0.99,

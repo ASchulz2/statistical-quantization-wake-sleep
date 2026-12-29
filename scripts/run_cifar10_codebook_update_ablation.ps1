@@ -24,7 +24,7 @@ $varianceWeightText = $SleepMomentMatchingVarianceWeight.ToString("G17", $invari
 $momentWeightTag = $SleepMomentMatchingWeight.ToString("G", $invariantCulture).Replace(".", "p")
 $varianceWeightTag = $SleepMomentMatchingVarianceWeight.ToString("G", $invariantCulture).Replace(".", "p")
 
-$experimentName = "cifar10_rgb_codebook_update_m64_g8_tanh_bs128_seed{0}_ep{1}_sleepmm{2}_var{3}" -f $Seed, $Epochs, $momentWeightTag, $varianceWeightTag
+$experimentName = "cifar10_rgb_codebook_update_m64_g8_tanh_bs32_d128_warmup5_seed{0}_ep{1}_sleepmm{2}_var{3}" -f $Seed, $Epochs, $momentWeightTag, $varianceWeightTag
 $experimentRoot = Join-Path ".\runs" $experimentName
 $gradientRoot = Join-Path $experimentRoot "gradient"
 $onlineMomentsRoot = Join-Path $experimentRoot "online_moments"
@@ -40,25 +40,24 @@ $commonArgs = @(
     "--dataset", "CIFAR10",
     "--data-dir", ".\data",
     "--epochs", $Epochs.ToString($invariantCulture),
-    "--batch-size", "128",
+    "--batch-size", "32",
     "--validation-fraction", "0.2",
     "--num-posterior-samples", "1",
     "--seed", $Seed.ToString($invariantCulture),
     "--learning-rate", "0.001",
     "--num-components", "64",
     "--spatial-grid-size", "8",
+    "--latent-dim", "128",
+    "--warmup-epochs", "5",
     "--codebook-structure", "spatial",
     "--categorical-prior", "pixelcnn",
     "--prior-hidden-channels", "32",
     "--prior-layers", "5",
     "--mutual-information-weight", "0.5",
     "--wake-codebook-estimator", "sampled",
-    "--initialization", "random",
     "--recognition-architecture", "conv",
-    "--recognition-conv-layers", "4",
     "--recognition-activation", "tanh",
     "--decoder-architecture", "conv",
-    "--decoder-conv-layers", "3",
     "--decoder-activation", "tanh",
     "--num-mixtures", "5",
     "--sleep-component-sampling", "standard",

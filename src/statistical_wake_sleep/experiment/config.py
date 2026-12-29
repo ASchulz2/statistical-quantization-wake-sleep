@@ -26,15 +26,6 @@ from statistical_wake_sleep.objectives import ObjectiveConfig
 
 CategoricalPrior = Literal["learned", "uniform", "pixelcnn"]
 
-InitializationMode = Literal[
-    "random",
-    "stage1",
-    "pixel-bias",
-    "recognition-only",
-    "posterior-codebook",
-    "stage2-checkpoint",
-]
-
 WakeCodebookEstimator = Literal[
     "sampled", "posterior", "analytic", "disabled"
 ]
@@ -54,7 +45,7 @@ class ExperimentSettings:
     num_workers: int = 0
 
     num_components: int | None = None
-    latent_dim: int = 2
+    latent_dim: int | None = None
     observation_dim: int | None = None
 
     learning_rate: float = 1e-3
@@ -272,6 +263,23 @@ class ExperimentSettings:
                 raise ValueError(f"{name} must contain only positive integers.")
             object.__setattr__(self, name, schedule)
 
+        if self.codebook_structure == "spatial":
+            recognition_bottleneck = self.recognition_conv_channels[-1]
+            resolved_latent_dim = (
+                recognition_bottleneck
+                if self.latent_dim is None
+                else self.latent_dim
+            )
+            if resolved_latent_dim != recognition_bottleneck:
+                raise ValueError(
+                    "For a spatial codebook, latent_dim must equal the "
+                    "recognition bottleneck output channels "
+                    f"({recognition_bottleneck}); received {resolved_latent_dim}."
+                )
+        else:
+            resolved_latent_dim = 2 if self.latent_dim is None else self.latent_dim
+        object.__setattr__(self, "latent_dim", resolved_latent_dim)
+
         if self.dataset == "CIFAR10":
             if self.observation_model != "discretized_logistic":
                 raise ValueError(
@@ -468,12 +476,11 @@ class ExperimentOptions:
     categorical_prior: CategoricalPrior = "learned"
     mutual_information_weight: float | None = None
 
-    initialization: InitializationMode = "random"
-    codebook_warmup_checkpoint: Path = Path(
-        "checkpoints/mnist_ws_seed42_mi_0p5_init_recognition_only/"
-        "best_mutual_information.pt"
-    )
-    codebook_shrinkage_strength: float = 10.0
+    warmup_epochs: int = 5
+    warmup_reconstruction_weight: float = 1.0
+    warmup_conditional_codebook_kl_weight: float = 0.05
+    warmup_commitment_mse_weight: float = 0.05
+    warmup_mutual_information_weight: float | None = None
 
     wake_codebook_estimator: WakeCodebookEstimator = "sampled"
     codebook_update: CodebookUpdateMode = "gradient"
@@ -483,10 +490,6 @@ class ExperimentOptions:
     sleep_component_sampling: SleepComponentSampling = "standard"
     sleep_diagnostics_decay: float = 0.99
     sleep_diagnostics_min_effective_mass: float = 1.0
-    stage2_checkpoint: Path = Path(
-        "checkpoints/mnist_ws_seed42_mi_0p5_init_posterior_codebook/"
-        "best_mutual_information.pt"
-    )
     objective_config: ObjectiveConfig = ObjectiveConfig()
 
     def __post_init__(self) -> None:
@@ -496,22 +499,25 @@ class ExperimentOptions:
             raise ValueError("resume and restart are mutually exclusive.")
         if self.categorical_prior not in {"learned", "uniform", "pixelcnn"}:
             raise ValueError("Invalid categorical_prior.")
-        if self.initialization not in {
-            "random",
-            "stage1",
-            "pixel-bias",
-            "recognition-only",
-            "posterior-codebook",
-            "stage2-checkpoint",
-        }:
-            raise ValueError("Invalid initialization mode.")
         if (
-            not math.isfinite(self.codebook_shrinkage_strength)
-            or self.codebook_shrinkage_strength < 0
+            isinstance(self.warmup_epochs, bool)
+            or not isinstance(self.warmup_epochs, int)
+            or self.warmup_epochs < 0
         ):
-            raise ValueError(
-                "codebook_shrinkage_strength must be finite and nonnegative."
-            )
+            raise ValueError("warmup_epochs must be a nonnegative integer.")
+        for name in (
+            "warmup_reconstruction_weight",
+            "warmup_conditional_codebook_kl_weight",
+            "warmup_commitment_mse_weight",
+        ):
+            value = getattr(self, name)
+            if (
+                isinstance(value, bool)
+                or not isinstance(value, (int, float))
+                or not math.isfinite(value)
+                or value < 0.0
+            ):
+                raise ValueError(f"{name} must be finite and nonnegative.")
         if self.wake_codebook_estimator not in {
             "sampled",
             "posterior",
@@ -647,27 +653,25 @@ class ExperimentOptions:
         else:
             resolved_mi_weight = configured_mi_weight
 
-        if self.initialization in {
-            "posterior-codebook",
-            "stage2-checkpoint",
-        }:
-            if self.categorical_prior != "learned":
-                raise ValueError(
-                    "This initialization requires a learned categorical prior."
-                )
+        warmup_mi_weight = self.warmup_mutual_information_weight
+        if warmup_mi_weight is None:
+            warmup_mi_weight = resolved_mi_weight
+        elif (
+            isinstance(warmup_mi_weight, bool)
+            or not isinstance(warmup_mi_weight, (int, float))
+            or not math.isfinite(warmup_mi_weight)
+            or warmup_mi_weight < 0.0
+        ):
+            raise ValueError(
+                "warmup_mutual_information_weight must be finite and nonnegative."
+            )
+        object.__setattr__(
+            self,
+            "warmup_mutual_information_weight",
+            float(warmup_mi_weight),
+        )
 
-        if self.initialization == "stage2-checkpoint":
-            if not math.isclose(
-                resolved_mi_weight,
-                0.5,
-                rel_tol=0.0,
-                abs_tol=1e-12,
-            ):
-                raise ValueError(
-                    "This initialization requires mutual-information "
-                    "weight 0.5."
-                )
-        # Preserve the old public attribute as a resolved compatibility alias.
+        # Preserve the old public MI attribute as a resolved compatibility alias.
         object.__setattr__(
             self,
             "mutual_information_weight",

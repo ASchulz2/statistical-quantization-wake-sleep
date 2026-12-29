@@ -265,7 +265,7 @@ def test_spatial_wake_objective_sums_sitewise_prior_and_codebook_terms():
     torch.manual_seed(21)
     model = WakeSleepModel(
         num_components=49,
-        latent_dim=2,
+        latent_dim=128,
         observation_dim=784,
         recognition_architecture="conv",
         decoder_architecture="conv",
@@ -304,7 +304,7 @@ def test_spatial_analytic_codebook_expectation_has_one_value_per_site():
     torch.manual_seed(22)
     model = WakeSleepModel(
         num_components=49,
-        latent_dim=2,
+        latent_dim=128,
         observation_dim=784,
         recognition_architecture="conv",
         decoder_architecture="conv",
