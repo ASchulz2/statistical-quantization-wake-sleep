@@ -131,6 +131,7 @@ class ExperimentPaths:
                 f"{options.warmup_reconstruction_weight:g}".replace(".", "p"),
                 f"{options.warmup_conditional_codebook_kl_weight:g}".replace(".", "p"),
                 f"{options.warmup_commitment_mse_weight:g}".replace(".", "p"),
+                f"{options.warmup_shared_latent_kl_weight:g}".replace(".", "p"),
                 f"{options.warmup_mutual_information_weight:g}".replace(".", "p"),
             ]
             name += "_warmup" + "_".join(tags)

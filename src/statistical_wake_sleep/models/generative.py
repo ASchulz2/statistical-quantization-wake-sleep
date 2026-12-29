@@ -338,9 +338,14 @@ class GenerativeModel(nn.Module):
     ) -> torch.Tensor:
         """Evaluate the categorical joint log probability for each sample."""
         if self.spatial_prior is not None:
+            conditioning_latents = (
+                shared_latents
+                if self.pixelcnn_condition_on_shared_latents
+                else None
+            )
             return self.spatial_prior.log_prob(
                 component_indices,
-                shared_latents,
+                conditioning_latents,
             )
 
         log_prior = self.codebook.log_prior(component_indices)
@@ -358,9 +363,14 @@ class GenerativeModel(nn.Module):
     ) -> torch.Tensor:
         """Sample global or spatial categorical assignments from the prior."""
         if self.spatial_prior is not None:
+            conditioning_latents = (
+                shared_latents
+                if self.pixelcnn_condition_on_shared_latents
+                else None
+            )
             return self.spatial_prior.sample(
                 num_samples,
-                shared_latents,
+                conditioning_latents,
                 generator=generator,
             )
         if self.codebook_structure == "spatial":

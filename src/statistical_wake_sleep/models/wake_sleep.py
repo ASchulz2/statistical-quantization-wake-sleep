@@ -176,11 +176,16 @@ class WakeSleepModel(nn.Module):
                     "recognition bottleneck output channels: "
                     f"expected {recognition_channels}, received {latent_dim}."
                 )
-            if decoder_input_channels != latent_dim:
+            expected_decoder_input_channels = latent_dim * (
+                2 if shared_latent else 1
+            )
+            if decoder_input_channels != expected_decoder_input_channels:
                 raise ValueError(
-                    "For a spatial codebook, latent_dim must equal the "
-                    "generative decoder input channels: "
-                    f"expected {decoder_input_channels}, received {latent_dim}."
+                    "For a spatial codebook, the decoder projection input "
+                    "channels must equal latent_dim or 2 * latent_dim when "
+                    "shared latents are enabled: "
+                    f"expected {expected_decoder_input_channels}, "
+                    f"received {decoder_input_channels}."
                 )
 
         self.num_components = num_components

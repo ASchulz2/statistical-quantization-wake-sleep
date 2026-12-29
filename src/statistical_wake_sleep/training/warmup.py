@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import math
 import os
 import pathlib
 import random
@@ -27,6 +28,7 @@ class WarmupEpochMetrics:
     commitment_mse: float
     mutual_information: float
     total_objective: float
+    shared_latent_kl: float = 0.0
 
 
 def _capture_rng_state() -> dict[str, typing.Any]:
@@ -134,6 +136,7 @@ class ReconstructionWarmup:
         conditional_codebook_kl_weight: float,
         commitment_mse_weight: float,
         mutual_information_weight: float,
+        shared_latent_kl_weight: float = 0.05,
         device: torch.device,
     ) -> None:
         self.model = model
@@ -144,6 +147,14 @@ class ReconstructionWarmup:
         )
         self.commitment_mse_weight = float(commitment_mse_weight)
         self.mutual_information_weight = float(mutual_information_weight)
+        self.shared_latent_kl_weight = float(shared_latent_kl_weight)
+        if (
+            not math.isfinite(self.shared_latent_kl_weight)
+            or self.shared_latent_kl_weight < 0.0
+        ):
+            raise ValueError(
+                "shared_latent_kl_weight must be finite and nonnegative."
+            )
         parameters = [
             *model.recognition_parameters(),
             *model.generative.decoder.parameters(),
@@ -200,6 +211,7 @@ class ReconstructionWarmup:
             "conditional_codebook_kl": 0.0,
             "commitment_mse": 0.0,
             "mutual_information": 0.0,
+            "shared_latent_kl": 0.0,
             "total_objective": 0.0,
         }
         num_samples = 0
@@ -207,7 +219,30 @@ class ReconstructionWarmup:
             for batch in train_loader:
                 observations = self._prepare_observations(batch)
                 batch_size = observations.shape[0]
-                posterior_parameters = self.model.recognition(observations)
+                shared_latents = None
+                if self.model.shared_latent_enabled:
+                    recognition_context = (
+                        self.model.recognition.encode_shared_context(
+                            observations
+                        )
+                    )
+                    shared_latents = recognition_context.mean
+                    posterior_parameters = (
+                        self.model.recognition.conditional_parameters_from_context(
+                            recognition_context,
+                            shared_latents,
+                        )
+                    )
+                    shared_latent_kl = 0.5 * (
+                        recognition_context.mean.square()
+                        + recognition_context.variance
+                        - recognition_context.variance.log()
+                        - 1.0
+                    ).sum(dim=(-3, -2, -1)).mean()
+                else:
+                    posterior_parameters = self.model.recognition(observations)
+                    shared_latent_kl = observations.new_zeros(())
+
                 logits, posterior_means, _ = posterior_parameters
                 responsibilities = torch.softmax(logits, dim=-1)
                 expected_latents = (
@@ -217,6 +252,7 @@ class ReconstructionWarmup:
                 reconstruction_nll = -self.model.generative.decoder.log_prob(
                     observations,
                     expected_latents,
+                    shared_latents,
                 ).mean()
                 codebook_kl = (
                     statistical_wake_sleep.objectives.conditional_codebook_kl(
@@ -244,6 +280,7 @@ class ReconstructionWarmup:
                     + self.conditional_codebook_kl_weight * codebook_kl
                     + self.commitment_mse_weight * commitment
                     - self.mutual_information_weight * mutual_information
+                    + self.shared_latent_kl_weight * shared_latent_kl
                 )
 
                 self.optimizer.zero_grad(set_to_none=True)
@@ -255,6 +292,7 @@ class ReconstructionWarmup:
                     "conditional_codebook_kl": codebook_kl,
                     "commitment_mse": commitment,
                     "mutual_information": mutual_information,
+                    "shared_latent_kl": shared_latent_kl,
                     "total_objective": objective,
                 }
                 for name, value in values.items():

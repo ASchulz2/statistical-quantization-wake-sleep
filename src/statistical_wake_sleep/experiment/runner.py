@@ -222,6 +222,10 @@ def _validate_resume_configuration(
 
     _set_spatial_geometry_defaults(current_config)
 
+    saved_warmup = saved_config.get("warmup")
+    if isinstance(saved_warmup, dict):
+        saved_warmup.setdefault("shared_latent_kl_weight", 0.05)
+
     if "warmup" not in saved_config and "warmup" in current_config:
         if current_config["warmup"].get("epochs") == 0:
             saved_config["warmup"] = current_config["warmup"]
@@ -425,6 +429,7 @@ def _print_experiment_configuration(
                     options.warmup_conditional_codebook_kl_weight
                 ),
                 "commitment_mse": options.warmup_commitment_mse_weight,
+                "shared_latent_kl": options.warmup_shared_latent_kl_weight,
                 "mutual_information": (
                     options.warmup_mutual_information_weight
                 ),
@@ -500,6 +505,9 @@ def run_experiment(
                 options.warmup_conditional_codebook_kl_weight
             ),
             commitment_mse_weight=options.warmup_commitment_mse_weight,
+            shared_latent_kl_weight=(
+                options.warmup_shared_latent_kl_weight
+            ),
             mutual_information_weight=(
                 options.warmup_mutual_information_weight
             ),

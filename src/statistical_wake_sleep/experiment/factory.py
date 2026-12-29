@@ -232,6 +232,9 @@ def _build_experiment_config(
                 options.warmup_conditional_codebook_kl_weight
             ),
             "commitment_mse_weight": options.warmup_commitment_mse_weight,
+            "shared_latent_kl_weight": (
+                options.warmup_shared_latent_kl_weight
+            ),
             "mutual_information_weight": (
                 options.warmup_mutual_information_weight
             ),
@@ -280,6 +283,10 @@ def create_experiment_components(
 ) -> ExperimentComponents:
     """Create reproducible data, model, trainer, and experiment metadata."""
     settings = settings or ExperimentSettings()
+    if settings.shared_latent and options.categorical_prior != "pixelcnn":
+        raise ValueError(
+            "The shared spatial latent requires categorical_prior='pixelcnn'."
+        )
     if (
         options.categorical_prior == "pixelcnn"
         and settings.codebook_structure != "spatial"

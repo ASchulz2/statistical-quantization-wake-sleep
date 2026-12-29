@@ -494,6 +494,7 @@ class ExperimentOptions:
     warmup_reconstruction_weight: float = 1.0
     warmup_conditional_codebook_kl_weight: float = 0.05
     warmup_commitment_mse_weight: float = 0.05
+    warmup_shared_latent_kl_weight: float = 0.05
     warmup_mutual_information_weight: float | None = None
 
     wake_codebook_estimator: WakeCodebookEstimator = "sampled"
@@ -523,6 +524,7 @@ class ExperimentOptions:
             "warmup_reconstruction_weight",
             "warmup_conditional_codebook_kl_weight",
             "warmup_commitment_mse_weight",
+            "warmup_shared_latent_kl_weight",
         ):
             value = getattr(self, name)
             if (

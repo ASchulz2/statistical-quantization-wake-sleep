@@ -271,6 +271,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="Weight of the recognition soft-commitment MSE during warm-up.",
     )
     parser.add_argument(
+        "--warmup-shared-latent-kl-weight",
+        type=nonnegative_float,
+        default=options_defaults.warmup_shared_latent_kl_weight,
+        help="Weight of KL(q(u|x) || N(0,I)) during shared-latent warm-up.",
+    )
+    parser.add_argument(
         "--warmup-mutual-information-weight",
         type=nonnegative_float,
         default=options_defaults.warmup_mutual_information_weight,
@@ -310,6 +316,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="Weight of the Gaussian codebook negative log-likelihood in Wake.",
     )
     parser.add_argument(
+        "--wake-shared-latent-prior-nll-weight",
+        type=nonnegative_float,
+        default=objective_defaults.wake.shared_latent_prior_nll,
+        help="Weight of the shared spatial latent prior NLL in Wake.",
+    )
+    parser.add_argument(
         "--sleep-categorical-posterior-nll-weight",
         type=nonnegative_float,
         default=objective_defaults.sleep.categorical_posterior_nll,
@@ -320,6 +332,12 @@ def build_parser() -> argparse.ArgumentParser:
         type=nonnegative_float,
         default=objective_defaults.sleep.conditional_gaussian_posterior_nll,
         help="Weight of the conditional Gaussian posterior term in Sleep.",
+    )
+    parser.add_argument(
+        "--sleep-shared-gaussian-posterior-nll-weight",
+        type=nonnegative_float,
+        default=objective_defaults.sleep.shared_gaussian_posterior_nll,
+        help="Weight of the shared Gaussian posterior term in Sleep.",
     )
     parser.add_argument(
         "--sleep-moment-matching-weight",
@@ -817,6 +835,9 @@ def parse_arguments(
                     args.wake_categorical_prior_nll_weight
                 ),
                 codebook_nll=args.wake_codebook_nll_weight,
+                shared_latent_prior_nll=(
+                    args.wake_shared_latent_prior_nll_weight
+                ),
             ),
             sleep=SleepLossWeights(
                 categorical_posterior_nll=(
@@ -824,6 +845,9 @@ def parse_arguments(
                 ),
                 conditional_gaussian_posterior_nll=(
                     args.sleep_conditional_gaussian_posterior_nll_weight
+                ),
+                shared_gaussian_posterior_nll=(
+                    args.sleep_shared_gaussian_posterior_nll_weight
                 ),
                 moment_matching=args.sleep_moment_matching_weight,
                 moment_matching_variance_weight=(
@@ -863,6 +887,9 @@ def parse_arguments(
                 args.warmup_conditional_codebook_kl_weight
             ),
             warmup_commitment_mse_weight=args.warmup_commitment_mse_weight,
+            warmup_shared_latent_kl_weight=(
+                args.warmup_shared_latent_kl_weight
+            ),
             warmup_mutual_information_weight=args.warmup_mutual_information_weight,
             wake_codebook_estimator=args.wake_codebook_estimator,
             codebook_update=args.codebook_update,
