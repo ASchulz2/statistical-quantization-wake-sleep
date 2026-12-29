@@ -33,7 +33,7 @@ def test_default_experiment_paths_preserve_existing_names():
     assert paths.best_reconstruction_nll in paths.checkpoint_files
 
 
-def test_analytic_estimator_has_distinct_path_for_non_stage3_initialization():
+def test_analytic_estimator_has_distinct_path_without_staged_initialization():
     paths = ExperimentPaths.create(
         ExperimentOptions(
             wake_codebook_estimator="analytic",
