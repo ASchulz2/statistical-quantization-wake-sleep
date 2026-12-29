@@ -146,13 +146,18 @@ def _validate_resume_configuration(
         "convolutional_block_type",
         "legacy",
     )
-    saved_config.setdefault("initialization", "random")
     saved_config.setdefault("wake_codebook_estimator", "sampled")
     saved_config.setdefault("codebook_update", "gradient")
     saved_config.setdefault("online_moments_decay", 0.99)
     saved_config.setdefault("online_moments_min_effective_mass", 1.0)
     saved_config.setdefault("online_moments_variance_epsilon", 1e-4)
     saved_config.setdefault("mutual_information_weight", 0.0)
+    for obsolete_key in (
+        "initialization",
+        "codebook_initialization",
+        "stage2_checkpoint",
+    ):
+        saved_config.pop(obsolete_key, None)
     _set_spatial_geometry_defaults(saved_config)
 
     # Older checkpoints stored the MI weight separately and had no
@@ -210,6 +215,15 @@ def _validate_resume_configuration(
     current_config.setdefault("convolutional_block_type", "legacy")
 
     _set_spatial_geometry_defaults(current_config)
+
+    if "warmup" not in saved_config and "warmup" in current_config:
+        if current_config["warmup"].get("epochs") == 0:
+            saved_config["warmup"] = current_config["warmup"]
+        else:
+            raise ValueError(
+                "This checkpoint predates integrated reconstruction warm-up. "
+                "Resume it only with --warmup-epochs 0, or start a new run."
+            )
 
     if saved_config != current_config:
         missing = object()
@@ -535,6 +549,10 @@ def run_experiment(
             )
             print(f"  Warm-up checkpoint saved: {paths.warmup_latest}")
 
+        warmup.save_history(
+            paths.warmup_history,
+            experiment_config=components.experiment_config,
+        )
         components.initialization_summary["warmup"] = {
             "completed_epochs": warmup.completed_epochs,
             "checkpoint": str(paths.warmup_latest),
