@@ -258,7 +258,6 @@ def _build_experiment_config(
                 "channel_order": "RGB",
                 "input_range": [-1.0, 1.0],
                 "input_quantization_levels": 256,
-                "pixel_mean_initialization_range": [0.0, 1.0],
             }
         )
 
@@ -269,7 +268,7 @@ def create_experiment_components(
     options: ExperimentOptions,
     settings: ExperimentSettings | None = None,
 ) -> ExperimentComponents:
-    """Create reproducible data, model, initialization, and trainer."""
+    """Create reproducible data, model, trainer, and experiment metadata."""
     settings = settings or ExperimentSettings()
     if (
         options.categorical_prior == "pixelcnn"
