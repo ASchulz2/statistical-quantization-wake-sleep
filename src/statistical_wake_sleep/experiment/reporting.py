@@ -376,6 +376,10 @@ def print_objective_configuration(
         "    Gaussian codebook NLL:              "
         f"{objective_config.wake.codebook_nll:g}"
     )
+    print(
+        "    Shared-latent prior NLL:            "
+        f"{objective_config.wake.shared_latent_prior_nll:g}"
+    )
     print("  Recognition objective / Sleep:")
     print(
         "    Categorical posterior NLL:         "
@@ -384,6 +388,10 @@ def print_objective_configuration(
     print(
         "    Conditional Gaussian posterior NLL:"
         f" {objective_config.sleep.conditional_gaussian_posterior_nll:g}"
+    )
+    print(
+        "    Shared Gaussian posterior NLL:     "
+        f"{objective_config.sleep.shared_gaussian_posterior_nll:g}"
     )
     print(
         "    Aggregate moment matching:         "
@@ -448,6 +456,8 @@ def print_epoch_metrics(
     codebook_structure: str = "global",
     epoch_runtime_seconds: float | None = None,
     num_pixels: int = 784,
+    num_latent_scalars: int | None = None,
+    shared_latent_enabled: bool = False,
     objective_config: ObjectiveConfig | None = None,
 ) -> None:
     """Print training metrics, effective objectives, and validation metrics."""
@@ -460,6 +470,14 @@ def print_epoch_metrics(
         or num_pixels <= 0
     ):
         raise ValueError("num_pixels must be a positive integer.")
+    if num_latent_scalars is not None and (
+        isinstance(num_latent_scalars, bool)
+        or not isinstance(num_latent_scalars, int)
+        or num_latent_scalars <= 0
+    ):
+        raise ValueError("num_latent_scalars must be a positive integer.")
+    if not isinstance(shared_latent_enabled, bool):
+        raise TypeError("shared_latent_enabled must be a boolean.")
     if epoch_runtime_seconds is not None:
         if (
             isinstance(epoch_runtime_seconds, bool)
@@ -518,6 +536,11 @@ def print_epoch_metrics(
         objective_config.wake.codebook_nll,
     )
     _print_objective_contribution(
+        "Wake shared-latent prior NLL",
+        training_metrics.wake_shared_latent_prior_nll,
+        objective_config.wake.shared_latent_prior_nll,
+    )
+    _print_objective_contribution(
         "Categorical prior-to-uniform KL",
         training_metrics.generative_categorical_prior_uniform_kl,
         objective_config.generative_regularizers.categorical_prior_uniform_kl,
@@ -542,6 +565,11 @@ def print_epoch_metrics(
         "Sleep conditional Gaussian NLL",
         training_metrics.sleep_conditional_gaussian_posterior_nll,
         objective_config.sleep.conditional_gaussian_posterior_nll,
+    )
+    _print_objective_contribution(
+        "Sleep shared Gaussian posterior NLL",
+        training_metrics.sleep_shared_gaussian_posterior_nll,
+        objective_config.sleep.shared_gaussian_posterior_nll,
     )
     _print_objective_contribution(
         "Sleep moment mean MSE",
@@ -580,6 +608,30 @@ def print_epoch_metrics(
         training_metrics.recognition_standard_normal_kl,
         objective_config.recognition.standard_normal_kl,
     )
+
+    if num_latent_scalars is not None:
+        print("\nGaussian likelihood normalization")
+        print(
+            "  Latent scalars per observation: "
+            f"{num_latent_scalars:,}"
+        )
+        print(
+            "  Wake codebook NLL/scalar:       "
+            f"{training_metrics.wake_codebook_nll / num_latent_scalars:.6f} nats"
+        )
+        print(
+            "  Sleep conditional NLL/scalar:  "
+            f"{training_metrics.sleep_conditional_gaussian_posterior_nll / num_latent_scalars:.6f} nats"
+        )
+        if shared_latent_enabled:
+            print(
+                "  Wake shared-prior NLL/scalar:  "
+                f"{training_metrics.wake_shared_latent_prior_nll / num_latent_scalars:.6f} nats"
+            )
+            print(
+                "  Sleep shared-posterior NLL/scalar: "
+                f"{training_metrics.sleep_shared_gaussian_posterior_nll / num_latent_scalars:.6f} nats"
+            )
 
     print("\nValidation")
     print(
