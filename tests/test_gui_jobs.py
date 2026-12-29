@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import sys
 from pathlib import Path
 
 import pytest
@@ -82,3 +83,32 @@ def test_generation_rejects_a_missing_checkpoint(tmp_path: Path) -> None:
 
     with pytest.raises(FileNotFoundError, match="Checkpoint not found"):
         manager.start_generation(tmp_path / "missing.pt")
+
+
+
+def test_worker_command_uses_unbuffered_python(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    manager = JobManager(tmp_path)
+    captured: dict[str, object] = {}
+
+    class DummyProcess:
+        pid = 12345
+
+    def fake_popen(command, **kwargs):
+        captured["command"] = command
+        captured["kwargs"] = kwargs
+        return DummyProcess()
+
+    monkeypatch.setattr(jobs.subprocess, "Popen", fake_popen)
+
+    manager._start_worker(
+        mode="train",
+        arguments=[],
+        run_dir=tmp_path / "run",
+    )
+
+    command = captured["command"]
+    assert command[:3] == [sys.executable, "-u", "-m"]
+    assert captured["kwargs"]["stdout"] is not None

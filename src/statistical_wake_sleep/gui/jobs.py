@@ -168,6 +168,7 @@ class JobManager:
         self._write_job(job)
         command = [
             sys.executable,
+            "-u",
             "-m",
             "statistical_wake_sleep.gui.worker",
             "--job-state",

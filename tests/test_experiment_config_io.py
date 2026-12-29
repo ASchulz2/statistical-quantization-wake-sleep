@@ -178,3 +178,16 @@ def test_load_experiment_config_reports_invalid_json(tmp_path: Path) -> None:
 
     with pytest.raises(ValueError, match="Invalid JSON"):
         load_experiment_config(config_path)
+
+
+
+def test_default_data_dir_is_resolved_from_base_directory(tmp_path: Path) -> None:
+    document = parse_experiment_config(
+        {
+            "settings": {"dataset": "MNIST"},
+            "options": {},
+        },
+        base_dir=tmp_path,
+    )
+
+    assert document.settings.data_dir == tmp_path / "data"

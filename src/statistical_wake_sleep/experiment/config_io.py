@@ -111,11 +111,10 @@ def parse_experiment_config(
         settings_values.setdefault("recognition_architecture", "conv")
         settings_values.setdefault("decoder_architecture", "conv")
 
-    if "data_dir" in settings_values:
-        data_dir = Path(settings_values["data_dir"]).expanduser()
-        if not data_dir.is_absolute():
-            data_dir = root / data_dir
-        settings_values["data_dir"] = data_dir
+    data_dir = Path(settings_values.get("data_dir", "data")).expanduser()
+    if not data_dir.is_absolute():
+        data_dir = root / data_dir
+    settings_values["data_dir"] = data_dir
 
     for name in _SETTING_TUPLE_FIELDS:
         if name in settings_values and settings_values[name] is not None:
