@@ -6,7 +6,6 @@ from typing import Literal
 import torch
 from torch import nn
 from torch.distributions import Bernoulli
-from torch.nn import functional as F
 
 from .image_geometry import (
     ImageShape,
