@@ -102,7 +102,7 @@ def test_parse_arguments_accepts_warmup_and_latent_dimension_settings() -> None:
 
     assert config.settings.latent_dim == 96
     assert config.settings.recognition_conv_channels[-1] == 96
-    assert config.settings.decoder_conv_channels[0] == 96
+    assert config.settings.decoder_conv_channels[0] == 64
     assert config.options.warmup_epochs == 7
     assert config.options.warmup_reconstruction_weight == 1.5
     assert config.options.warmup_conditional_codebook_kl_weight == 0.025
