@@ -247,7 +247,10 @@ def build_parser() -> argparse.ArgumentParser:
         "--warmup-epochs",
         type=nonnegative_int,
         default=options_defaults.warmup_epochs,
-        help="Number of reconstruction warm-up epochs before Wake-Sleep training (0 disables warm-up).",
+        help=(
+            "Number of reconstruction warm-up epochs before Wake-Sleep "
+            "training (0 disables warm-up)."
+        ),
     )
     parser.add_argument(
         "--warmup-reconstruction-weight",
