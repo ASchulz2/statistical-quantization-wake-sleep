@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import math
 
+import pytest
 import torch
 import torch.nn.functional as F
 
+from statistical_wake_sleep.config import TrainingConfig
 from statistical_wake_sleep.models import (
     PixelCNNCategoricalPrior,
     RecognitionModel,
@@ -12,9 +14,15 @@ from statistical_wake_sleep.models import (
     WakeSleepModel,
 )
 from statistical_wake_sleep.objectives import (
+    GenerativeRegularizerWeights,
+    ObjectiveConfig,
+    RecognitionObjectiveWeights,
+    SleepLossWeights,
+    WakeLossWeights,
     sleep_objective_terms,
     wake_objective_terms,
 )
+from statistical_wake_sleep.training import WakeSleepTrainer
 
 
 def _shared_model(
@@ -295,3 +303,108 @@ def test_shared_latent_wake_and_sleep_losses_have_correct_gradients() -> None:
     assert torch.isfinite(
         model.recognition.shared_conditioning_network[0].weight.grad
     ).all()
+
+
+def test_shared_latent_trainer_objective_totals_match_weighted_terms() -> None:
+    torch.manual_seed(813)
+    model = _shared_model()
+    observations = torch.randint(0, 2, (2, 784)).float()
+    objective_config = ObjectiveConfig(
+        wake=WakeLossWeights(
+            decoder_nll=1.1,
+            categorical_prior_nll=0.7,
+            codebook_nll=0.6,
+            shared_latent_prior_nll=0.4,
+        ),
+        sleep=SleepLossWeights(
+            categorical_posterior_nll=0.9,
+            conditional_gaussian_posterior_nll=0.8,
+            shared_gaussian_posterior_nll=0.5,
+            moment_matching=0.3,
+            moment_matching_variance_weight=1.5,
+        ),
+        recognition=RecognitionObjectiveWeights(
+            mutual_information_reward=0.25,
+            conditional_codebook_kl=0.2,
+            commitment_mse=0.1,
+            standard_normal_kl=0.05,
+        ),
+        generative_regularizers=GenerativeRegularizerWeights(
+            codebook_standard_normal_kl=0.1,
+        ),
+    )
+    trainer = WakeSleepTrainer(
+        model,
+        TrainingConfig(
+            epochs=1,
+            learning_rate=1e-3,
+            seed=813,
+            device="cpu",
+            wake_codebook_estimator="analytic",
+            objective_config=objective_config,
+        ),
+    )
+
+    metrics = trainer.train_step(observations)
+    wake_weights = objective_config.wake
+    sleep_weights = objective_config.sleep
+    recognition_weights = objective_config.recognition
+    generative_weights = objective_config.generative_regularizers
+
+    assert metrics.wake_shared_latent_prior_nll != 0.0
+    assert metrics.sleep_shared_gaussian_posterior_nll != 0.0
+
+    expected_wake_loss = (
+        wake_weights.decoder_nll * metrics.wake_decoder_nll
+        + wake_weights.categorical_prior_nll
+        * metrics.wake_categorical_prior_nll
+        + wake_weights.codebook_nll * metrics.wake_codebook_nll
+        + wake_weights.shared_latent_prior_nll
+        * metrics.wake_shared_latent_prior_nll
+    )
+    expected_sleep_loss = (
+        sleep_weights.categorical_posterior_nll
+        * metrics.sleep_categorical_posterior_nll
+        + sleep_weights.conditional_gaussian_posterior_nll
+        * metrics.sleep_conditional_gaussian_posterior_nll
+        + sleep_weights.shared_gaussian_posterior_nll
+        * metrics.sleep_shared_gaussian_posterior_nll
+        + sleep_weights.moment_matching
+        * (
+            metrics.sleep_moment_matching_mean_mse
+            + sleep_weights.moment_matching_variance_weight
+            * metrics.sleep_moment_matching_variance_mse
+        )
+    )
+    expected_generative_objective = (
+        expected_wake_loss
+        + generative_weights.categorical_prior_uniform_kl
+        * metrics.generative_categorical_prior_uniform_kl
+        + generative_weights.codebook_standard_normal_kl
+        * metrics.generative_codebook_standard_normal_kl
+    )
+    expected_recognition_objective = (
+        expected_sleep_loss
+        - recognition_weights.mutual_information_reward
+        * metrics.mutual_information
+        + recognition_weights.categorical_prior_kl
+        * metrics.recognition_categorical_prior_kl
+        + recognition_weights.conditional_codebook_kl
+        * metrics.recognition_conditional_codebook_kl
+        + recognition_weights.commitment_mse
+        * metrics.recognition_soft_commitment_mse_per_dimension
+        + recognition_weights.standard_normal_kl
+        * metrics.recognition_standard_normal_kl
+    )
+
+    assert metrics.wake_loss == pytest.approx(expected_wake_loss, rel=1e-6)
+    assert metrics.sleep_loss == pytest.approx(expected_sleep_loss, rel=1e-6)
+    assert metrics.generative_objective == pytest.approx(
+        expected_generative_objective,
+        rel=1e-6,
+    )
+    assert metrics.recognition_objective == pytest.approx(
+        expected_recognition_objective,
+        rel=1e-6,
+    )
+
