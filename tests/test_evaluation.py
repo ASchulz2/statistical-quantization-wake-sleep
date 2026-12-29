@@ -158,13 +158,13 @@ def test_spatial_validation_metrics_preserve_position_resolved_statistics(
             2,
             49,
             49,
-            2,
+            128,
         ).to(dtype=torch.float64)
         variances_by_position = posterior_variances.reshape(
             2,
             49,
             49,
-            2,
+            128,
         ).to(dtype=torch.float64)
         component_mass = probabilities_by_position.sum(dim=0).unsqueeze(-1)
         expected_component_means = (
