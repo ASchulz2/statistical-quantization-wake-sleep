@@ -13,7 +13,7 @@ If you are new to the repository, begin with the probabilistic model below, then
 - [Independent spatial-grid and codebook sizes](#independent-spatial-grid-and-codebook-sizes)
 - [Wake–Sleep learning](#wakesleep-learning)
 - [Implementation](#implementation)
-- [Initialization strategies](#initialization-strategies)
+- [Reconstruction warm-up](#reconstruction-warm-up)
 - [MNIST experiment](#mnist-experiment)
 - [Reference experiment: stratified Sleep on MNIST](#reference-experiment-stratified-sleep-on-mnist)
 - [Installation](#installation)
@@ -42,7 +42,7 @@ If you are new to the repository, begin with the probabilistic model below, then
 - **Sleep diagnostics:** EMA comparisons between generated codebook moments and recognition-recovered moments.
 - **Optional regularization:** mutual-information regularization of categorical assignments.
 - **Datasets:** MNIST and Fashion-MNIST use dynamic/fixed Bernoulli binarization; CIFAR-10 retains native 8-bit RGB values without binarization.
-- **Experiment support:** initialization strategies, checkpoint selection, resumable training, metrics, CSV diagnostics, and plots.
+- **Experiment support:** reconstruction warm-up, checkpoint selection, resumable training, metrics, CSV diagnostics, and plots.
 
 
 ## Probabilistic model
@@ -121,7 +121,7 @@ expected by the likelihood and training objectives. The statistical
 codebook and Wake–Sleep objectives are unchanged. The convolutional decoder
 requires a single-channel $28\times28$ observation, which is shared by MNIST
 and Fashion-MNIST. Its per-pixel output bias also preserves the existing
-pixel-frequency initialization strategies.
+pixel-frequency output-bias initialization strategies.
 
 ### Recognition model
 
@@ -498,22 +498,54 @@ The reference batch size is the configured training batch size. The sufficient s
 
 The online update replaces gradient optimization only for the Gaussian codebook means and variances. The decoder and learnable categorical prior remain in the generative optimizer, and the recognition model is still trained in the Sleep phase.
 
-## Initialization strategies
+## Reconstruction warm-up
 
-The experiment runner supports several initialization modes:
+Every experiment starts from the model layers' standard parameter initialization. The former Stage 1/2/3 initialization modes and external checkpoint hand-offs have been removed.
 
-| Mode | Purpose |
-|---|---|
-| **random** | Standard parameter initialization |
-| **stage1** | Initializes the decoder output from empirical pixel means and initializes selected recognition heads |
-| **pixel-bias** | Initializes the Bernoulli decoder output bias from empirical pixel means |
-| **recognition-only** | Initializes recognition heads while leaving the generative model unchanged |
-| **posterior-codebook** | Initializes codebook means and variances from aggregated recognition-posterior moments |
-| **stage2-checkpoint** | Loads a Stage 2 checkpoint to initialize a Stage 3 experiment |
+By default, the runner performs five reconstruction warm-up epochs on real training observations before ordinary Wake--Sleep training. For each observation and spatial position, it forms the posterior-mean latent representation
 
-Posterior-codebook initialization uses responsibility-weighted first and second moments. A shrinkage parameter stabilizes components with low effective mass by moving their moments toward global reference moments.
+```math
+\bar z_\ell(x)
+=
+\sum_{k=1}^{M}
+q_\phi(k_\ell=k\mid x),
+m_{\phi,\ell k}(x),
+\qquad
+\bar z(x)=(\bar z_1(x),\ldots,\bar z_L(x)).
+```
 
-The posterior-codebook and stage2-checkpoint modes require a learnable categorical prior and a mutual-information weight of $\beta=0.5$. These are experimental configurations, not claims that one initialization is universally preferable. The Wake estimator and codebook update strategy can be selected independently of initialization.
+The decoder reconstructs the original observation from this expected latent representation. The warm-up objective is
+
+```math
+\mathcal L_{\mathrm{warm}}
+=
+\lambda_{\mathrm{rec}}\,
+\mathbb E_x[-\log p_\theta(x\mid\bar z(x))]
++
+\lambda_{\mathrm{KL}}\,
+\mathbb E_x\mathbb E_{q_\phi(k\mid x)}
+\left[
+D_{\mathrm{KL}}\!
+\left(q_\phi(z\mid x,k)\,\Vert\,p_\eta(z\mid k)\right)
+\right]
++
+\lambda_{\mathrm{commit}}\,
+\mathcal L_{\mathrm{commit}}
+-
+\beta_{\mathrm{warm}} I_q(X;K).
+```
+
+Only the recognition network and observation decoder are optimized during this phase. The statistical Gaussian codebook and categorical prior are held fixed. The warm-up objective is then replaced by the configured Wake--Sleep objectives; the regularizers configured for ordinary recognition training remain active during that phase.
+
+| Warm-up option | Default | Description |
+|---|---:|---|
+| `--warmup-epochs` | 5 | Number of reconstruction warm-up epochs; zero disables warm-up |
+| `--warmup-reconstruction-weight` | 1.0 | Weight of real-data reconstruction NLL |
+| `--warmup-conditional-codebook-kl-weight` | 0.05 | Weight of conditional Gaussian codebook KL |
+| `--warmup-commitment-mse-weight` | 0.05 | Weight of soft commitment MSE |
+| `--warmup-mutual-information-weight` | Main MI weight | MI reward weight used during warm-up |
+
+Warm-up and Wake--Sleep phases have separate checkpoint and history files under the experiment directory. The warm-up checkpoint includes model and optimizer state, random-number-generator state, and the training DataLoader generator state. Exact epoch-boundary resumption currently requires `--num-workers 0`. Use `--resume` to continue an interrupted warm-up or the subsequent Wake--Sleep training without repeating completed warm-up epochs.
 
 ## MNIST experiment
 
@@ -689,17 +721,19 @@ The main options are:
 | --download / --no-download | Enabled | Allow or prevent downloading the selected dataset |
 | --categorical-prior | learned (MNIST/Fashion-MNIST); pixelcnn (CIFAR10) | learned or uniform factorized prior, or pixelcnn for spatial maps |
 | --mutual-information-weight | 0.0 | Weight beta of the mutual-information term |
-| --initialization | random | Initialization strategy |
+| --warmup-epochs | 5 | Real-data reconstruction warm-up epochs before Wake--Sleep; zero disables it |
+| --warmup-reconstruction-weight | 1.0 | Reconstruction weight during warm-up |
+| --warmup-conditional-codebook-kl-weight | 0.05 | Conditional Gaussian KL weight during warm-up |
+| --warmup-commitment-mse-weight | 0.05 | Soft commitment MSE weight during warm-up |
+| --warmup-mutual-information-weight | Main MI weight | Warm-up MI reward coefficient |
 | --recognition-architecture | mlp | Recognition encoder architecture: mlp or conv; CIFAR10 defaults to conv |
 | --decoder-architecture | mlp | Decoder architecture: mlp or conv; CIFAR10 defaults to conv |
 | --codebook-structure | global (MNIST/Fashion-MNIST); spatial (CIFAR10) | global or spatial latent grid; CIFAR10 uses 8x8/64 components, MNIST/Fashion-MNIST uses 7x7/49 |
 | --prior-hidden-channels | 32 | Hidden channel count of the PixelCNN prior |
 | --num-components | 32 (MNIST/Fashion-MNIST); 64 (CIFAR10) | Number of categorical codebook components |
+| --latent-dim | 2 for global models; derived for spatial models | Dimension of each Gaussian codebook representation; for spatial models it must equal the recognition bottleneck and decoder input channels |
 | --num-mixtures | 5 | Number of per-pixel logistic mixture components for CIFAR10 |
 | --prior-layers | 5 | Number of masked residual convolution layers in the PixelCNN prior |
-| --codebook-warmup-checkpoint | Configured path | Recognition warm-up checkpoint for posterior-codebook initialization |
-| --codebook-shrinkage-strength | 10.0 | Shrinkage pseudo-count for posterior moments |
-| --stage2-checkpoint | Configured path | Stage 2 checkpoint used for Stage 3 initialization |
 | --wake-codebook-estimator | sampled | sampled, posterior, analytic (backward-compatible alias), or disabled; independent of initialization and codebook update strategy
 | --codebook-update | gradient | gradient descent or posterior-weighted online moments |
 | --online-moments-decay | 0.99 | EMA decay per reference batch |
@@ -878,29 +912,13 @@ defaults. The selected architectures are stored in checkpoint metadata and
 reconstructed by the checkpoint-generation script; legacy checkpoints without
 architecture metadata default to MLP implementations.
 
-### Example: recognition-only initialization
+### Example: reconstruction warm-up with spatial convolutional models
 
 ```powershell
-ws-train --initialization recognition-only --epochs 20
+ws-train --dataset CIFAR10 --batch-size 32 --warmup-epochs 5 --warmup-conditional-codebook-kl-weight 0.05 --warmup-commitment-mse-weight 0.05 --latent-dim 128 --epochs 50
 ```
 
-### Example: posterior-moment codebook initialization
-
-```powershell
-ws-train --initialization posterior-codebook --mutual-information-weight 0.5 --codebook-warmup-checkpoint "checkpoints/mnist_ws_seed42_mi_0p5_init_recognition_only/best_mutual_information.pt" --codebook-shrinkage-strength 10 --epochs 20
-```
-
-### Example: Stage 3 with sampled Wake codebook estimation
-
-```powershell
-ws-train --initialization stage2-checkpoint --mutual-information-weight 0.5 --wake-codebook-estimator sampled --stage2-checkpoint "checkpoints/mnist_ws_seed42_mi_0p5_init_posterior_codebook/best_mutual_information.pt" --epochs 20
-```
-
-### Example: Stage 3 with analytic Wake codebook estimation
-
-```powershell
-ws-train --initialization stage2-checkpoint --mutual-information-weight 0.5 --wake-codebook-estimator analytic --stage2-checkpoint "checkpoints/mnist_ws_seed42_mi_0p5_init_posterior_codebook/best_mutual_information.pt" --epochs 20
-```
+For spatial convolutional models, `--latent-dim` defaults to the final recognition channel width. The first decoder channel width must match it. For example, recognition channels `32 64 128` and decoder channels `128 64 32` define a 128-dimensional codebook representation.
 
 The configuration validates incompatible combinations before training starts.
 
@@ -920,7 +938,7 @@ The CIFAR-10 pipeline retains the official 32×32 RGB images and their original 
 | Decoder architecture | Convolutional |
 | Categorical prior | PixelCNN |
 
-The loader maps the original 8-bit RGB values to $[-1,1]$ while preserving all 256 quantization levels. It uses no binarization, random dequantization, or data augmentation. The official training split is divided reproducibly into disjoint training and validation subsets; the official test split remains separate. Per-pixel channel means are computed from the training subset in $[0,1]$ for decoder initialization.
+The loader maps the original 8-bit RGB values to $[-1,1]$ while preserving all 256 quantization levels. It uses no binarization or random dequantization. The official training split is divided reproducibly into disjoint training and validation subsets; the official test split remains separate.
 
 Run from the repository root:
 
@@ -928,7 +946,7 @@ Run from the repository root:
 ws-train --dataset CIFAR10 --epochs 100 --batch-size 64 --checkpoint-root .\runs\cifar10_rgb_seed42
 ```
 
-CIFAR-10 automatically selects the 64-component spatial codebook, convolutional encoder and decoder, discretized-logistic observation model, and PixelCNN prior. These choices can be adjusted where supported; for example, `--categorical-prior learned` selects the factorized learnable prior, and `--num-mixtures 7` changes the number of logistic mixture components. Posterior-codebook and Stage-2 warm-starts require matching CIFAR-10 checkpoints; supply their paths with `--codebook-warmup-checkpoint` or `--stage2-checkpoint`. MNIST checkpoints are rejected when their dataset or model metadata does not match.
+CIFAR-10 automatically selects the 64-component spatial codebook, convolutional encoder and decoder, discretized-logistic observation model, and PixelCNN prior. The latent dimension defaults to the recognition bottleneck channel count (128 for the default channel schedule) and must match the decoder input channels. These choices can be adjusted where supported; for example, `--categorical-prior learned` selects the factorized learnable prior, `--num-mixtures 7` changes the number of logistic mixture components, and `--latent-dim 96` requires matching recognition and decoder bottleneck widths.
 
 Training checkpoints, history, and RGB diagnostic figures are saved automatically. The RGB artifact set includes validation inputs with posterior-sampled reconstructions, images sampled from the complete prior, PixelCNN-sampled 8×8 component maps paired with generated RGB observations, and 8×8 position-resolved categorical and recognition diagnostics from the training history. RGB display values are converted from the model's $[-1,1]$ range to the image display range; generated observations retain the 256-level quantization.
 
@@ -1245,7 +1263,6 @@ statistical-quantization-wake-sleep/
 │   │   └── sleep_diagnostics.py # Generator-to-recognition moment diagnostics
 │   ├── checkpointing.py      # Checkpoint serialization and restoration
 │   ├── config.py             # Training configuration
-│   ├── initialization.py     # Initialization and warm-start procedures
 │   └── reproducibility.py    # Random seed setup
 ├── tests/                    # Automated tests
 ├── scripts/                  # Interactive checkpoint generation utilities
@@ -1263,7 +1280,7 @@ The experiment package is split into focused modules:
 |---|---|
 | config.py | Validated experiment settings and options |
 | paths.py | Paths for checkpoints, history, plots, and diagnostics |
-| factory.py | Construction of data loaders, model, trainer, and initialization |
+| factory.py | Construction of data loaders, model, trainer, and experiment metadata |
 | state.py | Validation history and best-checkpoint tracking |
 | runner.py | Training, validation, checkpointing, and resumption |
 | reporting.py | Metric reporting and history serialization |
@@ -1289,7 +1306,7 @@ Run Ruff over the source, tests, and compatibility entrypoint:
 ruff check src tests scripts train.py
 ```
 
-The tests cover probability distributions and sampling, model interfaces, Wake and Sleep objectives, gradient ownership, training behavior, initialization, checkpoint restoration and selection by validation Wake loss, mutual information, soft commitment, and reconstruction NLL, evaluation metrics, artifact generation, and command-line behavior.
+The tests cover probability distributions and sampling, model interfaces, Wake and Sleep objectives, gradient ownership, warm-up behavior and resumption, checkpoint restoration and selection by validation Wake loss, mutual information, soft commitment, and reconstruction NLL, evaluation metrics, artifact generation, and command-line behavior.
 
 ## Research scope
 
