@@ -6,15 +6,16 @@ import math
 
 import torch
 from torch import nn
-from torch.nn import functional as F
 
 from .discretized_logistic import DiscretizedLogisticMixture
 from .image_geometry import (
     ImageShape,
     resolve_image_shape,
     resolve_spatial_grid_shape,
+    spatial_downsampling_stages,
     spatial_grid_shape,
 )
+from .multiscale import SpatialPyramidDecoder, default_multiscale_channels
 from .networks import (
     ACTIVATION_NAMES,
     BIAS_INIT_NAMES,
@@ -56,6 +57,9 @@ class DiscretizedLogisticMixtureDecoder(nn.Module):
         conv_layers: int = 1,
         spatial_grid_size: int | None = None,
         conv_channels: tuple[int, ...] | None = None,
+        convs_per_scale: int = 1,
+        conv_kernel_size: int = 3,
+        upsampling_mode: str = "nearest",
     ) -> None:
         super().__init__()
 
@@ -77,21 +81,6 @@ class DiscretizedLogisticMixtureDecoder(nn.Module):
             or conv_layers <= 0
         ):
             raise ValueError("conv_layers must be a positive integer.")
-        if conv_channels is None:
-            resolved_conv_channels = (64,) + (32,) * conv_layers
-        else:
-            if not isinstance(conv_channels, (tuple, list)):
-                raise TypeError("conv_channels must be a sequence of positive integers.")
-            resolved_conv_channels = tuple(conv_channels)
-        if len(resolved_conv_channels) != conv_layers + 1:
-            raise ValueError(
-                "conv_channels must contain the projection width plus one width per decoder block."
-            )
-        if any(
-            isinstance(width, bool) or not isinstance(width, int) or width <= 0
-            for width in resolved_conv_channels
-        ):
-            raise ValueError("conv_channels must contain only positive integers.")
         if codebook_structure not in {"global", "spatial"}:
             raise ValueError("codebook_structure must be 'global' or 'spatial'.")
         if codebook_structure != "spatial" and spatial_grid_size is not None:
@@ -123,6 +112,55 @@ class DiscretizedLogisticMixtureDecoder(nn.Module):
             if codebook_structure == "spatial"
             else decoder_grid_shape
         )
+
+        if (
+            isinstance(convs_per_scale, bool)
+            or not isinstance(convs_per_scale, int)
+            or convs_per_scale <= 0
+        ):
+            raise ValueError("convs_per_scale must be a positive integer.")
+        if (
+            isinstance(conv_kernel_size, bool)
+            or not isinstance(conv_kernel_size, int)
+            or conv_kernel_size <= 0
+            or conv_kernel_size % 2 == 0
+        ):
+            raise ValueError("conv_kernel_size must be a positive odd integer.")
+        if upsampling_mode not in {"nearest", "bilinear"}:
+            raise ValueError("upsampling_mode must be 'nearest' or 'bilinear'.")
+
+        if codebook_structure == "spatial":
+            downsampling_stages = spatial_downsampling_stages(
+                resolved_image_shape,
+                grid_shape,
+            )
+            expected_channels = downsampling_stages + 1
+            default_channels = tuple(
+                reversed(default_multiscale_channels(expected_channels))
+            )
+        else:
+            downsampling_stages = None
+            expected_channels = conv_layers + 1
+            default_channels = (64,) + (32,) * conv_layers
+
+        if conv_channels is None:
+            resolved_conv_channels = default_channels
+        else:
+            if not isinstance(conv_channels, (tuple, list)):
+                raise TypeError("conv_channels must be a sequence of positive integers.")
+            resolved_conv_channels = tuple(conv_channels)
+        if len(resolved_conv_channels) != expected_channels:
+            raise ValueError(
+                "conv_channels must contain one width per spatial scale for a "
+                "spatial decoder, or the projection width plus one width per "
+                "decoder block for a global decoder."
+            )
+        if any(
+            isinstance(width, bool) or not isinstance(width, int) or width <= 0
+            for width in resolved_conv_channels
+        ):
+            raise ValueError("conv_channels must contain only positive integers.")
+
         self.architecture = "conv"
         self.latent_dim = latent_dim
         self.observation_dim = observation_dim
@@ -137,10 +175,43 @@ class DiscretizedLogisticMixtureDecoder(nn.Module):
         self.num_parameter_channels = 10 * num_mixtures
         self.conv_layers = conv_layers
         self.conv_channels = resolved_conv_channels
+        self.convs_per_scale = convs_per_scale
+        self.conv_kernel_size = conv_kernel_size
+        self.upsampling_mode = upsampling_mode
+        self.num_spatial_upsampling_stages = downsampling_stages
         self.codebook_structure = codebook_structure
 
         projection_channels = resolved_conv_channels[0]
-        if codebook_structure == "global":
+        if codebook_structure == "spatial":
+            self.spatial_pyramid = SpatialPyramidDecoder(
+                latent_dim,
+                resolved_image_shape,
+                grid_shape,
+                resolved_conv_channels,
+                convs_per_scale=convs_per_scale,
+                kernel_size=conv_kernel_size,
+                upsampling_mode=upsampling_mode,
+                activation=activation,
+                weight_init=weight_init,
+                bias_init=bias_init,
+                bias_value=bias_value,
+                negative_slope=negative_slope,
+            )
+            output_layer = nn.Conv2d(
+                resolved_conv_channels[-1],
+                self.num_parameter_channels,
+                kernel_size=conv_kernel_size,
+                padding=conv_kernel_size // 2,
+                bias=False,
+            )
+            initialize_conv2d_layer(
+                output_layer,
+                activation="identity",
+                weight_init=output_weight_init,
+                bias_init="zeros",
+            )
+            self.network = nn.Sequential(output_layer)
+        else:
             self.projection = nn.Linear(
                 latent_dim,
                 projection_channels * grid_shape[0] * grid_shape[1],
@@ -157,89 +228,70 @@ class DiscretizedLogisticMixtureDecoder(nn.Module):
                 activation,
                 negative_slope=negative_slope,
             )
-        else:
-            self.spatial_projection = nn.Conv2d(
-                latent_dim,
-                projection_channels,
-                kernel_size=3,
-                stride=1,
-                padding=1,
-            )
-            initialize_linear_layer(
-                self.spatial_projection,
-                activation=activation,
-                weight_init=weight_init,
-                bias_init=bias_init,
-                bias_value=bias_value,
-                negative_slope=negative_slope,
-            )
-            self.spatial_projection_activation = create_activation(
-                activation,
-                negative_slope=negative_slope,
-            )
 
-        layers: list[nn.Module] = []
-        in_channels = projection_channels
-        for index, out_channels in enumerate(resolved_conv_channels[1:]):
-            if index == 0:
-                convolution = nn.ConvTranspose2d(
-                    in_channels,
-                    out_channels,
-                    kernel_size=4,
-                    stride=2,
-                    padding=1,
-                )
-                initialize_conv_transpose2d_layer(
-                    convolution,
-                    activation=activation,
-                    weight_init=weight_init,
-                    bias_init=bias_init,
-                    bias_value=bias_value,
-                    negative_slope=negative_slope,
-                )
-            else:
-                convolution = nn.Conv2d(
-                    in_channels,
-                    out_channels,
-                    kernel_size=3,
-                    stride=1,
-                    padding=1,
-                )
-                initialize_conv2d_layer(
-                    convolution,
-                    activation=activation,
-                    weight_init=weight_init,
-                    bias_init=bias_init,
-                    bias_value=bias_value,
-                    negative_slope=negative_slope,
-                )
-            layers.extend(
-                (
-                    convolution,
-                    create_activation(
-                        activation,
+            layers: list[nn.Module] = []
+            in_channels = projection_channels
+            for index, out_channels in enumerate(resolved_conv_channels[1:]):
+                if index == 0:
+                    convolution = nn.ConvTranspose2d(
+                        in_channels,
+                        out_channels,
+                        kernel_size=4,
+                        stride=2,
+                        padding=1,
+                    )
+                    initialize_conv_transpose2d_layer(
+                        convolution,
+                        activation=activation,
+                        weight_init=weight_init,
+                        bias_init=bias_init,
+                        bias_value=bias_value,
                         negative_slope=negative_slope,
-                    ),
+                    )
+                else:
+                    convolution = nn.Conv2d(
+                        in_channels,
+                        out_channels,
+                        kernel_size=3,
+                        stride=1,
+                        padding=1,
+                    )
+                    initialize_conv2d_layer(
+                        convolution,
+                        activation=activation,
+                        weight_init=weight_init,
+                        bias_init=bias_init,
+                        bias_value=bias_value,
+                        negative_slope=negative_slope,
+                    )
+                layers.extend(
+                    (
+                        convolution,
+                        create_activation(
+                            activation,
+                            negative_slope=negative_slope,
+                        ),
+                    )
                 )
-            )
-            in_channels = out_channels
+                in_channels = out_channels
 
-        output_layer = nn.ConvTranspose2d(
-            in_channels,
-            self.num_parameter_channels,
-            kernel_size=4,
-            stride=2,
-            padding=1,
-            bias=False,
-        )
-        initialize_conv_transpose2d_layer(
-            output_layer,
-            activation="identity",
-            weight_init=output_weight_init,
-            bias_init="zeros",
-        )
-        layers.append(output_layer)
-        self.network = nn.Sequential(*layers)
+            output_layer = nn.ConvTranspose2d(
+                in_channels,
+                self.num_parameter_channels,
+                kernel_size=4,
+                stride=2,
+                padding=1,
+                bias=False,
+            )
+            initialize_conv_transpose2d_layer(
+                output_layer,
+                activation="identity",
+                weight_init=output_weight_init,
+                bias_init="zeros",
+            )
+            layers.append(output_layer)
+            self.network = nn.Sequential(*layers)
+
         self.spatial_output_bias = nn.Parameter(
             torch.zeros(1, self.num_parameter_channels, *resolved_image_shape[1:])
         )
@@ -284,16 +336,7 @@ class DiscretizedLogisticMixtureDecoder(nn.Module):
                 *self.grid_shape,
                 self.latent_dim,
             ).permute(0, 3, 1, 2)
-            features = self.spatial_projection_activation(
-                self.spatial_projection(features)
-            )
-            if tuple(features.shape[-2:]) != self.decoder_grid_shape:
-                features = F.interpolate(
-                    features,
-                    size=self.decoder_grid_shape,
-                    mode="bilinear",
-                    align_corners=False,
-                )
+            features = self.spatial_pyramid(features)
         else:
             if z.ndim != 2:
                 raise ValueError(
@@ -395,9 +438,9 @@ class DiscretizedLogisticMixtureDecoder(nn.Module):
             raise ValueError("pixel_means must lie in the interval [0, 1].")
 
         output_layer = self.network[-1]
-        if not isinstance(output_layer, nn.ConvTranspose2d):
+        if not isinstance(output_layer, (nn.Conv2d, nn.ConvTranspose2d)):
             raise RuntimeError(
-                "The convolutional decoder output layer must be transposed convolution."
+                "The convolutional decoder output layer must be a convolution."
             )
 
         output_layer.weight.normal_(mean=0.0, std=output_weight_std)

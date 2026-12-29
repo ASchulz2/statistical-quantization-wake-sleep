@@ -557,6 +557,14 @@ def test_load_generation_model_reconstructs_independent_rgb_grid_geometry(
         observation_model="discretized_logistic",
         decoder_num_mixtures=2,
         spatial_grid_size=5,
+        recognition_conv_channels=(16, 24, 32, 40),
+        decoder_conv_channels=(40, 32, 24, 16),
+        recognition_convs_per_scale=2,
+        recognition_conv_kernel_size=5,
+        recognition_downsampling_mode="max_pool",
+        decoder_convs_per_scale=2,
+        decoder_conv_kernel_size=5,
+        decoder_upsampling_mode="bilinear",
     )
     checkpoint_path = tmp_path / "independent_grid_model.pt"
     experiment_config = {
@@ -575,6 +583,17 @@ def test_load_generation_model_reconstructs_independent_rgb_grid_geometry(
         "prior_layers": 1,
         "observation_model": "discretized_logistic",
         "decoder_num_mixtures": 2,
+        "recognition_conv_channels": [16, 24, 32, 40],
+        "decoder_conv_channels": [40, 32, 24, 16],
+        "recognition_convs_per_scale": 2,
+        "recognition_conv_kernel_size": 5,
+        "recognition_downsampling_mode": "max_pool",
+        "decoder_convs_per_scale": 2,
+        "decoder_conv_kernel_size": 5,
+        "decoder_upsampling_mode": "bilinear",
+        "spatial_downsampling_stages": 3,
+        "spatial_pyramid_shapes": [[32, 32], [16, 16], [8, 8], [5, 5]],
+        "convolutional_block_type": "plain_non_residual_multiscale",
     }
     torch.save(
         {
@@ -600,6 +619,22 @@ def test_load_generation_model_reconstructs_independent_rgb_grid_geometry(
     assert loaded.num_components == 7
     assert loaded.num_latent_positions == 25
     assert loaded.spatial_grid_shape == (5, 5)
+    assert settings.recognition_conv_channels == (16, 24, 32, 40)
+    assert settings.decoder_conv_channels == (40, 32, 24, 16)
+    assert settings.recognition_convs_per_scale == 2
+    assert settings.recognition_conv_kernel_size == 5
+    assert settings.recognition_downsampling_mode == "max_pool"
+    assert settings.decoder_convs_per_scale == 2
+    assert settings.decoder_conv_kernel_size == 5
+    assert settings.decoder_upsampling_mode == "bilinear"
+    assert loaded.recognition.encoder.scale_shapes == (
+        (32, 32), (16, 16), (8, 8), (5, 5)
+    )
+    assert loaded.generative.decoder.spatial_pyramid.scale_shapes == (
+        (32, 32), (16, 16), (8, 8), (5, 5)
+    )
+    for name, value in original.state_dict().items():
+        torch.testing.assert_close(loaded.state_dict()[name], value)
     assert components.shape == (2, 25)
     assert latents.shape == (2, 25, 2)
     assert observations.shape == (2, 3072)

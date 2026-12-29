@@ -12,8 +12,10 @@ from .image_geometry import (
     ImageShape,
     resolve_image_shape,
     resolve_spatial_grid_shape,
+    spatial_downsampling_stages,
     spatial_grid_shape,
 )
+from .multiscale import SpatialPyramidEncoder, default_multiscale_channels
 from .networks import (
     ARCHITECTURE_NAMES,
     ActivationName,
@@ -74,6 +76,9 @@ class RecognitionModel(nn.Module):
         conv_layers: int = 2,
         spatial_grid_size: int | None = None,
         conv_channels: tuple[int, ...] | None = None,
+        convs_per_scale: int = 1,
+        conv_kernel_size: int = 3,
+        downsampling_mode: str = "strided_conv",
     ) -> None:
         super().__init__()
 
@@ -101,33 +106,23 @@ class RecognitionModel(nn.Module):
             or conv_layers <= 0
         ):
             raise ValueError("conv_layers must be a positive integer.")
-        if architecture == "conv" and conv_layers < 2:
-            raise ValueError(
-                "A convolutional recognition encoder requires at least two layers."
-            )
-        if conv_channels is None:
-            resolved_conv_channels = (
-                (32, 64) + (64,) * (conv_layers - 2)
-                if conv_layers >= 2
-                else (32,) * conv_layers
-            )
-        else:
-            if not isinstance(conv_channels, (tuple, list)):
-                raise TypeError("conv_channels must be a sequence of positive integers.")
-            resolved_conv_channels = tuple(conv_channels)
-        if len(resolved_conv_channels) != conv_layers:
-            raise ValueError(
-                "conv_channels must contain exactly one width per recognition convolution."
-            )
-        if any(
-            isinstance(width, bool) or not isinstance(width, int) or width <= 0
-            for width in resolved_conv_channels
+        if (
+            isinstance(convs_per_scale, bool)
+            or not isinstance(convs_per_scale, int)
+            or convs_per_scale <= 0
         ):
-            raise ValueError("conv_channels must contain only positive integers.")
-        if variance_floor <= 0:
-            raise ValueError("variance_floor must be positive.")
-        if initial_variance <= variance_floor:
-            raise ValueError("initial_variance must exceed variance_floor.")
+            raise ValueError("convs_per_scale must be a positive integer.")
+        if (
+            isinstance(conv_kernel_size, bool)
+            or not isinstance(conv_kernel_size, int)
+            or conv_kernel_size <= 0
+            or conv_kernel_size % 2 == 0
+        ):
+            raise ValueError("conv_kernel_size must be a positive odd integer.")
+        if downsampling_mode not in {"strided_conv", "max_pool"}:
+            raise ValueError(
+                "downsampling_mode must be 'strided_conv' or 'max_pool'."
+            )
 
         resolved_image_shape = (
             resolve_image_shape(image_shape, observation_dim)
@@ -144,6 +139,52 @@ class RecognitionModel(nn.Module):
             )
         )
 
+        if codebook_structure == "spatial":
+            if architecture != "conv" or resolved_image_shape is None:
+                raise ValueError(
+                    "A spatial codebook requires the convolutional encoder."
+                )
+            downsampling_stages = spatial_downsampling_stages(
+                resolved_image_shape,
+                grid_shape,
+            )
+            expected_channels = downsampling_stages + 1
+            default_channels = default_multiscale_channels(expected_channels)
+        else:
+            downsampling_stages = None
+            if architecture == "conv" and conv_layers < 2:
+                raise ValueError(
+                    "A global convolutional recognition encoder requires "
+                    "at least two convolutional layers."
+                )
+            expected_channels = conv_layers
+            default_channels = (
+                (32, 64) + (64,) * (conv_layers - 2)
+                if conv_layers >= 2
+                else (32,) * conv_layers
+            )
+
+        if conv_channels is None:
+            resolved_conv_channels = default_channels
+        else:
+            if not isinstance(conv_channels, (tuple, list)):
+                raise TypeError("conv_channels must be a sequence of positive integers.")
+            resolved_conv_channels = tuple(conv_channels)
+        if len(resolved_conv_channels) != expected_channels:
+            raise ValueError(
+                "conv_channels must contain one width per convolution for a "
+                "global encoder, or one width per spatial scale for a spatial encoder."
+            )
+        if any(
+            isinstance(width, bool) or not isinstance(width, int) or width <= 0
+            for width in resolved_conv_channels
+        ):
+            raise ValueError("conv_channels must contain only positive integers.")
+        if variance_floor <= 0:
+            raise ValueError("variance_floor must be positive.")
+        if initial_variance <= variance_floor:
+            raise ValueError("initial_variance must exceed variance_floor.")
+
         self.observation_dim = observation_dim
         self.architecture = architecture
         self.codebook_structure = codebook_structure
@@ -159,6 +200,10 @@ class RecognitionModel(nn.Module):
         self.latent_dim = latent_dim
         self.conv_layers = conv_layers
         self.conv_channels = resolved_conv_channels
+        self.convs_per_scale = convs_per_scale
+        self.conv_kernel_size = conv_kernel_size
+        self.downsampling_mode = downsampling_mode
+        self.num_spatial_downsampling_stages = downsampling_stages
         self.variance_floor = float(variance_floor)
 
         # Shared observation encoder. The MLP path preserves the original
@@ -193,48 +238,62 @@ class RecognitionModel(nn.Module):
 
             self.encoder = nn.Sequential(*layers)
         elif architecture == "conv":
-            layers: list[nn.Module] = []
-            for index, out_channels in enumerate(resolved_conv_channels):
-                in_channels = (
-                    resolved_image_shape[0]
-                    if index == 0
-                    else resolved_conv_channels[index - 1]
-                )
-                if index < 2:
-                    convolution = nn.Conv2d(
-                        in_channels,
-                        out_channels,
-                        kernel_size=4,
-                        stride=2,
-                        padding=1,
-                    )
-                else:
-                    convolution = nn.Conv2d(
-                        in_channels,
-                        out_channels,
-                        kernel_size=3,
-                        stride=1,
-                        padding=1,
-                    )
-                initialize_conv2d_layer(
-                    convolution,
+            if codebook_structure == "spatial":
+                self.encoder = SpatialPyramidEncoder(
+                    resolved_image_shape,
+                    grid_shape,
+                    resolved_conv_channels,
+                    convs_per_scale=convs_per_scale,
+                    kernel_size=conv_kernel_size,
+                    downsampling_mode=downsampling_mode,
                     activation=activation,
                     weight_init=weight_init,
                     bias_init=bias_init,
                     bias_value=bias_value,
                     negative_slope=negative_slope,
                 )
-                layers.extend(
-                    (
-                        convolution,
-                        create_activation(
-                            activation,
-                            negative_slope=negative_slope,
-                        ),
+            else:
+                layers: list[nn.Module] = []
+                for index, out_channels in enumerate(resolved_conv_channels):
+                    in_channels = (
+                        resolved_image_shape[0]
+                        if index == 0
+                        else resolved_conv_channels[index - 1]
                     )
-                )
+                    if index < 2:
+                        convolution = nn.Conv2d(
+                            in_channels,
+                            out_channels,
+                            kernel_size=4,
+                            stride=2,
+                            padding=1,
+                        )
+                    else:
+                        convolution = nn.Conv2d(
+                            in_channels,
+                            out_channels,
+                            kernel_size=3,
+                            stride=1,
+                            padding=1,
+                        )
+                    initialize_conv2d_layer(
+                        convolution,
+                        activation=activation,
+                        weight_init=weight_init,
+                        bias_init=bias_init,
+                        bias_value=bias_value,
+                        negative_slope=negative_slope,
+                    )
+                    layers.extend(
+                        (
+                            convolution,
+                            create_activation(
+                                activation,
+                                negative_slope=negative_slope,
+                            ),
+                        )
+                    )
 
-            if codebook_structure == "global":
                 layers.append(nn.Flatten(start_dim=1))
                 dimensions = (
                     resolved_conv_channels[-1] * grid_shape[0] * grid_shape[1],
@@ -262,7 +321,8 @@ class RecognitionModel(nn.Module):
                         )
                     )
 
-            self.encoder = nn.Sequential(*layers)
+                self.encoder = nn.Sequential(*layers)
+
 
         feature_dim = self.feature_dim
 
@@ -359,11 +419,10 @@ class RecognitionModel(nn.Module):
             features = self.encoder(images)
             if self.codebook_structure == "spatial":
                 if tuple(features.shape[-2:]) != self.spatial_shape:
-                    features = F.interpolate(
-                        features,
-                        size=self.spatial_shape,
-                        mode="bilinear",
-                        align_corners=False,
+                    raise RuntimeError(
+                        "Recognition features must terminate exactly at the "
+                        f"spatial latent grid {self.spatial_shape}; received "
+                        f"{tuple(features.shape[-2:])}."
                     )
                 batch_size, _, height, width = features.shape
                 logits = self.component_head(features).permute(0, 2, 3, 1)

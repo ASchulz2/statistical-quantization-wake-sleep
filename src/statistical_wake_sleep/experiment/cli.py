@@ -444,8 +444,9 @@ def build_parser() -> argparse.ArgumentParser:
         type=positive_int,
         default=None,
         help=(
-            "Side length of the square spatial latent grid. Defaults to "
-            "image height divided by four for spatial codebooks."
+            "Side length of the square spatial latent grid. Intermediate encoder scales "
+            "halve the image; the final transition reaches this exact grid, "
+            "where generation starts."
         ),
     )
     parser.add_argument(
@@ -478,8 +479,9 @@ def build_parser() -> argparse.ArgumentParser:
         type=positive_int,
         default=settings_defaults.decoder_conv_layers,
         help=(
-            "Number of hidden convolutional blocks in the decoder trunk "
-            "(only used with --decoder-architecture conv)."
+            "Legacy number of decoder convolutional blocks for global-latent "
+            "convolutional decoders. Spatial decoders derive their upsampling "
+            "depth from the image and latent-grid sizes."
         ),
     )
     parser.add_argument(
@@ -488,9 +490,28 @@ def build_parser() -> argparse.ArgumentParser:
         nargs="+",
         default=None,
         help=(
-            "Decoder channel widths: projection width followed by one width "
-            "for each upsampling/refinement block (default: legacy 64, 32, ...)."
+            "Spatial decoder channel widths, one width per scale from the "
+            "latent-grid bottleneck to image resolution. For global decoders, "
+            "the legacy projection-plus-block schedule is used."
         ),
+    )
+    parser.add_argument(
+        "--decoder-convs-per-scale",
+        type=positive_int,
+        default=settings_defaults.decoder_convs_per_scale,
+        help="Number of plain, non-residual convolutions at each decoder scale.",
+    )
+    parser.add_argument(
+        "--decoder-conv-kernel-size",
+        type=positive_int,
+        default=settings_defaults.decoder_conv_kernel_size,
+        help="Odd convolution kernel size used throughout the spatial decoder.",
+    )
+    parser.add_argument(
+        "--decoder-upsampling-mode",
+        choices=("nearest", "bilinear"),
+        default=settings_defaults.decoder_upsampling_mode,
+        help="Interpolation mode used before each decoder upsampling block.",
     )
     parser.add_argument(
         "--num-mixtures",
@@ -520,9 +541,9 @@ def build_parser() -> argparse.ArgumentParser:
         type=positive_int,
         default=settings_defaults.recognition_conv_layers,
         help=(
-            "Number of convolutional layers in the recognition encoder, "
-            "including its two downsampling layers (only used with "
-            "--recognition-architecture conv; minimum 2)."
+            "Legacy convolution count for global-latent convolutional encoders. "
+            "For spatial encoders, the number of downsampling stages is derived "
+            "from image size and --spatial-grid-size."
         ),
     )
     parser.add_argument(
@@ -531,8 +552,31 @@ def build_parser() -> argparse.ArgumentParser:
         nargs="+",
         default=None,
         help=(
-            "Output channel widths for each recognition convolution, including "
-            "the two downsampling layers (default: legacy 32, 64, ...)."
+            "Spatial recognition channel widths, one width per scale from "
+            "image resolution to the latent-grid bottleneck. For global encoders, "
+            "one width per legacy convolution is used."
+        ),
+    )
+    parser.add_argument(
+        "--recognition-convs-per-scale",
+        type=positive_int,
+        default=settings_defaults.recognition_convs_per_scale,
+        help="Number of plain, non-residual convolutions at each recognition scale.",
+    )
+    parser.add_argument(
+        "--recognition-conv-kernel-size",
+        type=positive_int,
+        default=settings_defaults.recognition_conv_kernel_size,
+        help="Odd convolution kernel size used throughout the spatial encoder.",
+    )
+    parser.add_argument(
+        "--recognition-downsampling-mode",
+        choices=("strided_conv", "max_pool"),
+        default=settings_defaults.recognition_downsampling_mode,
+        help=(
+            "Downsampling operation used between recognition scales. For a final "
+            "non-halving transition, the selected average/max adaptive pool "
+            "targets the exact latent-grid size."
         ),
     )
     parser.add_argument(
@@ -688,6 +732,12 @@ def parse_arguments(
                 if args.decoder_conv_channels is None
                 else tuple(args.decoder_conv_channels)
             ),
+            recognition_convs_per_scale=args.recognition_convs_per_scale,
+            recognition_conv_kernel_size=args.recognition_conv_kernel_size,
+            recognition_downsampling_mode=args.recognition_downsampling_mode,
+            decoder_convs_per_scale=args.decoder_convs_per_scale,
+            decoder_conv_kernel_size=args.decoder_conv_kernel_size,
+            decoder_upsampling_mode=args.decoder_upsampling_mode,
             recognition_hidden_dims=tuple(args.recognition_hidden_dims),
             validation_fraction=args.validation_fraction,
             num_posterior_samples=args.num_posterior_samples,

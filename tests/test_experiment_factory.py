@@ -385,11 +385,10 @@ def test_factory_forwards_network_settings_and_records_metadata(monkeypatch):
     assert metadata["decoder_output_bias_value"] == 0.15
 
 
-def test_factory_forwards_configurable_convolutional_depth():
+def test_factory_derives_spatial_pyramid_depth_from_latent_grid():
     settings = ExperimentSettings(
         dataset="CIFAR10",
-        recognition_conv_layers=4,
-        decoder_conv_layers=3,
+        spatial_grid_size=4,
         prior_hidden_channels=4,
         prior_layers=1,
     )
@@ -398,19 +397,12 @@ def test_factory_forwards_configurable_convolutional_depth():
         ExperimentOptions(categorical_prior="pixelcnn"),
     )
 
-    recognition_convolutions = [
-        layer for layer in model.recognition.encoder if isinstance(layer, nn.Conv2d)
-    ]
-    decoder_convolutions = [
-        layer
-        for layer in model.generative.decoder.network
-        if isinstance(layer, (nn.Conv2d, nn.ConvTranspose2d))
-    ]
-
-    assert len(recognition_convolutions) == 4
-    assert model.recognition.conv_layers == 4
-    assert model.generative.decoder.conv_layers == 3
-    assert len(decoder_convolutions) == 4
+    assert model.recognition.encoder.num_downsampling_stages == 3
+    assert len(model.recognition.encoder.stages) == 4
+    assert model.generative.decoder.spatial_pyramid.num_upsampling_stages == 3
+    assert len(model.generative.decoder.spatial_pyramid.upsampling_blocks) == 3
+    assert model.recognition.conv_channels == (32, 64, 128, 128)
+    assert model.generative.decoder.conv_channels == (128, 128, 64, 32)
 
 
 def test_factory_wires_convolutional_recognition_architecture(monkeypatch):
@@ -518,7 +510,7 @@ def test_factory_wires_native_cifar10_rgb_pipeline(monkeypatch):
     settings = ExperimentSettings(
         dataset="CIFAR10",
         num_components=7,
-        spatial_grid_size=5,
+        spatial_grid_size=4,
         observation_dim=3072,
         recognition_architecture="conv",
         decoder_architecture="conv",
@@ -545,8 +537,8 @@ def test_factory_wires_native_cifar10_rgb_pipeline(monkeypatch):
     assert components.model.image_shape == (3, 32, 32)
     assert components.model.observation_dim == 3072
     assert components.model.num_components == 7
-    assert components.model.num_latent_positions == 25
-    assert components.model.spatial_grid_shape == (5, 5)
+    assert components.model.num_latent_positions == 16
+    assert components.model.spatial_grid_shape == (4, 4)
     assert components.model.observation_model == "discretized_logistic"
     assert components.model.decoder_num_mixtures == 7
     assert components.model.generative.spatial_prior is not None
@@ -558,7 +550,7 @@ def test_factory_wires_native_cifar10_rgb_pipeline(monkeypatch):
     # The factory places the model on the trainer's selected device. Match
     # every direct decoder input to that device (CUDA when available).
     device = next(decoder.parameters()).device
-    latents = torch.randn(2, 25, 2, device=device)
+    latents = torch.randn(2, 16, 2, device=device)
     assert decoder(latents).shape == (2, 70, 32, 32)
 
     observations = torch.rand(2, 3072, device=device) * 2.0 - 1.0
@@ -570,9 +562,17 @@ def test_factory_wires_native_cifar10_rgb_pipeline(monkeypatch):
     assert metadata["dataset"] == "CIFAR10"
     assert metadata["image_shape"] == [3, 32, 32]
     assert metadata["num_components"] == 7
-    assert metadata["num_latent_positions"] == 25
-    assert metadata["spatial_grid_size"] == 5
-    assert metadata["spatial_grid_shape"] == [5, 5]
+    assert metadata["num_latent_positions"] == 16
+    assert metadata["spatial_grid_size"] == 4
+    assert metadata["spatial_grid_shape"] == [4, 4]
+    assert metadata["spatial_downsampling_stages"] == 3
+    assert metadata["spatial_pyramid_shapes"] == [
+        [32, 32],
+        [16, 16],
+        [8, 8],
+        [4, 4],
+    ]
+    assert metadata["convolutional_block_type"] == "plain_non_residual_multiscale"
     assert metadata["observation_model"] == "discretized_logistic"
     assert metadata["decoder_num_mixtures"] == 7
     assert metadata["channel_order"] == "RGB"
@@ -581,15 +581,13 @@ def test_factory_wires_native_cifar10_rgb_pipeline(monkeypatch):
     assert metadata["pixel_mean_initialization_range"] == [0.0, 1.0]
 
 
-def test_factory_forwards_custom_convolutional_channel_schedules():
+def test_factory_forwards_custom_spatial_pyramid_channel_schedules():
     settings = ExperimentSettings(
         dataset="CIFAR10",
         num_components=8,
         spatial_grid_size=4,
-        recognition_conv_channels=(48, 96),
-        decoder_conv_channels=(128, 64),
-        recognition_conv_layers=2,
-        decoder_conv_layers=1,
+        recognition_conv_channels=(48, 64, 96, 128),
+        decoder_conv_channels=(128, 96, 64, 48),
         decoder_num_mixtures=1,
         prior_hidden_channels=8,
         prior_layers=1,
@@ -599,19 +597,25 @@ def test_factory_forwards_custom_convolutional_channel_schedules():
         ExperimentOptions(categorical_prior="pixelcnn"),
     )
     recognition_convolutions = [
-        layer for layer in model.recognition.encoder if isinstance(layer, nn.Conv2d)
+        layer
+        for layer in model.recognition.encoder.modules()
+        if isinstance(layer, nn.Conv2d)
     ]
-    assert [(layer.in_channels, layer.out_channels) for layer in recognition_convolutions] == [
-        (3, 48), (48, 96)
-    ]
-    assert model.recognition.component_head.in_channels == 96
+    assert [
+        (layer.in_channels, layer.out_channels)
+        for layer in recognition_convolutions
+    ] == [(3, 48), (48, 64), (64, 96), (96, 128)]
+    assert model.recognition.component_head.in_channels == 128
 
     decoder = model.generative.decoder
-    assert decoder.spatial_projection.out_channels == 128
+    assert decoder.spatial_pyramid.projection.out_channels == 128
     decoder_convolutions = [
-        layer for layer in decoder.network
-        if isinstance(layer, (nn.Conv2d, nn.ConvTranspose2d))
+        layer
+        for module in (decoder.spatial_pyramid, decoder.network)
+        for layer in module.modules()
+        if isinstance(layer, nn.Conv2d)
     ]
-    assert [(layer.in_channels, layer.out_channels) for layer in decoder_convolutions] == [
-        (128, 64), (64, 10)
-    ]
+    assert [
+        (layer.in_channels, layer.out_channels)
+        for layer in decoder_convolutions
+    ] == [(2, 128), (128, 96), (96, 64), (64, 48), (48, 10)]

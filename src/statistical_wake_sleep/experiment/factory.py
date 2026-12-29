@@ -26,6 +26,10 @@ from statistical_wake_sleep.initialization import (
     load_stage2_checkpoint,
 )
 from statistical_wake_sleep.models import WakeSleepModel
+from statistical_wake_sleep.models.image_geometry import (
+    spatial_downsampling_stages,
+    spatial_pyramid_shapes,
+)
 from statistical_wake_sleep.reproducibility import seed_everything
 from statistical_wake_sleep.training import WakeSleepTrainer
 
@@ -96,6 +100,12 @@ def _create_model(
         spatial_grid_size=settings.spatial_grid_size,
         recognition_conv_channels=settings.recognition_conv_channels,
         decoder_conv_channels=settings.decoder_conv_channels,
+        recognition_convs_per_scale=settings.recognition_convs_per_scale,
+        recognition_conv_kernel_size=settings.recognition_conv_kernel_size,
+        recognition_downsampling_mode=settings.recognition_downsampling_mode,
+        decoder_convs_per_scale=settings.decoder_convs_per_scale,
+        decoder_conv_kernel_size=settings.decoder_conv_kernel_size,
+        decoder_upsampling_mode=settings.decoder_upsampling_mode,
         image_shape=settings.image_shape,
         observation_model=settings.observation_model,
         decoder_num_mixtures=settings.decoder_num_mixtures,
@@ -274,6 +284,30 @@ def _build_experiment_config(
         "codebook_structure": settings.codebook_structure,
         "num_latent_positions": trainer.model.num_latent_positions,
         "spatial_grid_size": settings.spatial_grid_size,
+        "spatial_downsampling_stages": (
+            spatial_downsampling_stages(
+                settings.image_shape,
+                (settings.spatial_grid_size, settings.spatial_grid_size),
+            )
+            if settings.codebook_structure == "spatial"
+            else None
+        ),
+        "spatial_pyramid_shapes": (
+            [
+                list(shape)
+                for shape in spatial_pyramid_shapes(
+                    settings.image_shape,
+                    (settings.spatial_grid_size, settings.spatial_grid_size),
+                )
+            ]
+            if settings.codebook_structure == "spatial"
+            else None
+        ),
+        "convolutional_block_type": (
+            "plain_non_residual_multiscale"
+            if settings.codebook_structure == "spatial"
+            else "legacy"
+        ),
         "spatial_grid_shape": (
             list(trainer.model.spatial_grid_shape)
             if trainer.model.spatial_grid_shape is not None
@@ -285,10 +319,16 @@ def _build_experiment_config(
         "decoder_hidden_dims": list(settings.decoder_hidden_dims),
         "decoder_conv_layers": settings.decoder_conv_layers,
         "decoder_conv_channels": list(settings.decoder_conv_channels),
+        "decoder_convs_per_scale": settings.decoder_convs_per_scale,
+        "decoder_conv_kernel_size": settings.decoder_conv_kernel_size,
+        "decoder_upsampling_mode": settings.decoder_upsampling_mode,
         "decoder_architecture": settings.decoder_architecture,
         "recognition_hidden_dims": list(settings.recognition_hidden_dims),
         "recognition_conv_layers": settings.recognition_conv_layers,
         "recognition_conv_channels": list(settings.recognition_conv_channels),
+        "recognition_convs_per_scale": settings.recognition_convs_per_scale,
+        "recognition_conv_kernel_size": settings.recognition_conv_kernel_size,
+        "recognition_downsampling_mode": settings.recognition_downsampling_mode,
         "recognition_architecture": settings.recognition_architecture,
         "recognition_activation": settings.recognition_activation,
         "recognition_weight_init": settings.recognition_weight_init,

@@ -276,10 +276,19 @@ def test_spatial_codebook_allows_independent_component_count_and_grid():
 
     custom = make_cifar10_settings(
         num_components=11,
-        spatial_grid_size=5,
+        spatial_grid_size=4,
     )
     assert custom.num_components == 11
-    assert custom.spatial_grid_size == 5
+    assert custom.spatial_grid_size == 4
+    assert custom.recognition_conv_channels == (32, 64, 128, 128)
+    assert custom.decoder_conv_channels == (128, 128, 64, 32)
+
+    non_power_of_two = make_cifar10_settings(
+        num_components=11,
+        spatial_grid_size=5,
+    )
+    assert non_power_of_two.recognition_conv_channels == (32, 64, 128, 128)
+    assert non_power_of_two.decoder_conv_channels == (128, 128, 64, 32)
 
 
 def test_pixelcnn_prior_requires_standard_sleep_sampling():
@@ -378,6 +387,8 @@ def test_cifar10_settings_resolve_rgb_defaults_without_explicit_geometry():
     assert settings.decoder_architecture == "conv"
     assert settings.codebook_structure == "spatial"
     assert settings.spatial_grid_size == 8
+    assert settings.recognition_conv_channels == (32, 64, 128)
+    assert settings.decoder_conv_channels == (128, 64, 32)
     assert settings.observation_model == "discretized_logistic"
     assert settings.image_shape == (3, 32, 32)
 
@@ -396,20 +407,49 @@ def test_spatial_grid_size_is_only_valid_for_spatial_codebooks():
 
 def test_experiment_settings_resolve_and_validate_convolutional_channels():
     defaults = ExperimentSettings(dataset="CIFAR10")
-    assert defaults.recognition_conv_channels == (32, 64)
-    assert defaults.decoder_conv_channels == (64, 32)
+    assert defaults.recognition_conv_channels == (32, 64, 128)
+    assert defaults.decoder_conv_channels == (128, 64, 32)
 
     custom = ExperimentSettings(
         dataset="CIFAR10",
-        recognition_conv_channels=(48, 96),
-        decoder_conv_channels=(128, 64),
+        spatial_grid_size=4,
+        recognition_conv_channels=(48, 64, 96, 128),
+        decoder_conv_channels=(128, 96, 64, 48),
     )
-    assert custom.recognition_conv_channels == (48, 96)
-    assert custom.decoder_conv_channels == (128, 64)
+    assert custom.recognition_conv_channels == (48, 64, 96, 128)
+    assert custom.decoder_conv_channels == (128, 96, 64, 48)
 
     with pytest.raises(ValueError, match="recognition_conv_channels"):
         ExperimentSettings(dataset="CIFAR10", recognition_conv_channels=(32,))
     with pytest.raises(ValueError, match="decoder_conv_channels"):
         ExperimentSettings(dataset="CIFAR10", decoder_conv_channels=(64,))
     with pytest.raises(ValueError, match="positive integers"):
-        ExperimentSettings(dataset="CIFAR10", recognition_conv_channels=(32, 0))
+        ExperimentSettings(
+            dataset="CIFAR10",
+            spatial_grid_size=4,
+            recognition_conv_channels=(32, 64, 128, 0),
+        )
+
+
+def test_experiment_settings_validates_multiscale_block_options():
+    settings = ExperimentSettings(
+        dataset="CIFAR10",
+        spatial_grid_size=4,
+        recognition_convs_per_scale=2,
+        recognition_conv_kernel_size=5,
+        recognition_downsampling_mode="max_pool",
+        decoder_convs_per_scale=3,
+        decoder_conv_kernel_size=7,
+        decoder_upsampling_mode="bilinear",
+    )
+    assert settings.recognition_convs_per_scale == 2
+    assert settings.recognition_conv_kernel_size == 5
+    assert settings.recognition_downsampling_mode == "max_pool"
+    assert settings.decoder_convs_per_scale == 3
+    assert settings.decoder_conv_kernel_size == 7
+    assert settings.decoder_upsampling_mode == "bilinear"
+
+    with pytest.raises(ValueError, match="positive odd integer"):
+        ExperimentSettings(dataset="CIFAR10", recognition_conv_kernel_size=4)
+    with pytest.raises(ValueError, match="positive odd integer"):
+        ExperimentSettings(dataset="CIFAR10", decoder_conv_kernel_size=0)

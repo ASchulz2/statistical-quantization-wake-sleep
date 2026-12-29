@@ -316,25 +316,18 @@ def test_parse_arguments_accepts_decoder_architecture():
     assert config.settings.decoder_architecture == "conv"
 
 
-def test_parse_arguments_accepts_convolutional_depth_settings():
+def test_parse_arguments_derives_spatial_pyramid_depth_from_latent_grid():
     config = cli.parse_arguments(
         [
             "--dataset", "CIFAR10",
-            "--recognition-conv-layers", "4",
-            "--decoder-conv-layers", "3",
+            "--spatial-grid-size", "4",
         ]
     )
 
     assert config.settings.recognition_architecture == "conv"
     assert config.settings.decoder_architecture == "conv"
-    assert config.settings.recognition_conv_layers == 4
-    assert config.settings.decoder_conv_layers == 3
-    assert config.settings.recognition_conv_channels == (
-        32, 64, 64, 64
-    )
-    assert config.settings.decoder_conv_channels == (
-        64, 32, 32, 32
-    )
+    assert config.settings.recognition_conv_channels == (32, 64, 128, 128)
+    assert config.settings.decoder_conv_channels == (128, 128, 64, 32)
 
 
 def test_parse_arguments_accepts_spatial_codebook_configuration() -> None:
@@ -412,12 +405,13 @@ def test_parse_arguments_accepts_independent_cifar10_components_and_grid():
         [
             "--dataset", "CIFAR10",
             "--num-components", "49",
-            "--spatial-grid-size", "5",
+            "--spatial-grid-size", "4",
         ]
     )
 
     assert config.settings.num_components == 49
-    assert config.settings.spatial_grid_size == 5
+    assert config.settings.spatial_grid_size == 4
+    assert config.settings.recognition_conv_channels == (32, 64, 128, 128)
 
 
 def test_main_generates_rgb_artifacts_for_cifar10(
@@ -447,13 +441,41 @@ def test_main_generates_rgb_artifacts_for_cifar10(
     assert "Experiment completed successfully." in capsys.readouterr().out
 
 
-def test_cli_accepts_custom_recognition_and_decoder_channel_schedules():
-    import statistical_wake_sleep.experiment.cli as cli
-
+def test_cli_accepts_custom_spatial_recognition_and_decoder_channel_schedules():
     config = cli.parse_arguments([
         "--dataset", "CIFAR10",
-        "--recognition-conv-channels", "48", "96",
-        "--decoder-conv-channels", "128", "64",
+        "--spatial-grid-size", "4",
+        "--recognition-conv-channels", "48", "64", "96", "128",
+        "--decoder-conv-channels", "128", "96", "64", "48",
     ])
-    assert config.settings.recognition_conv_channels == (48, 96)
-    assert config.settings.decoder_conv_channels == (128, 64)
+    assert config.settings.recognition_conv_channels == (48, 64, 96, 128)
+    assert config.settings.decoder_conv_channels == (128, 96, 64, 48)
+
+
+def test_cli_exposes_multiscale_block_configuration():
+    config = cli.parse_arguments([
+        "--dataset", "CIFAR10",
+        "--spatial-grid-size", "4",
+        "--recognition-convs-per-scale", "2",
+        "--recognition-conv-kernel-size", "5",
+        "--recognition-downsampling-mode", "max_pool",
+        "--decoder-convs-per-scale", "3",
+        "--decoder-conv-kernel-size", "7",
+        "--decoder-upsampling-mode", "bilinear",
+    ])
+    assert config.settings.recognition_convs_per_scale == 2
+    assert config.settings.recognition_conv_kernel_size == 5
+    assert config.settings.recognition_downsampling_mode == "max_pool"
+    assert config.settings.decoder_convs_per_scale == 3
+    assert config.settings.decoder_conv_kernel_size == 7
+    assert config.settings.decoder_upsampling_mode == "bilinear"
+
+
+def test_cli_accepts_non_power_of_two_spatial_grid():
+    config = cli.parse_arguments([
+        "--dataset", "CIFAR10",
+        "--spatial-grid-size", "5",
+    ])
+    assert config.settings.spatial_grid_size == 5
+    assert config.settings.recognition_conv_channels == (32, 64, 128, 128)
+    assert config.settings.decoder_conv_channels == (128, 128, 64, 32)

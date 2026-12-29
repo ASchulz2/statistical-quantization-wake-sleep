@@ -75,3 +75,64 @@ def resolve_spatial_grid_shape(
     ):
         raise ValueError("spatial_grid_size must be a positive integer.")
     return grid_size, grid_size
+
+
+def spatial_pyramid_shapes(
+    image_shape: ImageShape,
+    grid_shape: tuple[int, int],
+) -> tuple[tuple[int, int], ...]:
+    """Return image-to-latent spatial sizes for a mirrored pyramid.
+
+    Intermediate scales halve both dimensions. If the requested latent grid
+    is not reached by another exact halving, the final transition targets the
+    grid directly. This supports arbitrary square grid sizes while ensuring
+    the recognition bottleneck and generative starting map coincide exactly.
+    """
+    if (
+        not isinstance(grid_shape, tuple)
+        or len(grid_shape) != 2
+        or any(
+            isinstance(dimension, bool)
+            or not isinstance(dimension, int)
+            or dimension <= 0
+            for dimension in grid_shape
+        )
+    ):
+        raise ValueError("grid_shape must contain two positive integers.")
+
+    height, width = image_shape[1:]
+    grid_height, grid_width = grid_shape
+    if grid_height > height or grid_width > width:
+        raise ValueError(
+            f"Latent grid {grid_shape} cannot exceed image shape {(height, width)}."
+        )
+    if height * grid_width != width * grid_height:
+        raise ValueError(
+            "Image and latent-grid aspect ratios must match; "
+            f"received image {(height, width)} and grid {grid_shape}."
+        )
+
+    shapes = [(height, width)]
+    current_height, current_width = height, width
+    while (current_height, current_width) != grid_shape:
+        next_shape = (
+            max(grid_height, current_height // 2),
+            max(grid_width, current_width // 2),
+        )
+        if next_shape == (current_height, current_width):
+            raise ValueError(
+                f"Could not derive a decreasing pyramid from {(height, width)} "
+                f"to latent grid {grid_shape}."
+            )
+        shapes.append(next_shape)
+        current_height, current_width = next_shape
+
+    return tuple(shapes)
+
+
+def spatial_downsampling_stages(
+    image_shape: ImageShape,
+    grid_shape: tuple[int, int],
+) -> int:
+    """Return the number of transitions required to reach the latent grid."""
+    return len(spatial_pyramid_shapes(image_shape, grid_shape)) - 1

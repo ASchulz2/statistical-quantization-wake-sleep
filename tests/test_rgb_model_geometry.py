@@ -27,8 +27,12 @@ def test_rgb_spatial_recognition_uses_an_eight_by_eight_feature_map():
 
     logits, means, variances = model(observations)
 
-    assert isinstance(model.encoder[0], nn.Conv2d)
-    assert model.encoder[0].in_channels == 3
+    encoder_convolutions = [
+        layer for layer in model.encoder.modules() if isinstance(layer, nn.Conv2d)
+    ]
+    assert encoder_convolutions[0].in_channels == 3
+    assert model.encoder.num_downsampling_stages == 2
+    assert model.encoder.scale_shapes == ((32, 32), (16, 16), (8, 8))
     assert model.spatial_shape == (8, 8)
     assert model.num_latent_positions == 64
     assert logits.shape == (2, 64, 64)
@@ -39,11 +43,11 @@ def test_rgb_spatial_recognition_uses_an_eight_by_eight_feature_map():
     assert torch.isfinite(variances).all()
 
     (logits.square().mean() + means.square().mean() + variances.mean()).backward()
-    assert model.encoder[0].weight.grad is not None
-    assert torch.isfinite(model.encoder[0].weight.grad).all()
+    assert all(layer.weight.grad is not None for layer in encoder_convolutions)
+    assert torch.isfinite(encoder_convolutions[0].weight.grad).all()
 
 
-def test_rgb_spatial_recognition_supports_additional_convolutional_layers():
+def test_rgb_spatial_recognition_configures_convolutions_per_scale():
     model = RecognitionModel(
         observation_dim=3 * 32 * 32,
         num_components=64,
@@ -51,17 +55,19 @@ def test_rgb_spatial_recognition_supports_additional_convolutional_layers():
         architecture="conv",
         codebook_structure="spatial",
         image_shape=(3, 32, 32),
-        conv_layers=4,
+        convs_per_scale=2,
     )
 
     logits, means, variances = model(torch.rand(2, 3 * 32 * 32))
     encoder_convolutions = [
-        layer for layer in model.encoder if isinstance(layer, nn.Conv2d)
+        layer
+        for layer in model.encoder.modules()
+        if isinstance(layer, nn.Conv2d)
     ]
 
-    assert len(encoder_convolutions) == 4
+    assert len(encoder_convolutions) == 6
     assert [layer.out_channels for layer in encoder_convolutions] == [
-        32, 64, 64, 64
+        32, 32, 64, 64, 128, 128
     ]
     assert logits.shape == (2, 64, 64)
     assert means.shape == (2, 64, 64, 2)
@@ -93,8 +99,8 @@ def test_rgb_convolutional_decoder_maps_64_latents_to_flattened_rgb():
     assert torch.all((samples == 0) | (samples == 1))
 
     (-log_prob.mean()).backward()
-    assert decoder.spatial_projection.weight.grad is not None
-    assert torch.isfinite(decoder.spatial_projection.weight.grad).all()
+    assert decoder.spatial_pyramid.projection.weight.grad is not None
+    assert torch.isfinite(decoder.spatial_pyramid.projection.weight.grad).all()
 
 
 def test_discretized_logistic_decoder_uses_rgb_parameter_maps_and_log_prob():
@@ -119,10 +125,11 @@ def test_discretized_logistic_decoder_uses_rgb_parameter_maps_and_log_prob():
     assert parameters.shape == (2, 40, 32, 32)
     decoder_convolutions = [
         layer
-        for layer in decoder.network
-        if isinstance(layer, (nn.Conv2d, nn.ConvTranspose2d))
+        for module in (decoder.spatial_pyramid, decoder.network)
+        for layer in module.modules()
+        if isinstance(layer, nn.Conv2d)
     ]
-    assert decoder.conv_layers == 3
+    assert decoder.spatial_pyramid.num_upsampling_stages == 2
     assert len(decoder_convolutions) == 4
     assert log_prob.shape == (2,)
     assert torch.isfinite(log_prob).all()
@@ -133,8 +140,8 @@ def test_discretized_logistic_decoder_uses_rgb_parameter_maps_and_log_prob():
     (-log_prob.mean()).backward()
     assert latent_vectors.grad is not None
     assert torch.isfinite(latent_vectors.grad).all()
-    assert decoder.spatial_projection.weight.grad is not None
-    assert torch.isfinite(decoder.spatial_projection.weight.grad).all()
+    assert decoder.spatial_pyramid.projection.weight.grad is not None
+    assert torch.isfinite(decoder.spatial_pyramid.projection.weight.grad).all()
 
 
 def test_rgb_logistic_model_supports_wake_and_sleep_objectives():

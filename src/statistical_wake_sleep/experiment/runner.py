@@ -127,6 +127,18 @@ def _validate_resume_configuration(
     saved_config.setdefault("decoder_conv_channels", [64] + [32] * saved_decoder_layers)
     saved_config.setdefault("horizontal_flip_probability", 0.0)
     saved_config.setdefault("random_crop_padding", 0)
+    saved_config.setdefault("recognition_convs_per_scale", 1)
+    saved_config.setdefault("recognition_conv_kernel_size", 3)
+    saved_config.setdefault("recognition_downsampling_mode", "strided_conv")
+    saved_config.setdefault("decoder_convs_per_scale", 1)
+    saved_config.setdefault("decoder_conv_kernel_size", 3)
+    saved_config.setdefault("decoder_upsampling_mode", "nearest")
+    saved_config.setdefault("spatial_downsampling_stages", None)
+    saved_config.setdefault("spatial_pyramid_shapes", None)
+    saved_config.setdefault(
+        "convolutional_block_type",
+        "legacy",
+    )
     saved_config.setdefault("initialization", "random")
     saved_config.setdefault("wake_codebook_estimator", "sampled")
     saved_config.setdefault("codebook_update", "gradient")
@@ -180,6 +192,15 @@ def _validate_resume_configuration(
     # Defaults for configurations created before image augmentation.
     current_config.setdefault("horizontal_flip_probability", 0.0)
     current_config.setdefault("random_crop_padding", 0)
+    current_config.setdefault("recognition_convs_per_scale", 1)
+    current_config.setdefault("recognition_conv_kernel_size", 3)
+    current_config.setdefault("recognition_downsampling_mode", "strided_conv")
+    current_config.setdefault("decoder_convs_per_scale", 1)
+    current_config.setdefault("decoder_conv_kernel_size", 3)
+    current_config.setdefault("decoder_upsampling_mode", "nearest")
+    current_config.setdefault("spatial_downsampling_stages", None)
+    current_config.setdefault("spatial_pyramid_shapes", None)
+    current_config.setdefault("convolutional_block_type", "legacy")
 
     _set_spatial_geometry_defaults(current_config)
 
