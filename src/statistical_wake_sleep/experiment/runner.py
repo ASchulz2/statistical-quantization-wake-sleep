@@ -553,7 +553,7 @@ def run_experiment(
             paths.warmup_history,
             experiment_config=components.experiment_config,
         )
-        components.initialization_summary["warmup"] = {
+        components.warmup_summary["reconstruction"] = {
             "completed_epochs": warmup.completed_epochs,
             "checkpoint": str(paths.warmup_latest),
             "history": str(paths.warmup_history),
