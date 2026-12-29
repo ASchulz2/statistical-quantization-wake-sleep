@@ -1820,6 +1820,7 @@ def plot_shared_latent_posterior_maps(
         num_channels + 1,
         figsize=(2.0 * (num_channels + 1), 1.8 * 2 * actual_count),
         squeeze=False,
+        constrained_layout=True,
     )
 
     mean_artists = []
@@ -1900,10 +1901,13 @@ def plot_shared_latent_posterior_maps(
             label=f"Std., channel {channel}",
         )
 
-    _finalize_sample_figure(
-        figure,
-        f"Shared Gaussian posterior q(u | x) — {checkpoint_label}\n"
+    figure.suptitle(
+        f"Shared Gaussian posterior q(u | x) — {checkpoint_label}\\n"
         "Channels ranked by between-observation variation of posterior means",
+        fontsize=15,
+        fontweight="bold",
+        y=0.992,
+        linespacing=1.0,
     )
     return _save_figure(figure, output_path)
 
