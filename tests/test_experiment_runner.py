@@ -116,7 +116,6 @@ def make_components(
         experiment_config={
             "dataset": settings.dataset,
             "seed": settings.seed,
-            "initialization": "random",
             "wake_codebook_estimator": "sampled",
             "codebook_update": "gradient",
             "online_moments_decay": 0.99,
@@ -182,7 +181,7 @@ def test_fresh_run_trains_and_saves_all_best_checkpoints(
     import statistical_wake_sleep.experiment.runner as runner
 
     settings = ExperimentSettings(num_components=2)
-    options = ExperimentOptions(epochs=1)
+    options = ExperimentOptions(epochs=1, warmup_epochs=0)
     clock_values = iter((10.0, 13.25))
     monkeypatch.setattr(
         runner.time,
@@ -246,7 +245,7 @@ def test_resume_recovers_interrupted_best_checkpoint_updates(
     import statistical_wake_sleep.experiment.runner as runner
 
     settings = ExperimentSettings(num_components=2)
-    options = ExperimentOptions(epochs=1, resume=True)
+    options = ExperimentOptions(epochs=1, warmup_epochs=0, resume=True)
 
     components, validation_metrics, saved_checkpoints = (
         install_runner_mocks(monkeypatch, settings)
@@ -357,7 +356,7 @@ def test_restart_removes_previous_checkpoint_files(
     monkeypatch,
 ) -> None:
     settings = ExperimentSettings(num_components=2)
-    options = ExperimentOptions(epochs=1, restart=True)
+    options = ExperimentOptions(epochs=1, warmup_epochs=0, restart=True)
 
     components, _, _ = install_runner_mocks(monkeypatch, settings)
 
@@ -409,7 +408,6 @@ def test_resume_accepts_legacy_flat_objective_configuration():
     )
 
     current_config = {
-        "initialization": "random",
         "wake_codebook_estimator": "sampled",
         "codebook_update": "gradient",
         "online_moments_decay": 0.99,
