@@ -25,6 +25,7 @@ from statistical_wake_sleep.evaluation import (
     plot_reconstructions,
     plot_spatial_component_mean_decodings,
     plot_spatial_prior_map_generations,
+    plot_shared_latent_posterior_maps,
 )
 from statistical_wake_sleep.experiment.reporting import (
     save_component_digit_table,
@@ -88,6 +89,8 @@ def _save_component_digit_diagnostics(
         evaluate_component_digit_associations(
             model,
             run.components.data.validation,
+            num_shared_latent_samples=8,
+            seed=int(run.components.experiment_config.get("seed", 42)),
         )
     )
 
@@ -172,6 +175,35 @@ def _plot_spatial_prior_diagnostics(
         ),
     }
 
+def _plot_shared_latent_posterior_diagnostics(
+    model: torch.nn.Module,
+    run: ExperimentRun,
+    *,
+    checkpoint_label: str,
+    filename_suffix: str,
+    key_suffix: str = "",
+) -> dict[str, Path]:
+    """Plot selected posterior mean and standard-deviation maps of u."""
+    if not getattr(model, "shared_latent_enabled", False):
+        return {}
+
+    settings = run.components.experiment_config
+    return {
+        f"shared_latent_posterior_maps{key_suffix}": (
+            plot_shared_latent_posterior_maps(
+                model,
+                run.components.data.validation,
+                run.paths.plots
+                / f"shared_latent_posterior_maps_{filename_suffix}.png",
+                num_images=4,
+                num_channels=min(4, model.latent_dim),
+                device=run.components.trainer.device,
+                image_shape=tuple(settings.get("image_shape", (1, 28, 28))),
+                checkpoint_label=checkpoint_label,
+            )
+        ),
+    }
+
 
 def _plot_best_wake_checkpoint(
     model: torch.nn.Module,
@@ -217,6 +249,14 @@ def _plot_best_wake_checkpoint(
                 seed=seed,
                 device=device,
                 image_shape=image_shape,
+                checkpoint_label=label,
+                filename_suffix=f"best_epoch_{epoch:02d}",
+            )
+        )
+        plot_paths.update(
+            _plot_shared_latent_posterior_diagnostics(
+                model,
+                run,
                 checkpoint_label=label,
                 filename_suffix=f"best_epoch_{epoch:02d}",
             )
@@ -316,6 +356,14 @@ def _plot_best_wake_checkpoint(
             filename_suffix=f"best_epoch_{epoch:02d}",
         )
     )
+    plot_paths.update(
+        _plot_shared_latent_posterior_diagnostics(
+            model,
+            run,
+            checkpoint_label=label,
+            filename_suffix=f"best_epoch_{epoch:02d}",
+        )
+    )
     return plot_paths
 
 
@@ -354,6 +402,15 @@ def _plot_best_mi_checkpoint(
                 seed=seed,
                 device=device,
                 image_shape=image_shape,
+                checkpoint_label=label,
+                filename_suffix=f"best_mi_epoch_{epoch:02d}",
+                key_suffix="_best_mi",
+            )
+        )
+        plot_paths.update(
+            _plot_shared_latent_posterior_diagnostics(
+                model,
+                run,
                 checkpoint_label=label,
                 filename_suffix=f"best_mi_epoch_{epoch:02d}",
                 key_suffix="_best_mi",
@@ -406,6 +463,15 @@ def _plot_best_mi_checkpoint(
             seed=seed,
             device=device,
             image_shape=image_shape,
+            checkpoint_label=label,
+            filename_suffix=f"best_mi_epoch_{epoch:02d}",
+            key_suffix="_best_mi",
+        )
+    )
+    plot_paths.update(
+        _plot_shared_latent_posterior_diagnostics(
+            model,
+            run,
             checkpoint_label=label,
             filename_suffix=f"best_mi_epoch_{epoch:02d}",
             key_suffix="_best_mi",
