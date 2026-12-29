@@ -330,7 +330,7 @@ def test_resume_requires_latest_checkpoint(
     import statistical_wake_sleep.experiment.runner as runner
 
     settings = ExperimentSettings(num_components=2)
-    options = ExperimentOptions(epochs=1, resume=True)
+    options = ExperimentOptions(epochs=1, warmup_epochs=0, resume=True)
 
     def unexpected_factory(**kwargs):
         raise AssertionError("Factory must not run without a latest checkpoint.")
