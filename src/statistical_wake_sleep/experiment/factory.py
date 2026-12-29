@@ -35,7 +35,7 @@ class ExperimentComponents:
     model: WakeSleepModel
     trainer: WakeSleepTrainer
     experiment_config: dict[str, Any]
-    initialization_summary: dict[str, Any]
+    warmup_summary: dict[str, Any]
 
 
 def _create_data(
@@ -283,10 +283,7 @@ def create_experiment_components(
     data = _create_data(settings)
     model = _create_model(settings, options)
 
-    initialization_summary = {
-        "method": "standard_parameter_initialization",
-        "restored_from": "latest.pt" if options.resume else None,
-    }
+    warmup_summary: dict[str, Any] = {}
 
     trainer = WakeSleepTrainer(
         model,
@@ -331,5 +328,5 @@ def create_experiment_components(
         model=model,
         trainer=trainer,
         experiment_config=experiment_config,
-        initialization_summary=initialization_summary,
+        warmup_summary=warmup_summary,
     )
