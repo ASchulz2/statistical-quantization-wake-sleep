@@ -665,6 +665,11 @@ def run_experiment(
             codebook_structure=settings.codebook_structure,
             epoch_runtime_seconds=epoch_runtime_seconds,
             num_pixels=settings.image_shape[-2] * settings.image_shape[-1],
+            num_latent_scalars=(
+                components.model.num_latent_positions
+                * components.model.latent_dim
+            ),
+            shared_latent_enabled=components.model.shared_latent_enabled,
             objective_config=options.objective_config,
         )
 
