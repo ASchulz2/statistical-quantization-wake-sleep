@@ -22,7 +22,9 @@ def make_model() -> WakeSleepModel:
 
 def make_loader(seed: int = 17) -> DataLoader:
     generator = torch.Generator().manual_seed(seed)
-    observations = torch.linspace(0.05, 0.95, 8 * 12).reshape(8, 12)
+    observations = (
+        torch.linspace(0.05, 0.95, 8 * 12).reshape(8, 12) >= 0.5
+    ).float()
     return DataLoader(
         TensorDataset(observations),
         batch_size=4,
