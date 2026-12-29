@@ -1,5 +1,4 @@
 
-from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -148,7 +147,6 @@ def test_factory_wires_objective_config(monkeypatch):
 
     options = ExperimentOptions(
         objective_config=objective_config,
-        initialization="random",
     )
 
     components = factory.create_experiment_components(
