@@ -23,9 +23,9 @@ from statistical_wake_sleep.evaluation import (
     plot_prior_generation_comparison,
     plot_recognition_component_means,
     plot_reconstructions,
+    plot_shared_latent_posterior_maps,
     plot_spatial_component_mean_decodings,
     plot_spatial_prior_map_generations,
-    plot_shared_latent_posterior_maps,
 )
 from statistical_wake_sleep.experiment.reporting import (
     save_component_digit_table,
