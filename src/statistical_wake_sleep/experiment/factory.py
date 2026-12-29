@@ -26,6 +26,7 @@ from statistical_wake_sleep.initialization import (
     load_stage2_checkpoint,
 )
 from statistical_wake_sleep.models import WakeSleepModel
+from statistical_wake_sleep.models.image_geometry import spatial_downsampling_stages
 from statistical_wake_sleep.reproducibility import seed_everything
 from statistical_wake_sleep.training import WakeSleepTrainer
 
@@ -281,9 +282,10 @@ def _build_experiment_config(
         "num_latent_positions": trainer.model.num_latent_positions,
         "spatial_grid_size": settings.spatial_grid_size,
         "spatial_downsampling_stages": (
-            (
-                settings.image_shape[1] // settings.spatial_grid_size
-            ).bit_length() - 1
+            spatial_downsampling_stages(
+                settings.image_shape,
+                (settings.spatial_grid_size, settings.spatial_grid_size),
+            )
             if settings.codebook_structure == "spatial"
             else None
         ),
