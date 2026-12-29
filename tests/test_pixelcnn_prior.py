@@ -77,7 +77,7 @@ def test_pixelcnn_prior_integrates_with_spatial_generative_model():
     torch.manual_seed(104)
     model = WakeSleepModel(
         num_components=49,
-        latent_dim=2,
+        latent_dim=128,
         observation_dim=784,
         recognition_architecture="conv",
         decoder_architecture="conv",
@@ -98,7 +98,7 @@ def test_pixelcnn_prior_integrates_with_spatial_generative_model():
     )
 
     assert indices.shape == (2, 49)
-    assert latent_vectors.shape == (2, 49, 2)
+    assert latent_vectors.shape == (2, 49, 128)
     assert observations.shape == (2, 784)
     assert log_prior.shape == (2,)
     assert log_codebook.shape == (2,)
@@ -112,7 +112,7 @@ def test_pixelcnn_categorical_prior_receives_wake_gradients():
     torch.manual_seed(106)
     model = WakeSleepModel(
         num_components=49,
-        latent_dim=2,
+        latent_dim=128,
         observation_dim=784,
         recognition_architecture="conv",
         decoder_architecture="conv",
@@ -146,7 +146,7 @@ def test_pixelcnn_prior_drives_standard_sleep_sampling():
 
     model = WakeSleepModel(
         num_components=49,
-        latent_dim=2,
+        latent_dim=128,
         observation_dim=784,
         recognition_architecture="conv",
         decoder_architecture="conv",
@@ -164,7 +164,7 @@ def test_pixelcnn_prior_drives_standard_sleep_sampling():
 
     assert torch.isfinite(terms.total)
     assert terms.diagnostics.component_indices.shape == (98,)
-    assert terms.diagnostics.posterior_means.shape == (98, 2)
+    assert terms.diagnostics.posterior_means.shape == (98, 128)
 
 
 def test_pixelcnn_prior_completes_alternating_wake_sleep_step():
@@ -177,7 +177,7 @@ def test_pixelcnn_prior_completes_alternating_wake_sleep_step():
 
     model = WakeSleepModel(
         num_components=49,
-        latent_dim=2,
+        latent_dim=128,
         observation_dim=784,
         recognition_architecture="conv",
         decoder_architecture="conv",
@@ -217,7 +217,7 @@ def test_pixelcnn_trainer_rejects_factorized_training_options():
 
     model = WakeSleepModel(
         num_components=49,
-        latent_dim=2,
+        latent_dim=128,
         observation_dim=784,
         recognition_architecture="conv",
         decoder_architecture="conv",
