@@ -77,6 +77,12 @@ class WakeSleepModel(nn.Module):
         spatial_grid_size: int | None = None,
         recognition_conv_channels: tuple[int, ...] | None = None,
         decoder_conv_channels: tuple[int, ...] | None = None,
+        recognition_convs_per_scale: int = 1,
+        recognition_conv_kernel_size: int = 3,
+        recognition_downsampling_mode: str = "strided_conv",
+        decoder_convs_per_scale: int = 1,
+        decoder_conv_kernel_size: int = 3,
+        decoder_upsampling_mode: str = "nearest",
     ) -> None:
         super().__init__()
 
@@ -98,6 +104,9 @@ class WakeSleepModel(nn.Module):
             decoder_conv_layers=decoder_conv_layers,
             spatial_grid_size=spatial_grid_size,
             decoder_conv_channels=decoder_conv_channels,
+            decoder_convs_per_scale=decoder_convs_per_scale,
+            decoder_conv_kernel_size=decoder_conv_kernel_size,
+            decoder_upsampling_mode=decoder_upsampling_mode,
             learnable_prior=learnable_prior,
             decoder_activation=decoder_activation,
             decoder_weight_init=decoder_weight_init,
@@ -130,6 +139,9 @@ class WakeSleepModel(nn.Module):
             conv_layers=recognition_conv_layers,
             spatial_grid_size=spatial_grid_size,
             conv_channels=recognition_conv_channels,
+            convs_per_scale=recognition_convs_per_scale,
+            conv_kernel_size=recognition_conv_kernel_size,
+            downsampling_mode=recognition_downsampling_mode,
         )
 
         self.num_components = num_components
