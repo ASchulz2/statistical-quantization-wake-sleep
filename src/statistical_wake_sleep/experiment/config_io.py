@@ -7,7 +7,10 @@ from dataclasses import dataclass, fields
 from pathlib import Path
 from typing import Any
 
-from statistical_wake_sleep.experiment.config import ExperimentOptions, ExperimentSettings
+from statistical_wake_sleep.experiment.config import (
+    ExperimentOptions,
+    ExperimentSettings,
+)
 from statistical_wake_sleep.objectives import (
     GenerativeRegularizerWeights,
     ObjectiveConfig,
@@ -94,7 +97,10 @@ def parse_experiment_config(
     legacy_prior = settings_values.pop("categorical_prior", None)
     if legacy_prior is not None:
         if "categorical_prior" in options_values:
-            raise ValueError("categorical_prior must be specified in either settings or options, not both.")
+            raise ValueError(
+                "categorical_prior must be specified in either settings "
+                "or options, not both."
+            )
         options_values["categorical_prior"] = legacy_prior
     _reject_unknown_keys(settings_values, setting_fields, "settings")
 
@@ -195,7 +201,11 @@ def load_experiment_config(
     return parse_experiment_config(payload, base_dir=base_dir, source_path=config_path)
 
 
-def validate_config_text(text: str, *, base_dir: str | Path | None = None) -> ExperimentConfigDocument:
+def validate_config_text(
+    text: str,
+    *,
+    base_dir: str | Path | None = None,
+) -> ExperimentConfigDocument:
     """Parse JSON editor contents and run complete experiment validation."""
     try:
         payload = json.loads(text)

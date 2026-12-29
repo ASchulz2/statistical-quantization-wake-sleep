@@ -11,7 +11,7 @@ import subprocess
 import sys
 import uuid
 from ctypes import wintypes
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -22,7 +22,7 @@ _ACTIVE_STATES = {"queued", "running", "stopping"}
 
 
 def _utc_now() -> str:
-    return datetime.now(timezone.utc).isoformat()
+    return datetime.now(UTC).isoformat()
 
 
 def _write_json_atomic(path: Path, payload: dict[str, Any]) -> None:

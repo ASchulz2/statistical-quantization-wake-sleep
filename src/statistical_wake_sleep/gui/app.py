@@ -522,7 +522,10 @@ def dashboard() -> None:
 
             def start_generation() -> None:
                 if not checkpoint_select.value:
-                    ui.notify("No checkpoint is available. Train or select a run first.", type="warning")
+                    ui.notify(
+                        "No checkpoint is available. Train or select a run first.",
+                        type="warning",
+                    )
                     return
                 try:
                     job = JOB_MANAGER.start_generation(

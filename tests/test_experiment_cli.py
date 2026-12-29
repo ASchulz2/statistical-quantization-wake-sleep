@@ -571,6 +571,7 @@ def test_parse_arguments_allows_resume_with_json_configuration(tmp_path, monkeyp
 
 def test_parse_arguments_rejects_mixing_json_and_individual_options(tmp_path) -> None:
     import json
+
     import pytest
 
     config_path = tmp_path / "config.json"
