@@ -10,6 +10,7 @@ from torch.nn import functional as F
 from .image_geometry import (
     ImageShape,
     spatial_downsampling_stages,
+    spatial_pyramid_shapes,
 )
 from .networks import (
     ActivationName,
@@ -155,6 +156,7 @@ class SpatialPyramidEncoder(nn.Module):
 
         self.image_shape = image_shape
         self.grid_shape = grid_shape
+        self.scale_shapes = spatial_pyramid_shapes(image_shape, grid_shape)
         self.num_downsampling_stages = spatial_downsampling_stages(
             image_shape,
             grid_shape,
@@ -178,12 +180,25 @@ class SpatialPyramidEncoder(nn.Module):
             if scale_index == 0:
                 downsampler: nn.Module = nn.Identity()
                 first_stride = 1
-            elif downsampling_mode == "max_pool":
-                downsampler = nn.MaxPool2d(kernel_size=2, stride=2)
-                first_stride = 1
             else:
-                downsampler = nn.Identity()
-                first_stride = 2
+                previous_shape = self.scale_shapes[scale_index - 1]
+                target_shape = self.scale_shapes[scale_index]
+                is_exact_halving = target_shape == (
+                    previous_shape[0] // 2,
+                    previous_shape[1] // 2,
+                )
+                if is_exact_halving and downsampling_mode == "max_pool":
+                    downsampler = nn.MaxPool2d(kernel_size=2, stride=2)
+                    first_stride = 1
+                elif is_exact_halving:
+                    downsampler = nn.Identity()
+                    first_stride = 2
+                elif downsampling_mode == "max_pool":
+                    downsampler = nn.AdaptiveMaxPool2d(target_shape)
+                    first_stride = 1
+                else:
+                    downsampler = nn.AdaptiveAvgPool2d(target_shape)
+                    first_stride = 1
 
             block = ConvScaleBlock(
                 in_channels,
@@ -221,7 +236,7 @@ class SpatialPyramidEncoder(nn.Module):
 
 
 class SpatialUpsamplingBlock(nn.Module):
-    """Upsample by two, then apply a plain convolutional feature stack."""
+    """Resize to the next pyramid scale, then convolve without residuals."""
 
     def __init__(
         self,
@@ -230,6 +245,7 @@ class SpatialUpsamplingBlock(nn.Module):
         *,
         convs_per_scale: int,
         kernel_size: int,
+        target_shape: tuple[int, int],
         upsampling_mode: str,
         activation: ActivationName,
         weight_init: WeightInitName,
@@ -241,6 +257,7 @@ class SpatialUpsamplingBlock(nn.Module):
         if upsampling_mode not in {"nearest", "bilinear"}:
             raise ValueError("upsampling_mode must be 'nearest' or 'bilinear'.")
         self.upsampling_mode = upsampling_mode
+        self.target_shape = target_shape
         self.convolutions = ConvScaleBlock(
             in_channels,
             out_channels,
@@ -261,7 +278,7 @@ class SpatialUpsamplingBlock(nn.Module):
         )
         features = F.interpolate(
             features,
-            scale_factor=2,
+            size=self.target_shape,
             mode=self.upsampling_mode,
             **interpolation_options,
         )
@@ -300,6 +317,7 @@ class SpatialPyramidDecoder(nn.Module):
 
         self.image_shape = image_shape
         self.grid_shape = grid_shape
+        self.scale_shapes = spatial_pyramid_shapes(image_shape, grid_shape)
         self.num_upsampling_stages = spatial_downsampling_stages(
             image_shape,
             grid_shape,
@@ -354,6 +372,7 @@ class SpatialPyramidDecoder(nn.Module):
                     self.channels[index + 1],
                     convs_per_scale=convs_per_scale,
                     kernel_size=kernel_size,
+                    target_shape=self.scale_shapes[-2 - index],
                     upsampling_mode=upsampling_mode,
                     activation=activation,
                     weight_init=weight_init,
