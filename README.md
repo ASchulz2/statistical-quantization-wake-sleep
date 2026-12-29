@@ -734,7 +734,7 @@ The main options are:
 | --latent-dim | 2 for global models; derived for spatial models | Dimension of each Gaussian codebook representation; for spatial models it must equal the recognition bottleneck and decoder input channels |
 | --num-mixtures | 5 | Number of per-pixel logistic mixture components for CIFAR10 |
 | --prior-layers | 5 | Number of masked residual convolution layers in the PixelCNN prior |
-| --wake-codebook-estimator | sampled | sampled, posterior, analytic (backward-compatible alias), or disabled; independent of initialization and codebook update strategy
+| --wake-codebook-estimator | sampled | sampled, posterior, analytic (backward-compatible alias), or disabled; independent of the codebook update strategy
 | --codebook-update | gradient | gradient descent or posterior-weighted online moments |
 | --online-moments-decay | 0.99 | EMA decay per reference batch |
 | --online-moments-min-effective-mass | 1.0 | Minimum decayed responsibility mass for updating a component |
@@ -748,7 +748,7 @@ The main options are:
 ### Example: posterior-driven gradient descent
 
 ```powershell
-ws-train --initialization random --codebook-update gradient --wake-codebook-estimator posterior --epochs 20
+ws-train --codebook-update gradient --wake-codebook-estimator posterior --epochs 20
 ```
 
 ### Posterior-driven codebook updates
@@ -826,13 +826,13 @@ estimator still gives a non-sampled codebook-loss diagnostic.
 ### Example: posterior-driven online codebook moments
 
 ```powershell
-ws-train --initialization random --codebook-update online-moments --wake-codebook-estimator posterior --online-moments-decay 0.99 --online-moments-min-effective-mass 1.0 --epochs 20
+ws-train --codebook-update online-moments --wake-codebook-estimator posterior --online-moments-decay 0.99 --online-moments-min-effective-mass 1.0 --epochs 20
 ```
 
 ### Example: online codebook moments with disabled Wake estimation
 
 ```powershell
-ws-train --initialization random --codebook-update online-moments --wake-codebook-estimator disabled --epochs 20
+ws-train --codebook-update online-moments --wake-codebook-estimator disabled --epochs 20
 ```
 
 ### Example: stratified Sleep sampling
