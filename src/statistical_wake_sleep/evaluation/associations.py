@@ -29,11 +29,15 @@ def evaluate_component_digit_associations(
     data_loader: Iterable[object],
     *,
     num_digits: int = 10,
+    num_shared_latent_samples: int = 8,
+    seed: int = 42,
 ) -> ComponentDigitAssociations:
     """Build a component-versus-digit contingency table.
 
-    Component assignments use argmax_k q_phi(k | x). Labels are used
-    exclusively for post-hoc evaluation.
+    Component assignments use argmax_k q_phi(k | x). For shared-latent
+    models, q_phi(k | x) is estimated by averaging q_phi(k | x,u) over
+    Monte Carlo samples from q_phi(u | x). Labels are used exclusively for
+    post-hoc evaluation.
 
     Returns CPU tensors:
         counts: (M, D), raw assignment counts.
@@ -49,6 +53,17 @@ def evaluate_component_digit_associations(
     ):
         raise ValueError("num_digits must be a positive integer.")
 
+    if (
+        isinstance(num_shared_latent_samples, bool)
+        or not isinstance(num_shared_latent_samples, int)
+        or num_shared_latent_samples <= 0
+    ):
+        raise ValueError(
+            "num_shared_latent_samples must be a positive integer."
+        )
+    if isinstance(seed, bool) or not isinstance(seed, int) or seed < 0:
+        raise ValueError("seed must be a nonnegative integer.")
+
     parameter = next(model.parameters(), None)
     if parameter is None:
         raise ValueError("The model must contain parameters.")
@@ -62,6 +77,8 @@ def evaluate_component_digit_associations(
         dtype=torch.long,
         device=device,
     )
+    generator = torch.Generator(device=device)
+    generator.manual_seed(seed)
 
     was_training = model.training
     model.eval()
@@ -117,9 +134,36 @@ def evaluate_component_digit_associations(
                         f"Labels must lie in [0, {num_digits - 1}]."
                     )
 
-                probabilities = model.recognition.component_probs(
-                    observations
-                )
+                if model.shared_latent_enabled:
+                    shared_context = (
+                        model.recognition.encode_shared_context(observations)
+                    )
+                    probability_sum = None
+                    for _ in range(num_shared_latent_samples):
+                        shared_latents = (
+                            model.recognition.sample_shared_from_context(
+                                shared_context,
+                                generator=generator,
+                            )
+                        )
+                        conditional_probabilities = (
+                            model.recognition.component_probs(
+                                observations,
+                                shared_latents=shared_latents,
+                            )
+                        )
+                        probability_sum = (
+                            conditional_probabilities
+                            if probability_sum is None
+                            else probability_sum + conditional_probabilities
+                        )
+                    assert probability_sum is not None
+                    probabilities = probability_sum / num_shared_latent_samples
+                else:
+                    probabilities = model.recognition.component_probs(
+                        observations
+                    )
+
                 if model.codebook_structure == "spatial":
                     probabilities = probabilities.reshape(
                         -1, num_components
