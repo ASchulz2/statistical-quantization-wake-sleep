@@ -448,7 +448,7 @@ def _print_experiment_configuration(
     print_model_specifications(components.model, settings)
     print_objective_configuration(
         options.objective_config,
-        shared_latent_enabled=components.model.shared_latent_enabled,
+        shared_latent_enabled=settings.shared_latent,
     )
 
 
@@ -670,9 +670,9 @@ def run_experiment(
             num_pixels=settings.image_shape[-2] * settings.image_shape[-1],
             num_latent_scalars=(
                 components.model.num_latent_positions
-                * components.model.latent_dim
+                * settings.latent_dim
             ),
-            shared_latent_enabled=components.model.shared_latent_enabled,
+            shared_latent_enabled=settings.shared_latent,
             objective_config=options.objective_config,
         )
 
