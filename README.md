@@ -918,7 +918,7 @@ architecture metadata default to MLP implementations.
 ws-train --dataset CIFAR10 --batch-size 32 --warmup-epochs 5 --warmup-conditional-codebook-kl-weight 0.05 --warmup-commitment-mse-weight 0.05 --latent-dim 128 --epochs 50
 ```
 
-For spatial convolutional models, `--latent-dim` defaults to the final recognition channel width. The first decoder channel width must match it. For example, recognition channels `32 64 128` and decoder channels `128 64 32` define a 128-dimensional codebook representation.
+For spatial convolutional models, `--latent-dim` defaults to the final recognition bottleneck channel width. That is also the input channel count of the generative decoder's latent projection; the projection's output width is independently configured by the first decoder feature width. For example, recognition channels `32 64 128`, decoder feature channels `64 64 32`, and `--latent-dim 128` define a 128-dimensional codebook representation.
 
 The configuration validates incompatible combinations before training starts.
 
