@@ -124,7 +124,7 @@ def test_spatial_validation_metrics_preserve_position_resolved_statistics(
     torch.manual_seed(321)
     model = WakeSleepModel(
         num_components=49,
-        latent_dim=2,
+        latent_dim=128,
         observation_dim=784,
         recognition_architecture="conv",
         decoder_architecture="conv",
@@ -1123,7 +1123,7 @@ def test_spatial_validation_metrics_count_all_latent_sites():
     torch.manual_seed(41)
     model = WakeSleepModel(
         num_components=49,
-        latent_dim=2,
+        latent_dim=128,
         observation_dim=784,
         recognition_architecture="conv",
         decoder_architecture="conv",
@@ -1158,7 +1158,7 @@ def test_spatial_validation_metrics_count_all_latent_sites():
 def test_pixelcnn_validation_uses_sampled_prior_marginals(monkeypatch):
     model = WakeSleepModel(
         num_components=49,
-        latent_dim=2,
+        latent_dim=128,
         observation_dim=784,
         recognition_architecture="conv",
         decoder_architecture="conv",
