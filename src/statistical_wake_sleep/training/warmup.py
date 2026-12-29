@@ -1,11 +1,11 @@
 from __future__ import annotations
 
+import dataclasses
 import json
 import os
+import pathlib
 import random
-from dataclasses import asdict, dataclass
-from pathlib import Path
-from typing import Any
+import typing
 
 import numpy as np
 import torch
@@ -23,7 +23,7 @@ from statistical_wake_sleep.objectives import (
 WARMUP_CHECKPOINT_VERSION = 1
 
 
-@dataclass(frozen=True, slots=True)
+@dataclasses.dataclasses.dataclass(frozen=True, slots=True)
 class WarmupEpochMetrics:
     """Sample-weighted metrics from one reconstruction warm-up epoch."""
 
@@ -36,7 +36,7 @@ class WarmupEpochMetrics:
     total_objective: float
 
 
-def _capture_rng_state() -> dict[str, Any]:
+def _capture_rng_state() -> dict[str, typing.Any]:
     """Capture Python, NumPy, CPU, and CUDA RNG state in safe primitives."""
     numpy_state = np.random.get_state()
     return {
@@ -57,7 +57,7 @@ def _capture_rng_state() -> dict[str, Any]:
     }
 
 
-def _restore_rng_state(state: dict[str, Any]) -> None:
+def _restore_rng_state(state: dict[str, typing.Any]) -> None:
     """Restore Python, NumPy, CPU, and CUDA RNG state."""
     random.setstate(state["python"])
     numpy_state = state["numpy"]
@@ -86,7 +86,7 @@ def _restore_rng_state(state: dict[str, Any]) -> None:
         torch.cuda.set_rng_state_all(cuda_states)
 
 
-def _capture_loader_state(loader: object) -> dict[str, Any]:
+def _capture_loader_state(loader: object) -> dict[str, typing.Any]:
     """Capture the DataLoader generator used by the training sampler."""
     num_workers = getattr(loader, "num_workers", 0)
     if num_workers != 0:
@@ -106,7 +106,7 @@ def _capture_loader_state(loader: object) -> dict[str, Any]:
     }
 
 
-def _restore_loader_state(state: dict[str, Any], loader: object) -> None:
+def _restore_loader_state(state: dict[str, typing.Any], loader: object) -> None:
     """Restore the training DataLoader generator."""
     num_workers = getattr(loader, "num_workers", 0)
     if num_workers != state["num_workers"] or num_workers != 0:
@@ -282,13 +282,13 @@ class ReconstructionWarmup:
 
     def save_checkpoint(
         self,
-        path: str | Path,
+        path: str | pathlib.Path,
         *,
         train_loader: object,
-        experiment_config: dict[str, Any],
-    ) -> Path:
+        experiment_config: dict[str, typing.Any],
+    ) -> pathlib.Path:
         """Atomically persist warm-up model, optimizer, RNG, and loader state."""
-        checkpoint_path = Path(path)
+        checkpoint_path = pathlib.Path(path)
         checkpoint_path.parent.mkdir(parents=True, exist_ok=True)
         payload = {
             "format_version": WARMUP_CHECKPOINT_VERSION,
@@ -296,7 +296,7 @@ class ReconstructionWarmup:
             "completed_epochs": self.completed_epochs,
             "model_state_dict": self.model.state_dict(),
             "optimizer_state_dict": self.optimizer.state_dict(),
-            "history": [asdict(metrics) for metrics in self.history],
+            "history": [dataclasses.asdict(metrics) for metrics in self.history],
             "experiment_config": experiment_config,
             "train_loader_state": _capture_loader_state(train_loader),
             "rng_state": _capture_rng_state(),
@@ -315,13 +315,13 @@ class ReconstructionWarmup:
 
     def load_checkpoint(
         self,
-        path: str | Path,
+        path: str | pathlib.Path,
         *,
         train_loader: object,
-        experiment_config: dict[str, Any],
+        experiment_config: dict[str, typing.Any],
     ) -> None:
         """Restore a warm-up checkpoint after validating its configuration."""
-        checkpoint_path = Path(path)
+        checkpoint_path = pathlib.Path(path)
         if not checkpoint_path.is_file():
             raise FileNotFoundError(
                 f"Warm-up checkpoint does not exist: {checkpoint_path}"
@@ -366,18 +366,18 @@ class ReconstructionWarmup:
 
     def save_history(
         self,
-        path: str | Path,
+        path: str | pathlib.Path,
         *,
-        experiment_config: dict[str, Any],
-    ) -> Path:
+        experiment_config: dict[str, typing.Any],
+    ) -> pathlib.Path:
         """Atomically persist human-readable warm-up metrics."""
-        history_path = Path(path)
+        history_path = pathlib.Path(path)
         history_path.parent.mkdir(parents=True, exist_ok=True)
         payload = {
             "phase": "reconstruction_warmup",
             "experiment_config": experiment_config,
             "completed_epochs": self.completed_epochs,
-            "epochs": [asdict(metrics) for metrics in self.history],
+            "epochs": [dataclasses.asdict(metrics) for metrics in self.history],
         }
         temporary_path = history_path.with_name(history_path.name + ".tmp")
         try:
