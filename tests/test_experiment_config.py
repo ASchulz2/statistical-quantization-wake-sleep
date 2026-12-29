@@ -137,16 +137,17 @@ def test_spatial_latent_dimension_is_derived_from_bottleneck_channels():
     custom = ExperimentSettings(
         dataset="CIFAR10",
         recognition_conv_channels=(32, 64, 96),
-        decoder_conv_channels=(96, 64, 32),
+        decoder_conv_channels=(64, 64, 32),
     )
     assert custom.latent_dim == 96
 
     with pytest.raises(ValueError, match="latent_dim"):
         ExperimentSettings(dataset="CIFAR10", latent_dim=2)
 
-    with pytest.raises(ValueError, match="channel dimensions must agree"):
+    with pytest.raises(ValueError, match="recognition bottleneck output channels"):
         ExperimentSettings(
             dataset="CIFAR10",
+            latent_dim=128,
             recognition_conv_channels=(32, 64, 96),
             decoder_conv_channels=(128, 64, 32),
         )
