@@ -12,6 +12,10 @@ from statistical_wake_sleep.training.sleep_diagnostics import (
     SleepMomentEMAValues,
 )
 from statistical_wake_sleep.training.trainer import WakeSleepTrainer
+from statistical_wake_sleep.training.warmup import (
+    ReconstructionWarmup,
+    WarmupEpochMetrics,
+)
 
 __all__ = [
     "EpochMetricAccumulator",
@@ -21,4 +25,6 @@ __all__ = [
     "SleepMomentEMA",
     "SleepMomentEMAValues",
     "WakeSleepTrainer",
+    "ReconstructionWarmup",
+    "WarmupEpochMetrics",
 ]
