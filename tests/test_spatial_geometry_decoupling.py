@@ -47,7 +47,7 @@ def test_recognition_pixelcnn_and_dmol_support_independent_geometry():
     assert model.spatial_grid_shape == (5, 5)
     assert logits.shape == (2, 25, 7)
     assert means.shape == (2, 25, 7, 128)
-    assert variances.shape == (2, 25, 7, 2)
+    assert variances.shape == (2, 25, 7, 128)
 
     component_maps, latent_vectors, generated = model.sample_prior(
         2,
