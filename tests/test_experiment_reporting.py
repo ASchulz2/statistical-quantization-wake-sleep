@@ -481,6 +481,14 @@ def test_check_finite_values_rejects_nonfinite_conditional_codebook_kl():
             "generative_codebook_standard_normal_kl",
             "Training codebook KL to standard normal is not finite",
         ),
+        (
+            "wake_shared_latent_prior_nll",
+            "Training shared-latent prior NLL is not finite",
+        ),
+        (
+            "sleep_shared_gaussian_posterior_nll",
+            "Training shared Gaussian posterior NLL is not finite",
+        ),
     ],
 )
 def test_check_finite_values_rejects_nonfinite_generative_regularizers(
@@ -588,7 +596,10 @@ def test_print_objective_configuration_includes_all_sleep_weights(capsys):
             moment_matching_variance_weight=2.5,
         ),
     )
-    print_objective_configuration(objective_config)
+    print_objective_configuration(
+        objective_config,
+        shared_latent_enabled=True,
+    )
     output = capsys.readouterr().out
 
     assert "Shared-latent prior NLL:            0.3" in output
