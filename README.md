@@ -508,7 +508,7 @@ By default, the runner performs five reconstruction warm-up epochs on real train
 \bar z_\ell(x)
 =
 \sum_{k=1}^{M}
-q_\phi(k_\ell=k\mid x),
+q_\phi(k_\ell=k\mid x)\,
 m_{\phi,\ell k}(x),
 \qquad
 \bar z(x)=(\bar z_1(x),\ldots,\bar z_L(x)).
