@@ -573,7 +573,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--recognition-downsampling-mode",
         choices=("strided_conv", "max_pool"),
         default=settings_defaults.recognition_downsampling_mode,
-        help="Downsampling operation used to move between recognition scales.",
+        help=(
+            "Downsampling operation used between recognition scales. For a final "
+            "non-halving transition, the selected average/max adaptive pool "
+            "targets the exact latent-grid size."
+        ),
     )
     parser.add_argument(
         "--recognition-activation",
