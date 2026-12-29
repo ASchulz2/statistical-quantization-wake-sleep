@@ -16,9 +16,9 @@ from statistical_wake_sleep.evaluation.samples import (
     plot_generations,
     plot_prior_generation_comparison,
     plot_reconstructions,
+    plot_shared_latent_posterior_maps,
     plot_spatial_component_mean_decodings,
     plot_spatial_prior_map_generations,
-    plot_shared_latent_posterior_maps,
 )
 from statistical_wake_sleep.evaluation.visualization import (
     plot_experiment_history,
