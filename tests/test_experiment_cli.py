@@ -15,8 +15,9 @@ def test_parse_arguments_uses_experiment_defaults() -> None:
     assert config.settings.batch_size == 128
     assert config.settings.num_workers == 0
     assert config.options.epochs == 10
-    assert config.options.initialization == "random"
     assert config.options.wake_codebook_estimator == "sampled"
+    assert config.options.warmup_epochs == 5
+    assert config.settings.latent_dim == 2
     assert config.checkpoint_root.name == "checkpoints"
     assert config.options.objective_config.recognition.commitment_mse == 0.0
     assert config.options.objective_config.sleep.moment_matching == 0.0
@@ -69,32 +70,56 @@ def test_parse_arguments_accepts_general_settings() -> None:
     assert config.checkpoint_root.name == "experiments"
 
 
-def test_parse_arguments_accepts_stage2_configuration() -> None:
+def test_parse_arguments_accepts_warmup_and_latent_dimension_settings() -> None:
     config = cli.parse_arguments(
         [
-            "--initialization",
-            "posterior-codebook",
-            "--mutual-information-weight",
+            "--dataset",
+            "CIFAR10",
+            "--num-components",
+            "256",
+            "--latent-dim",
+            "96",
+            "--recognition-conv-channels",
+            "32",
+            "64",
+            "96",
+            "--decoder-conv-channels",
+            "96",
+            "64",
+            "32",
+            "--warmup-epochs",
+            "7",
+            "--warmup-reconstruction-weight",
+            "1.5",
+            "--warmup-conditional-codebook-kl-weight",
+            "0.025",
+            "--warmup-commitment-mse-weight",
+            "0.075",
+            "--warmup-mutual-information-weight",
             "0.5",
         ]
     )
 
-    assert config.options.initialization == "posterior-codebook"
-    assert config.options.mutual_information_weight == 0.5
+    assert config.settings.latent_dim == 96
+    assert config.settings.recognition_conv_channels[-1] == 96
+    assert config.settings.decoder_conv_channels[0] == 96
+    assert config.options.warmup_epochs == 7
+    assert config.options.warmup_reconstruction_weight == 1.5
+    assert config.options.warmup_conditional_codebook_kl_weight == 0.025
+    assert config.options.warmup_commitment_mse_weight == 0.075
+    assert config.options.warmup_mutual_information_weight == 0.5
 
 
-def test_parse_arguments_accepts_analytic_estimator_with_random_initialization() -> None:
-    config = cli.parse_arguments(
-        [
-            "--initialization",
-            "random",
-            "--wake-codebook-estimator",
-            "analytic",
-        ]
-    )
+def test_cifar10_latent_dimension_defaults_to_recognition_bottleneck() -> None:
+    config = cli.parse_arguments(["--dataset", "CIFAR10"])
+    assert config.settings.latent_dim == 128
 
-    assert config.options.initialization == "random"
-    assert config.options.wake_codebook_estimator == "analytic"
+
+def test_removed_initialization_modes_are_not_accepted() -> None:
+    import pytest
+
+    with pytest.raises(SystemExit):
+        cli.parse_arguments(["--initialization", "stage2-checkpoint"])
 
 
 def test_parse_arguments_accepts_posterior_estimator() -> None:
