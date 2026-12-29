@@ -491,7 +491,7 @@ def run_experiment(
         )
 
         if options.resume:
-            print(f"\\nLoading warm-up checkpoint: {paths.warmup_latest}")
+            print(f"\nLoading warm-up checkpoint: {paths.warmup_latest}")
             warmup.load_checkpoint(
                 paths.warmup_latest,
                 train_loader=components.data.train,
@@ -515,7 +515,7 @@ def run_experiment(
         while warmup.completed_epochs < options.warmup_epochs:
             warmup_metrics = warmup.train_epoch(components.data.train)
             print(
-                f"\\nWarm-up epoch {warmup_metrics.epoch}/"
+                f"\nWarm-up epoch {warmup_metrics.epoch}/"
                 f"{options.warmup_epochs}"
             )
             print(
