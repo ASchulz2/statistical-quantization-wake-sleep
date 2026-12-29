@@ -374,7 +374,7 @@ def test_factory_wires_native_cifar10_rgb_pipeline(monkeypatch):
     # The factory places the model on the trainer's selected device. Match
     # every direct decoder input to that device (CUDA when available).
     device = next(decoder.parameters()).device
-    latents = torch.randn(2, 16, 2, device=device)
+    latents = torch.randn(2, 16, components.model.latent_dim, device=device)
     assert decoder(latents).shape == (2, 70, 32, 32)
 
     observations = torch.rand(2, 3072, device=device) * 2.0 - 1.0
@@ -441,4 +441,4 @@ def test_factory_forwards_custom_spatial_pyramid_channel_schedules():
     assert [
         (layer.in_channels, layer.out_channels)
         for layer in decoder_convolutions
-    ] == [(2, 128), (128, 96), (96, 64), (64, 48), (48, 10)]
+    ] == [(128, 128), (128, 96), (96, 64), (64, 48), (48, 10)]
