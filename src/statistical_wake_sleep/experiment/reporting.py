@@ -635,7 +635,8 @@ def print_epoch_metrics(
         )
         print(
             "  Sleep conditional NLL/scalar:  "
-            f"{training_metrics.sleep_conditional_gaussian_posterior_nll / num_latent_scalars:.6f} nats"
+            f"{training_metrics.sleep_conditional_gaussian_posterior_nll / num_latent_scalars:.6f} "
+            "nats"
         )
         if shared_latent_enabled:
             print(
@@ -644,7 +645,8 @@ def print_epoch_metrics(
             )
             print(
                 "  Sleep shared-posterior NLL/scalar: "
-                f"{training_metrics.sleep_shared_gaussian_posterior_nll / num_latent_scalars:.6f} nats"
+                f"{training_metrics.sleep_shared_gaussian_posterior_nll / num_latent_scalars:.6f} "
+                "nats"
             )
 
     print("\nValidation")
