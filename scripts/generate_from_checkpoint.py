@@ -38,7 +38,12 @@ def _settings_from_checkpoint_config(
         if name in allowed_fields
     }
 
-    for name in ("decoder_hidden_dims", "recognition_hidden_dims"):
+    for name in (
+        "decoder_hidden_dims",
+        "recognition_hidden_dims",
+        "recognition_conv_channels",
+        "decoder_conv_channels",
+    ):
         if name in settings_values:
             dimensions = settings_values[name]
             if not isinstance(dimensions, (list, tuple)):
@@ -82,6 +87,14 @@ def _create_model(
         recognition_conv_layers=settings.recognition_conv_layers,
         decoder_conv_layers=settings.decoder_conv_layers,
         spatial_grid_size=settings.spatial_grid_size,
+        recognition_conv_channels=settings.recognition_conv_channels,
+        decoder_conv_channels=settings.decoder_conv_channels,
+        recognition_convs_per_scale=settings.recognition_convs_per_scale,
+        recognition_conv_kernel_size=settings.recognition_conv_kernel_size,
+        recognition_downsampling_mode=settings.recognition_downsampling_mode,
+        decoder_convs_per_scale=settings.decoder_convs_per_scale,
+        decoder_conv_kernel_size=settings.decoder_conv_kernel_size,
+        decoder_upsampling_mode=settings.decoder_upsampling_mode,
         image_shape=settings.image_shape,
         observation_model=settings.observation_model,
         decoder_num_mixtures=settings.decoder_num_mixtures,
