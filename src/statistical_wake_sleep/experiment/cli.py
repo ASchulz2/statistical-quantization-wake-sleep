@@ -5,8 +5,9 @@ from __future__ import annotations
 
 import argparse
 import math
+import sys
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from statistical_wake_sleep.experiment.artifacts import (
@@ -16,6 +17,7 @@ from statistical_wake_sleep.experiment.config import (
     ExperimentOptions,
     ExperimentSettings,
 )
+from statistical_wake_sleep.experiment.config_io import load_experiment_config
 from statistical_wake_sleep.experiment.runner import (
     ExperimentRun,
     run_experiment,
@@ -146,6 +148,15 @@ def build_parser() -> argparse.ArgumentParser:
 
     parser = argparse.ArgumentParser(
         description="Train a statistical Wake-Sleep image model."
+    )
+    parser.add_argument(
+        "--config",
+        type=Path,
+        default=None,
+        help=(
+            "Load a versioned JSON experiment configuration. When used, only "
+            "--resume or --restart may accompany it."
+        ),
     )
 
     mode = parser.add_mutually_exclusive_group()
@@ -722,7 +733,40 @@ def parse_arguments(
 ) -> ExperimentCLIConfig:
     """Parse arguments and construct validated experiment dataclasses."""
     parser = build_parser()
-    args = parser.parse_args(argv)
+    raw_arguments = list(argv) if argv is not None else sys.argv[1:]
+    args = parser.parse_args(raw_arguments)
+    if args.config is not None:
+        allowed_options = {"--config", "--resume", "--restart"}
+        unsupported = [
+            token
+            for token in raw_arguments
+            if token.startswith("-")
+            and token.split("=", maxsplit=1)[0] not in allowed_options
+        ]
+        if unsupported:
+            parser.error(
+                "--config cannot be combined with individual experiment options; "
+                "edit the JSON file instead. Allowed lifecycle flags: "
+                "--resume and --restart."
+            )
+        try:
+            document = load_experiment_config(
+                args.config,
+                base_dir=Path.cwd(),
+            )
+            options = replace(
+                document.options,
+                resume=args.resume,
+                restart=args.restart,
+            )
+        except (FileNotFoundError, TypeError, ValueError) as error:
+            parser.error(str(error))
+        return ExperimentCLIConfig(
+            settings=document.settings,
+            options=options,
+            checkpoint_root=document.checkpoint_root,
+        )
+
     settings_defaults = ExperimentSettings()
     options_defaults = ExperimentOptions()
 
