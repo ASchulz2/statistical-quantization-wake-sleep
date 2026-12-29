@@ -429,7 +429,7 @@ def test_default_mlp_decoder_preserves_legacy_state_dict_keys():
     ]
 
 
-def test_decoder_uses_configurable_convolutional_channel_schedule():
+def test_decoder_uses_configurable_non_residual_spatial_upsampling_pyramid():
     decoder = BernoulliDecoder(
         latent_dim=2,
         observation_dim=3 * 32 * 32,
@@ -437,18 +437,23 @@ def test_decoder_uses_configurable_convolutional_channel_schedule():
         codebook_structure="spatial",
         image_shape=(3, 32, 32),
         spatial_grid_size=4,
-        conv_layers=2,
-        conv_channels=(48, 24, 12),
+        conv_channels=(48, 40, 32, 24),
+        convs_per_scale=2,
+        conv_kernel_size=5,
+        upsampling_mode="bilinear",
     )
-    assert decoder.spatial_projection.in_channels == 2
-    assert decoder.spatial_projection.out_channels == 48
+    assert decoder.spatial_pyramid.projection.in_channels == 2
+    assert decoder.spatial_pyramid.projection.out_channels == 48
+    assert decoder.spatial_pyramid.num_upsampling_stages == 3
+    assert len(decoder.spatial_pyramid.upsampling_blocks) == 3
     convolutions = [
-        layer for layer in decoder.network
-        if isinstance(layer, (nn.Conv2d, nn.ConvTranspose2d))
+        layer
+        for module in (decoder.spatial_pyramid, decoder.network)
+        for layer in module.modules()
+        if isinstance(layer, nn.Conv2d)
     ]
-    assert [(layer.in_channels, layer.out_channels) for layer in convolutions] == [
-        (48, 24), (24, 12), (12, 3)
-    ]
+    assert convolutions[-1].out_channels == 3
+    assert all(layer.kernel_size == (5, 5) for layer in convolutions)
     latents = torch.randn(2, 16, 2)
     logits = decoder(latents)
     assert logits.shape == (2, 3 * 32 * 32)
@@ -456,7 +461,7 @@ def test_decoder_uses_configurable_convolutional_channel_schedule():
     assert all(layer.weight.grad is not None for layer in convolutions)
 
 
-def test_decoder_rejects_invalid_convolutional_channel_schedules():
+def test_decoder_rejects_invalid_spatial_pyramid_channel_schedules():
     common = {
         "latent_dim": 2,
         "observation_dim": 3 * 32 * 32,
@@ -464,9 +469,8 @@ def test_decoder_rejects_invalid_convolutional_channel_schedules():
         "codebook_structure": "spatial",
         "image_shape": (3, 32, 32),
         "spatial_grid_size": 4,
-        "conv_layers": 1,
     }
-    with pytest.raises(ValueError, match="projection width"):
-        BernoulliDecoder(**common, conv_channels=(64,))
+    with pytest.raises(ValueError, match="one width per spatial scale"):
+        BernoulliDecoder(**common, conv_channels=(64, 32))
     with pytest.raises(ValueError, match="positive integers"):
-        BernoulliDecoder(**common, conv_channels=(64, 0))
+        BernoulliDecoder(**common, conv_channels=(64, 48, 32, 0))
