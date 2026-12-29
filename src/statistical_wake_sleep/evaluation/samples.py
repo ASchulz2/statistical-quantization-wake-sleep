@@ -580,7 +580,7 @@ def _sample_scaled_prior_latents(
     *,
     generator: torch.Generator,
 ) -> tuple[Tensor, Tensor, Tensor | None]:
-    """Sample u, categorical maps, and codebook latents with scaled spread."""
+    """Return sampled component maps, codebook latents, and optional shared fields."""
     _validate_standard_deviation_scale(standard_deviation_scale)
 
     codebook = model.generative.codebook
