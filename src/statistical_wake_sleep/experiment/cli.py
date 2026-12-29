@@ -444,8 +444,9 @@ def build_parser() -> argparse.ArgumentParser:
         type=positive_int,
         default=None,
         help=(
-            "Side length of the square spatial latent grid. The encoder downsamples "
-            "by factors of two until this grid is reached; generation starts here."
+            "Side length of the square spatial latent grid. Intermediate encoder scales "
+            "halve the image; the final transition reaches this exact grid, "
+            "where generation starts."
         ),
     )
     parser.add_argument(
