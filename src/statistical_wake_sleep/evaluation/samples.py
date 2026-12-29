@@ -1066,7 +1066,7 @@ def plot_component_mean_decodings(
                 decoder_latents = means
             shared_latents = _sample_shared_prior_latents(
                 model,
-                num_components,
+                model.generative.num_components,
                 generator=generator,
             )
             if signed_rgb:
