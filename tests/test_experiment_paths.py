@@ -41,7 +41,7 @@ def test_analytic_estimator_has_distinct_path_without_staged_initialization():
         ExperimentSettings(),
     )
 
-    assert paths.checkpoint_dir.name == "mnist_ws_seed42_warmup5_1_0p05_0p05_0_wake_analytic"
+    assert paths.checkpoint_dir.name == "mnist_ws_seed42_wake_analytic_warmup5_1_0p05_0p05_0"
 
 
 def test_online_moments_hyperparameters_are_part_of_experiment_path():
@@ -170,7 +170,7 @@ def test_default_network_configuration_has_no_path_suffix():
     )
 
     assert "_netcfg_" not in paths.checkpoint_dir.name
-    assert paths.checkpoint_dir == Path("checkpoints/mnist_ws_seed42")
+    assert paths.checkpoint_dir == Path("checkpoints/mnist_ws_seed42_warmup5_1_0p05_0p05_0")
 
 
 
@@ -254,7 +254,7 @@ def test_sleep_moment_matching_weights_have_distinct_checkpoint_paths():
     )
     moment_paths = ExperimentPaths.create(moment_options, settings)
 
-    assert default_paths.checkpoint_dir.name == "mnist_ws_seed42"
+    assert default_paths.checkpoint_dir.name == "mnist_ws_seed42_warmup5_1_0p05_0p05_0"
     assert moment_paths.checkpoint_dir.name.endswith(
         "_sleepmm_0p1_var2"
     )
