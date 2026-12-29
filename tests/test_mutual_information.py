@@ -87,7 +87,7 @@ def test_mutual_information_is_nonnegative_and_bounded():
 def test_spatial_mutual_information_is_additive_over_latent_sites():
     model = WakeSleepModel(
         num_components=49,
-        latent_dim=2,
+        latent_dim=128,
         observation_dim=784,
         recognition_architecture="conv",
         decoder_architecture="conv",
