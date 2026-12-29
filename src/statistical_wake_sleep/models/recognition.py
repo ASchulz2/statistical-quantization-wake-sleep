@@ -26,6 +26,11 @@ from .networks import (
     initialize_conv2d_layer,
     initialize_linear_layer,
 )
+from .shared_latent import (
+    SharedLatentContext,
+    diagonal_normal_log_prob,
+    sample_diagonal_normal,
+)
 
 
 class RecognitionModel(nn.Module):
@@ -79,6 +84,8 @@ class RecognitionModel(nn.Module):
         convs_per_scale: int = 1,
         conv_kernel_size: int = 3,
         downsampling_mode: str = "strided_conv",
+        shared_latent: bool = False,
+        shared_conditioning_layers: int = 4,
     ) -> None:
         super().__init__()
 
@@ -92,6 +99,16 @@ class RecognitionModel(nn.Module):
             )
         if codebook_structure == "spatial" and architecture != "conv":
             raise ValueError("A spatial codebook requires the convolutional encoder.")
+        if not isinstance(shared_latent, bool):
+            raise TypeError("shared_latent must be a boolean.")
+        if shared_latent and codebook_structure != "spatial":
+            raise ValueError("A shared spatial latent requires a spatial codebook.")
+        if (
+            isinstance(shared_conditioning_layers, bool)
+            or not isinstance(shared_conditioning_layers, int)
+            or shared_conditioning_layers <= 0
+        ):
+            raise ValueError("shared_conditioning_layers must be a positive integer.")
         if observation_dim <= 0:
             raise ValueError("observation_dim must be positive.")
         if num_components <= 0:
@@ -205,6 +222,16 @@ class RecognitionModel(nn.Module):
         self.downsampling_mode = downsampling_mode
         self.num_spatial_downsampling_stages = downsampling_stages
         self.variance_floor = float(variance_floor)
+        self.shared_latent_enabled = shared_latent
+        self.shared_conditioning_layers = shared_conditioning_layers
+        self.feature_channels = (
+            resolved_conv_channels[-1] if codebook_structure == "spatial" else None
+        )
+        if shared_latent and resolved_conv_channels[-1] != latent_dim:
+            raise ValueError(
+                "A shared spatial latent requires latent_dim to equal the "
+                "recognition bottleneck channel count."
+            )
 
         # Shared observation encoder. The MLP path preserves the original
         # module layout and state-dictionary keys for existing checkpoints.
@@ -366,9 +393,195 @@ class RecognitionModel(nn.Module):
         nn.init.zeros_(self.raw_variance_head.weight)
         nn.init.constant_(self.raw_variance_head.bias, raw_initial)
 
+        if self.shared_latent_enabled:
+            self.shared_mean_head = nn.Conv2d(
+                self.feature_channels,
+                latent_dim,
+                kernel_size=1,
+            )
+            self.shared_raw_variance_head = nn.Conv2d(
+                self.feature_channels,
+                latent_dim,
+                kernel_size=1,
+            )
+            initialize_conv2d_layer(
+                self.shared_mean_head,
+                activation="identity",
+                weight_init=head_weight_init,
+                bias_init=head_bias_init,
+                bias_value=head_bias_value,
+            )
+            nn.init.zeros_(self.shared_raw_variance_head.weight)
+            nn.init.constant_(self.shared_raw_variance_head.bias, raw_initial)
+
+            conditional_layers: list[nn.Module] = []
+            in_channels = self.feature_channels + latent_dim
+            for _ in range(shared_conditioning_layers):
+                convolution = nn.Conv2d(
+                    in_channels,
+                    self.feature_channels,
+                    kernel_size=3,
+                    padding=1,
+                )
+                initialize_conv2d_layer(
+                    convolution,
+                    activation=activation,
+                    weight_init=weight_init,
+                    bias_init=bias_init,
+                    bias_value=bias_value,
+                    negative_slope=negative_slope,
+                )
+                conditional_layers.extend(
+                    (
+                        convolution,
+                        create_activation(
+                            activation,
+                            negative_slope=negative_slope,
+                        ),
+                    )
+                )
+                in_channels = self.feature_channels
+            self.shared_conditioning_network = nn.Sequential(
+                *conditional_layers
+            )
+
+    def encode_shared_context(
+        self,
+        x: torch.Tensor,
+    ) -> SharedLatentContext:
+        """Encode an observation batch and return q(u | x) parameters.
+
+        The shared Gaussian parameters use channel-last layout (B, H, W, D).
+        The retained deterministic features remain channels-first for the
+        convolutional recognition heads.
+        """
+        if not self.shared_latent_enabled:
+            raise RuntimeError(
+                "encode_shared_context requires shared_latent=True."
+            )
+        if x.ndim != 2 or x.shape[1] != self.observation_dim:
+            raise ValueError(
+                "Shared spatial recognition expects observations with shape "
+                f"(batch, {self.observation_dim})."
+            )
+
+        images = x.reshape(-1, *self.image_shape)
+        features = self.encoder(images)
+        if tuple(features.shape[-2:]) != self.spatial_shape:
+            raise RuntimeError(
+                "Recognition features must terminate exactly at the spatial "
+                f"latent grid {self.spatial_shape}; received "
+                f"{tuple(features.shape[-2:])}."
+            )
+
+        shared_mean = self.shared_mean_head(features).permute(0, 2, 3, 1)
+        raw_variance = self.shared_raw_variance_head(features).permute(
+            0, 2, 3, 1
+        )
+        shared_variance = self.variance_floor + F.softplus(raw_variance)
+
+        return SharedLatentContext(
+            features=features,
+            mean=shared_mean.contiguous(),
+            variance=shared_variance.contiguous(),
+        )
+
+    def conditional_parameters_from_context(
+        self,
+        context: SharedLatentContext,
+        shared_latents: torch.Tensor,
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        """Return q(k | x,u) and q(z | x,u,k) parameters."""
+        if not self.shared_latent_enabled:
+            raise RuntimeError(
+                "Conditional shared-latent parameters require shared_latent=True."
+            )
+        if not isinstance(context, SharedLatentContext):
+            raise TypeError("context must be a SharedLatentContext instance.")
+        if shared_latents.shape != context.mean.shape:
+            raise ValueError(
+                "shared_latents must have shape "
+                f"{tuple(context.mean.shape)}; received "
+                f"{tuple(shared_latents.shape)}."
+            )
+        if shared_latents.device != context.features.device:
+            raise ValueError("shared_latents and recognition features must share a device.")
+        if shared_latents.dtype != context.features.dtype:
+            raise ValueError("shared_latents and recognition features must share a dtype.")
+
+        shared_channels_first = shared_latents.permute(0, 3, 1, 2)
+        conditional_input = torch.cat(
+            (context.features, shared_channels_first),
+            dim=1,
+        )
+        features = self.shared_conditioning_network(conditional_input)
+
+        batch_size, _, height, width = features.shape
+        logits = self.component_head(features).permute(0, 2, 3, 1)
+        logits = logits.reshape(
+            batch_size,
+            height * width,
+            self.num_components,
+        )
+        means_map = self.mean_head(features).reshape(
+            batch_size,
+            self.num_components,
+            self.latent_dim,
+            height,
+            width,
+        )
+        means = means_map.permute(0, 3, 4, 1, 2).reshape(
+            batch_size,
+            height * width,
+            self.num_components,
+            self.latent_dim,
+        )
+        raw_variance_map = self.raw_variance_head(features).reshape(
+            batch_size,
+            self.num_components,
+            self.latent_dim,
+            height,
+            width,
+        )
+        raw_variances = raw_variance_map.permute(0, 3, 4, 1, 2).reshape(
+            batch_size,
+            height * width,
+            self.num_components,
+            self.latent_dim,
+        )
+        variances = self.variance_floor + F.softplus(raw_variances)
+        return logits, means, variances
+
+    @staticmethod
+    def sample_shared_from_context(
+        context: SharedLatentContext,
+        *,
+        generator: torch.Generator | None = None,
+    ) -> torch.Tensor:
+        """Reparameterize q(u | x), returning (B, H, W, D)."""
+        return sample_diagonal_normal(
+            context.mean,
+            context.variance,
+            generator=generator,
+        )
+
+    @staticmethod
+    def shared_log_prob_from_context(
+        context: SharedLatentContext,
+        shared_latents: torch.Tensor,
+    ) -> torch.Tensor:
+        """Evaluate log q(u | x), returning one scalar per observation."""
+        return diagonal_normal_log_prob(
+            shared_latents,
+            context.mean,
+            context.variance,
+        ).sum(dim=(-3, -2, -1))
+
     def forward(
         self,
         x: torch.Tensor,
+        *,
+        shared_latents: torch.Tensor | None = None,
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         """Return posterior logits, means, and variances.
 
@@ -385,6 +598,25 @@ class RecognitionModel(nn.Module):
             raise ValueError(
                 f"Expected observations with final dimension "
                 f"{self.observation_dim}; received shape {tuple(x.shape)}."
+            )
+
+        if self.shared_latent_enabled:
+            if x.ndim != 2:
+                raise ValueError(
+                    "Shared spatial recognition expects observations with "
+                    "shape (batch, observation_dim)."
+                )
+            context = self.encode_shared_context(x)
+            conditioning_latents = (
+                context.mean if shared_latents is None else shared_latents
+            )
+            return self.conditional_parameters_from_context(
+                context,
+                conditioning_latents,
+            )
+        if shared_latents is not None:
+            raise ValueError(
+                "shared_latents can only be supplied when shared_latent=True."
             )
 
         if self.architecture == "conv":
@@ -633,15 +865,51 @@ class RecognitionModel(nn.Module):
 
         return component_indices, latent_vectors
 
+    def sample_joint(
+        self,
+        x: torch.Tensor,
+        *,
+        generator: torch.Generator | None = None,
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        """Sample (u, k, z) from the joint spatial recognition posterior."""
+        if not self.shared_latent_enabled:
+            raise RuntimeError("sample_joint requires shared_latent=True.")
+        context = self.encode_shared_context(x)
+        shared_latents = self.sample_shared_from_context(
+            context,
+            generator=generator,
+        )
+        logits, means, variances = self.conditional_parameters_from_context(
+            context,
+            shared_latents,
+        )
+        component_indices, latent_vectors = self.sample_from_parameters(
+            logits,
+            means,
+            variances,
+            generator=generator,
+        )
+        return shared_latents, component_indices, latent_vectors
+
     def sample(
         self,
         x: torch.Tensor,
         *,
         generator: torch.Generator | None = None,
     ) -> tuple[torch.Tensor, torch.Tensor]:
-        """Sample (k, z) from q_phi(k, z | x)."""
-        logits, means, variances = self.forward(x)
+        """Sample (k, z) from q_phi(k, z | x).
 
+        For shared-latent models the new sample_joint method should be used
+        whenever the sampled shared field is also required by the decoder.
+        """
+        if self.shared_latent_enabled:
+            _, component_indices, latent_vectors = self.sample_joint(
+                x,
+                generator=generator,
+            )
+            return component_indices, latent_vectors
+
+        logits, means, variances = self.forward(x)
         return self.sample_from_parameters(
             logits,
             means,
