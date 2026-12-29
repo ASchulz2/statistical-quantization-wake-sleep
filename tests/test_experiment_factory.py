@@ -59,7 +59,7 @@ def test_factory_creates_default_experiment(monkeypatch):
     assert components.trainer.config.wake_codebook_estimator == "sampled"
     assert components.experiment_config["dataset"] == "MNIST"
     assert components.experiment_config["decoder_architecture"] == "mlp"
-    assert components.initialization_summary["method"] == "standard_parameter_initialization"
+    assert components.warmup_summary == {}
 
 
 def test_factory_forwards_fashion_mnist_dataset(monkeypatch):
