@@ -13,7 +13,6 @@ import torch
 import statistical_wake_sleep.models
 import statistical_wake_sleep.objectives
 
-
 WARMUP_CHECKPOINT_VERSION = 1
 
 
