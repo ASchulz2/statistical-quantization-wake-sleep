@@ -77,7 +77,6 @@ def resolve_spatial_grid_shape(
     return grid_size, grid_size
 
 
-
 def spatial_pyramid_shapes(
     image_shape: ImageShape,
     grid_shape: tuple[int, int],
