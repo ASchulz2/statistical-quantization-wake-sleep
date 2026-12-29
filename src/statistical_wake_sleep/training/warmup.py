@@ -219,20 +219,26 @@ class ReconstructionWarmup:
                     observations,
                     expected_latents,
                 ).mean()
-                codebook_kl = statistical_wake_sleep.objectives.conditional_codebook_kl(
-                    self.model,
-                    observations,
-                    posterior_parameters=posterior_parameters,
+                codebook_kl = (
+                    statistical_wake_sleep.objectives.conditional_codebook_kl(
+                        self.model,
+                        observations,
+                        posterior_parameters=posterior_parameters,
+                    )
                 )
-                commitment = statistical_wake_sleep.objectives.soft_commitment_mse(
-                    self.model,
-                    observations,
-                    posterior_parameters=posterior_parameters,
+                commitment = (
+                    statistical_wake_sleep.objectives.soft_commitment_mse(
+                        self.model,
+                        observations,
+                        posterior_parameters=posterior_parameters,
+                    )
                 )
-                mutual_information = statistical_wake_sleep.objectives.categorical_mutual_information(
-                    self.model,
-                    observations,
-                    posterior_parameters=posterior_parameters,
+                mutual_information = (
+                    statistical_wake_sleep.objectives.categorical_mutual_information(
+                        self.model,
+                        observations,
+                        posterior_parameters=posterior_parameters,
+                    )
                 )
                 objective = (
                     self.reconstruction_weight * reconstruction_nll
