@@ -581,13 +581,87 @@ def test_print_objective_configuration_includes_all_sleep_weights(capsys):
     )
 
     objective_config = ObjectiveConfig(
+        wake=WakeLossWeights(shared_latent_prior_nll=0.3),
         sleep=SleepLossWeights(
+            shared_gaussian_posterior_nll=0.4,
             moment_matching=0.15,
             moment_matching_variance_weight=2.5,
-        )
+        ),
     )
     print_objective_configuration(objective_config)
     output = capsys.readouterr().out
 
+    assert "Shared-latent prior NLL:            0.3" in output
+    assert "Shared Gaussian posterior NLL:     0.4" in output
     assert "Aggregate moment matching:         0.15" in output
     assert "Moment variance coefficient:       2.5" in output
+
+
+def test_print_epoch_metrics_reports_shared_latent_terms_and_normalized_gaussian_nll(
+    capsys,
+) -> None:
+    objective_config = ObjectiveConfig(
+        wake=WakeLossWeights(
+            decoder_nll=1.2,
+            categorical_prior_nll=0.8,
+            codebook_nll=0.5,
+            shared_latent_prior_nll=0.25,
+        ),
+        sleep=SleepLossWeights(
+            categorical_posterior_nll=1.1,
+            conditional_gaussian_posterior_nll=0.9,
+            shared_gaussian_posterior_nll=0.4,
+            moment_matching=0.3,
+            moment_matching_variance_weight=2.0,
+        ),
+        recognition=RecognitionObjectiveWeights(
+            mutual_information_reward=0.6,
+            categorical_prior_kl=0.7,
+            conditional_codebook_kl=0.2,
+            commitment_mse=0.15,
+            standard_normal_kl=0.1,
+        ),
+    )
+    training_metrics = replace(
+        make_training_metrics(),
+        wake_loss=8.05,
+        sleep_loss=24.8,
+        generative_objective=8.05,
+        recognition_objective=32.8,
+        wake_decoder_nll=2.0,
+        wake_categorical_prior_nll=3.0,
+        wake_codebook_nll=4.0,
+        wake_shared_latent_prior_nll=5.0,
+        sleep_categorical_posterior_nll=6.0,
+        sleep_conditional_gaussian_posterior_nll=7.0,
+        sleep_shared_gaussian_posterior_nll=8.0,
+        sleep_moment_matching_mean_mse=9.0,
+        sleep_moment_matching_variance_mse=10.0,
+        mutual_information=11.0,
+        recognition_categorical_prior_kl=12.0,
+        recognition_conditional_codebook_kl=13.0,
+        recognition_soft_commitment_mse_per_dimension=14.0,
+        recognition_standard_normal_kl=15.0,
+    )
+
+    print_epoch_metrics(
+        training_metrics,
+        make_validation_metrics(),
+        objective_config=objective_config,
+        num_latent_scalars=12,
+        shared_latent_enabled=True,
+    )
+    output = capsys.readouterr().out
+
+    assert "Generative objective:      8.050000" in output
+    assert "Recognition objective:    32.800000" in output
+    assert "Wake shared-latent prior NLL" in output
+    assert "Sleep shared Gaussian posterior NLL" in output
+    assert "raw=    5.000000" in output
+    assert "raw=    8.000000" in output
+    assert "Latent scalars per observation: 12" in output
+    assert "Wake codebook NLL/scalar:       0.333333 nats" in output
+    assert "Sleep conditional NLL/scalar:  0.583333 nats" in output
+    assert "Wake shared-prior NLL/scalar:  0.416667 nats" in output
+    assert "Sleep shared-posterior NLL/scalar: 0.666667 nats" in output
+
