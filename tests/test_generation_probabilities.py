@@ -29,7 +29,7 @@ def _small_model() -> WakeSleepModel:
 def _spatial_pixelcnn_model() -> WakeSleepModel:
     return WakeSleepModel(
         num_components=49,
-        latent_dim=2,
+        latent_dim=128,
         recognition_architecture="conv",
         decoder_architecture="conv",
         codebook_structure="spatial",
