@@ -11,6 +11,7 @@ If you are new to the repository, begin with the probabilistic model below, then
 - [At a glance](#at-a-glance)
 - [Probabilistic model](#probabilistic-model)
 - [Independent spatial-grid and codebook sizes](#independent-spatial-grid-and-codebook-sizes)
+- [Shared spatial latent field](#shared-spatial-latent-field)
 - [Wake–Sleep learning](#wakesleep-learning)
 - [Implementation](#implementation)
 - [Reconstruction warm-up](#reconstruction-warm-up)
@@ -32,7 +33,8 @@ If you are new to the repository, begin with the probabilistic model below, then
 ## At a glance
 
 - **Model:** a joint discrete–continuous latent-variable generative model.
-- **Codebook:** $M$ component-specific diagonal Gaussian distributions.
+- **Codebook:** $M$ component-specific diagonal Gaussian distributions, shared across spatial positions.
+- **Optional shared latent:** a spatial diagonal-Gaussian field $u$ that conditions both the categorical prior and observation decoder.
 - **Network architectures:** MLP defaults, with convolutional recognition encoders, Bernoulli decoders, and an RGB discretized mixture-of-logistics decoder.
 - **Learning:** alternating Wake and Sleep updates with separate generative and recognition parameter groups.
 - **Wake estimator:** sampled, analytic, or disabled Gaussian codebook contribution.
@@ -56,6 +58,32 @@ p_{\theta,\eta,\pi}(x,z,k)
 =
 p_\pi(k)\,p_\eta(z\mid k)\,p_\theta(x\mid z).
 ```
+
+For spatial experiments, an optional shared continuous field $u$ extends the
+joint model to
+
+$
+p_{\omega,\pi,\eta,\theta}(u,k,z,x)
+=
+p_\omega(u)\,p_\pi(k\mid u)\,p_\eta(z\mid k)\,p_\theta(x\mid z,u).
+$
+
+The recognition model then represents
+
+$
+q_\phi(u,k,z\mid x)
+=q_\phi(u\mid x)\prod_{s=1}^{S}q_\phi(k_s\mid x,u)q_\phi(z_s\mid x,u,k_s).
+$
+
+Here $S=H_gW_g$ is the number of grid positions, $M$ is the number of
+categorical codebook components at each position, and $D$ is `latent_dim`.
+The shared Gaussian mean, diagonal variance, and sample have shape
+`[B,H_g,W_g,D]`; they have no component dimension. The unchanged statistical
+codebook has means and variances of shape `[M,D]`, while the conditional
+recognition Gaussian parameters have shape `[B,S,M,D]`.
+
+The initial shared prior is an i.i.d. standard normal,
+$p_\omega(u)=\prod_{s,j}\mathcal{N}(u_{s,j};0,1)$.
 
 ### Categorical prior
 
@@ -258,6 +286,14 @@ The recognition model is trained to recover the latent variables used to generat
 
 Only the recognition parameters $\phi$ are updated in this phase. Generated observations and latent variables are treated as fixed targets.
 
+When the shared spatial latent is enabled, both phases include it explicitly.
+Wake samples $u\sim q_\phi(u\mid x)$, then samples $k,z$ conditional on $u$;
+the generative terms include $\log p_\omega(u)$, $\log p_\pi(k\mid u)$,
+and $\log p_\theta(x\mid z,u)$. Sleep samples $u,k,z,x$ from the complete
+generative joint and trains all three recognition factors, including
+$-\log q_\phi(u\mid x)$. The shared field is never silently discarded by
+the joint sampling or density APIs.
+
 ### Aggregate moment matching
 
 An optional batch-level penalty also matches the component-wise aggregate moments
@@ -350,7 +386,7 @@ and
 \left[q_\phi(k\mid x)\right].
 ```
 
-The coefficient $\beta\geq 0$ controls the regularization strength. With $\beta=0$, this additional term is disabled.
+The coefficient $\beta\geq 0$ controls the regularization strength. With $\beta=0$, this additional term is disabled. In shared-latent experiments, the supplied conditional logits are given $u$; this is an information reward for the complete context $(X,U)$, not marginal $I_q(X;K)$, which would require integrating over $q_\phi(u\mid x)$.
 
 ### Sampled, analytic, and disabled Wake codebook estimators
 
@@ -436,6 +472,7 @@ The default MNIST model has the following architecture:
 | Architecture selection | Recognition encoder and decoder can independently use MLP or convolutional implementations |
 | Categorical recognition head | Predicts $q_\phi(k\mid x)$ |
 | Conditional Gaussian heads | Predict component-conditioned means and diagonal variances |
+| Shared spatial posterior (optional) | Predicts $q_\phi(u\mid x)$ with mean and diagonal variance shaped `[B,H,W,D]`; conditions the categorical and codebook-Gaussian posterior heads |
 | Combined model | WakeSleepModel, with separate generative and recognition parameter groups |
 
 For both supported datasets, $D=784$ and images are flattened before being passed to the networks.
@@ -514,6 +551,13 @@ m_{\phi,\ell k}(x),
 \bar z(x)=(\bar z_1(x),\ldots,\bar z_L(x)).
 ```
 
+For shared-latent models, the warm-up uses the mean of $q_\phi(u\mid x)$ as
+a deterministic decoder input and adds the analytic KL from that posterior to
+the standard-normal shared prior. This initializes the shared posterior branch
+without sampling noise during the reconstruction warm-up. The warm-up objective
+therefore has the additional term
+$\lambda_u D_{KL}(q_\phi(u\mid x)\Vert p_\omega(u))$ when enabled.
+
 The decoder reconstructs the original observation from this expected latent representation. The warm-up objective is
 
 ```math
@@ -543,6 +587,7 @@ Only the recognition network and observation decoder are optimized during this p
 | `--warmup-reconstruction-weight` | 1.0 | Weight of real-data reconstruction NLL |
 | `--warmup-conditional-codebook-kl-weight` | 0.05 | Weight of conditional Gaussian codebook KL |
 | `--warmup-commitment-mse-weight` | 0.05 | Weight of soft commitment MSE |
+| `--warmup-shared-latent-kl-weight` | 0.05 | Weight of KL(q(u|x) || N(0,I)) when shared latents are enabled |
 | `--warmup-mutual-information-weight` | Main MI weight | MI reward weight used during warm-up |
 
 Warm-up and Wake--Sleep phases have separate checkpoint and history files under the experiment directory. The warm-up checkpoint includes model and optimizer state, random-number-generator state, and the training DataLoader generator state. Exact epoch-boundary resumption currently requires `--num-workers 0`. Use `--resume` to continue an interrupted warm-up or the subsequent Wake--Sleep training without repeating completed warm-up epochs.
@@ -1019,6 +1064,44 @@ Example:
 ws-train --recognition-architecture conv --decoder-architecture conv --codebook-structure spatial --num-components 49 --categorical-prior pixelcnn --prior-hidden-channels 32 --prior-layers 5 --mutual-information-weight 0.5 --epochs 50 --checkpoint-root .\runs\spatial_pixelcnn_mi0p5
 ```
 
+## Shared spatial latent field
+
+Enable the shared Gaussian field for a spatial model with:
+
+```powershell
+ws-train --shared-latent --epochs 50
+```
+
+For MNIST and Fashion-MNIST, this option selects the spatial convolutional
+recognition and decoder architectures and the PixelCNN categorical prior.
+The latent dimension defaults to the recognition bottleneck channel count.
+The spatial decoder concatenates z and u at the latent grid, so its initial
+projection receives 2D channels while the codebook dimension remains D.
+
+The conditional categorical prior is
+
+$
+p_\pi(k_{1:S}|u)=\prod_{s=1}^{S}p_\pi(k_s|k_{<s},u).
+$
+
+The PixelCNN retains causal masking on categorical assignments. A separate
+unmasked convolutional conditioning network processes the complete u map,
+so every categorical prediction can use all shared-latent positions while
+remaining autoregressive in k. Density evaluation is parallel with teacher
+forcing; ancestral categorical sampling remains sequential.
+
+The default is to condition PixelCNN on u. Disable that pathway for the
+unconditional-prior ablation while retaining u in the decoder:
+
+```powershell
+ws-train --shared-latent --no-pixelcnn-condition-on-shared-latents --epochs 50
+```
+
+Use `--shared-conditioning-layers` to configure the depth of the unmasked
+conditioning CNNs in recognition and PixelCNN. These choices, together with
+the shared-latent flag, are saved in checkpoint metadata and restored by
+interactive generation.
+
 ## Checkpoints and outputs
 Each experiment writes to a configuration-specific directory under the checkpoint root. A default run uses a directory similar to:
 
@@ -1255,7 +1338,7 @@ statistical-quantization-wake-sleep/
 │   ├── data/                 # MNIST, Fashion-MNIST, and CIFAR-10 data loaders
 │   ├── evaluation/           # Metrics, diagnostics, and visualizations
 │   ├── experiment/           # Experiment orchestration and CLI
-│   ├── models/               # Codebook, generative, and recognition models
+│   ├── models/               # Codebook, shared latent, generative, and recognition models
 │   ├── objectives/           # Wake and Sleep objectives
 │   ├── training/
 │   │   ├── ...               # Alternating Wake–Sleep trainer
