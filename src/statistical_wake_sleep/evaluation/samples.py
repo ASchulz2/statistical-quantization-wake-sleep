@@ -1821,6 +1821,9 @@ def plot_shared_latent_posterior_maps(
         squeeze=False,
     )
 
+    mean_artists = []
+    standard_deviation_artists = []
+
     for image_index in range(actual_count):
         mean_row = 2 * image_index
         standard_deviation_row = mean_row + 1
@@ -1871,6 +1874,10 @@ def plot_shared_latent_posterior_maps(
 
             if image_index == 0:
                 axis_mean.set_title(f"u channel {channel}")
+                mean_artists.append(mean_image)
+                standard_deviation_artists.append(
+                    standard_deviation_image
+                )
             axis_mean.set_xticks([])
             axis_mean.set_yticks([])
             axis_standard_deviation.set_xticks([])
@@ -1878,13 +1885,13 @@ def plot_shared_latent_posterior_maps(
 
     for channel_index, channel in enumerate(channel_labels):
         figure.colorbar(
-            mean_image,
+            mean_artists[channel_index],
             ax=axes[0::2, channel_index + 1].tolist(),
             shrink=0.8,
             label=f"Mean, channel {channel}",
         )
         figure.colorbar(
-            standard_deviation_image,
+            standard_deviation_artists[channel_index],
             ax=axes[1::2, channel_index + 1].tolist(),
             shrink=0.8,
             label=f"Std., channel {channel}",
