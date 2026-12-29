@@ -375,3 +375,47 @@ def test_convolutional_encoder_rejects_non_mnist_observation_dimension():
             hidden_dims=(16,),
             architecture="conv",
         )
+
+
+def test_recognition_uses_configurable_convolutional_channel_schedule():
+    model = RecognitionModel(
+        observation_dim=3 * 32 * 32,
+        num_components=5,
+        latent_dim=2,
+        architecture="conv",
+        codebook_structure="spatial",
+        image_shape=(3, 32, 32),
+        spatial_grid_size=4,
+        conv_layers=3,
+        conv_channels=(16, 24, 40),
+    )
+    convolutions = [layer for layer in model.encoder if isinstance(layer, nn.Conv2d)]
+    assert [(layer.in_channels, layer.out_channels) for layer in convolutions] == [
+        (3, 16), (16, 24), (24, 40)
+    ]
+    assert model.component_head.in_channels == 40
+    assert model.mean_head.in_channels == 40
+    assert model.raw_variance_head.in_channels == 40
+
+    observations = torch.rand(2, 3 * 32 * 32) * 2.0 - 1.0
+    logits, means, variances = model(observations)
+    assert logits.shape == (2, 16, 5)
+    assert means.shape == (2, 16, 5, 2)
+    assert variances.shape == (2, 16, 5, 2)
+    (logits.square().mean() + means.square().mean() + variances.mean()).backward()
+    assert all(layer.weight.grad is not None for layer in convolutions)
+
+
+def test_recognition_rejects_invalid_convolutional_channel_schedules():
+    common = {
+        "observation_dim": 3 * 32 * 32,
+        "architecture": "conv",
+        "codebook_structure": "spatial",
+        "image_shape": (3, 32, 32),
+        "spatial_grid_size": 4,
+        "conv_layers": 2,
+    }
+    with pytest.raises(ValueError, match="exactly one width"):
+        RecognitionModel(**common, conv_channels=(32,))
+    with pytest.raises(ValueError, match="positive integers"):
+        RecognitionModel(**common, conv_channels=(32, 0))

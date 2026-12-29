@@ -329,6 +329,12 @@ def test_parse_arguments_accepts_convolutional_depth_settings():
     assert config.settings.decoder_architecture == "conv"
     assert config.settings.recognition_conv_layers == 4
     assert config.settings.decoder_conv_layers == 3
+    assert config.settings.recognition_conv_channels == (
+        32, 64, 64, 64
+    )
+    assert config.settings.decoder_conv_channels == (
+        64, 32, 32, 32
+    )
 
 
 def test_parse_arguments_accepts_spatial_codebook_configuration() -> None:
@@ -439,3 +445,15 @@ def test_main_generates_rgb_artifacts_for_cifar10(
     assert calls[0][1]["settings"].image_shape == (3, 32, 32)
     assert calls[1] == ("artifacts", run)
     assert "Experiment completed successfully." in capsys.readouterr().out
+
+
+def test_cli_accepts_custom_recognition_and_decoder_channel_schedules():
+    import statistical_wake_sleep.experiment.cli as cli
+
+    config = cli.parse_arguments([
+        "--dataset", "CIFAR10",
+        "--recognition-conv-channels", "48", "96",
+        "--decoder-conv-channels", "128", "64",
+    ])
+    assert config.settings.recognition_conv_channels == (48, 96)
+    assert config.settings.decoder_conv_channels == (128, 64)

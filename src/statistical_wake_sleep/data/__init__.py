@@ -1,3 +1,9 @@
+from statistical_wake_sleep.data.augmentation import (
+    AugmentedImageDataset,
+    ImageTransform,
+    RandomReflectionCrop,
+    build_image_augmentation,
+)
 from statistical_wake_sleep.data.cifar10 import (
     CIFAR10Config,
     CIFAR10DataLoaders,
@@ -12,6 +18,10 @@ from statistical_wake_sleep.data.mnist import (
 )
 
 __all__ = [
+    "AugmentedImageDataset",
+    "ImageTransform",
+    "RandomReflectionCrop",
+    "build_image_augmentation",
     "CIFAR10Config",
     "CIFAR10DataLoaders",
     "DynamicBinarizationDataset",

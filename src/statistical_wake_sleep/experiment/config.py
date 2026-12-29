@@ -95,6 +95,10 @@ class ExperimentSettings:
     recognition_conv_layers: int = 2
     decoder_conv_layers: int = 1
     spatial_grid_size: int | None = None
+    horizontal_flip_probability: float = 0.0
+    random_crop_padding: int = 0
+    recognition_conv_channels: tuple[int, ...] | None = None
+    decoder_conv_channels: tuple[int, ...] | None = None
 
     def __post_init__(self) -> None:
         if self.dataset not in {"MNIST", "FashionMNIST", "CIFAR10"}:
@@ -167,6 +171,42 @@ class ExperimentSettings:
             raise ValueError(
                 "recognition_conv_layers must be at least 2 for a convolutional encoder."
             )
+        recognition_default_channels = (
+            (32, 64) + (64,) * (self.recognition_conv_layers - 2)
+            if self.recognition_conv_layers >= 2
+            else (32,) * self.recognition_conv_layers
+        )
+        channel_schedules = (
+            (
+                "recognition_conv_channels",
+                self.recognition_conv_channels,
+                self.recognition_conv_layers,
+                recognition_default_channels,
+            ),
+            (
+                "decoder_conv_channels",
+                self.decoder_conv_channels,
+                self.decoder_conv_layers + 1,
+                (64,) + (32,) * self.decoder_conv_layers,
+            ),
+        )
+        for name, value, expected_length, default in channel_schedules:
+            schedule = default if value is None else value
+            if not isinstance(schedule, (tuple, list)):
+                raise TypeError(f"{name} must be a sequence of positive integers.")
+            schedule = tuple(schedule)
+            if len(schedule) != expected_length:
+                raise ValueError(
+                    f"{name} must contain exactly {expected_length} channel widths."
+                )
+            if any(
+                isinstance(width, bool)
+                or not isinstance(width, int)
+                or width <= 0
+                for width in schedule
+            ):
+                raise ValueError(f"{name} must contain only positive integers.")
+            object.__setattr__(self, name, schedule)
 
         if self.dataset == "CIFAR10":
             if self.observation_model != "discretized_logistic":
@@ -221,6 +261,21 @@ class ExperimentSettings:
 
         if isinstance(self.num_workers, bool) or self.num_workers < 0:
             raise ValueError("num_workers must be nonnegative.")
+        if (
+            isinstance(self.horizontal_flip_probability, bool)
+            or not isinstance(self.horizontal_flip_probability, (int, float))
+            or not math.isfinite(self.horizontal_flip_probability)
+            or not 0.0 <= self.horizontal_flip_probability <= 1.0
+        ):
+            raise ValueError(
+                "horizontal_flip_probability must be finite and in [0, 1]."
+            )
+        if isinstance(self.random_crop_padding, bool) or not isinstance(
+            self.random_crop_padding, int
+        ):
+            raise TypeError("random_crop_padding must be an integer.")
+        if self.random_crop_padding < 0:
+            raise ValueError("random_crop_padding must be nonnegative.")
 
         if not 0.0 < self.validation_fraction < 1.0:
             raise ValueError("validation_fraction must be between zero and one.")

@@ -55,6 +55,7 @@ class DiscretizedLogisticMixtureDecoder(nn.Module):
         negative_slope: float = 0.01,
         conv_layers: int = 1,
         spatial_grid_size: int | None = None,
+        conv_channels: tuple[int, ...] | None = None,
     ) -> None:
         super().__init__()
 
@@ -76,6 +77,21 @@ class DiscretizedLogisticMixtureDecoder(nn.Module):
             or conv_layers <= 0
         ):
             raise ValueError("conv_layers must be a positive integer.")
+        if conv_channels is None:
+            resolved_conv_channels = (64,) + (32,) * conv_layers
+        else:
+            if not isinstance(conv_channels, (tuple, list)):
+                raise TypeError("conv_channels must be a sequence of positive integers.")
+            resolved_conv_channels = tuple(conv_channels)
+        if len(resolved_conv_channels) != conv_layers + 1:
+            raise ValueError(
+                "conv_channels must contain the projection width plus one width per decoder block."
+            )
+        if any(
+            isinstance(width, bool) or not isinstance(width, int) or width <= 0
+            for width in resolved_conv_channels
+        ):
+            raise ValueError("conv_channels must contain only positive integers.")
         if codebook_structure not in {"global", "spatial"}:
             raise ValueError("codebook_structure must be 'global' or 'spatial'.")
         if codebook_structure != "spatial" and spatial_grid_size is not None:
@@ -120,12 +136,14 @@ class DiscretizedLogisticMixtureDecoder(nn.Module):
         self.num_mixtures = num_mixtures
         self.num_parameter_channels = 10 * num_mixtures
         self.conv_layers = conv_layers
+        self.conv_channels = resolved_conv_channels
         self.codebook_structure = codebook_structure
 
+        projection_channels = resolved_conv_channels[0]
         if codebook_structure == "global":
             self.projection = nn.Linear(
                 latent_dim,
-                64 * grid_shape[0] * grid_shape[1],
+                projection_channels * grid_shape[0] * grid_shape[1],
             )
             initialize_linear_layer(
                 self.projection,
@@ -142,7 +160,7 @@ class DiscretizedLogisticMixtureDecoder(nn.Module):
         else:
             self.spatial_projection = nn.Conv2d(
                 latent_dim,
-                64,
+                projection_channels,
                 kernel_size=3,
                 stride=1,
                 padding=1,
@@ -160,58 +178,41 @@ class DiscretizedLogisticMixtureDecoder(nn.Module):
                 negative_slope=negative_slope,
             )
 
-        first_upsample = nn.ConvTranspose2d(
-            64,
-            32,
-            kernel_size=4,
-            stride=2,
-            padding=1,
-        )
-        output_layer = nn.ConvTranspose2d(
-            32,
-            self.num_parameter_channels,
-            kernel_size=4,
-            stride=2,
-            padding=1,
-            bias=False,
-        )
-        initialize_conv_transpose2d_layer(
-            first_upsample,
-            activation=activation,
-            weight_init=weight_init,
-            bias_init=bias_init,
-            bias_value=bias_value,
-            negative_slope=negative_slope,
-        )
-        initialize_conv_transpose2d_layer(
-            output_layer,
-            activation="identity",
-            weight_init=output_weight_init,
-            bias_init="zeros",
-        )
-        layers = [
-            first_upsample,
-            create_activation(
-                activation,
-                negative_slope=negative_slope,
-            ),
-        ]
-        for _ in range(conv_layers - 1):
-            convolution = nn.Conv2d(
-                32,
-                32,
-                kernel_size=3,
-                stride=1,
-                padding=1,
-            )
-            initialize_conv2d_layer(
-                convolution,
-                activation=activation,
-                weight_init=weight_init,
-                bias_init=bias_init,
-                bias_value=bias_value,
-                negative_slope=negative_slope,
-            )
+        layers: list[nn.Module] = []
+        in_channels = projection_channels
+        for index, out_channels in enumerate(resolved_conv_channels[1:]):
+            if index == 0:
+                convolution = nn.ConvTranspose2d(
+                    in_channels,
+                    out_channels,
+                    kernel_size=4,
+                    stride=2,
+                    padding=1,
+                )
+                initialize_conv_transpose2d_layer(
+                    convolution,
+                    activation=activation,
+                    weight_init=weight_init,
+                    bias_init=bias_init,
+                    bias_value=bias_value,
+                    negative_slope=negative_slope,
+                )
+            else:
+                convolution = nn.Conv2d(
+                    in_channels,
+                    out_channels,
+                    kernel_size=3,
+                    stride=1,
+                    padding=1,
+                )
+                initialize_conv2d_layer(
+                    convolution,
+                    activation=activation,
+                    weight_init=weight_init,
+                    bias_init=bias_init,
+                    bias_value=bias_value,
+                    negative_slope=negative_slope,
+                )
             layers.extend(
                 (
                     convolution,
@@ -221,6 +222,22 @@ class DiscretizedLogisticMixtureDecoder(nn.Module):
                     ),
                 )
             )
+            in_channels = out_channels
+
+        output_layer = nn.ConvTranspose2d(
+            in_channels,
+            self.num_parameter_channels,
+            kernel_size=4,
+            stride=2,
+            padding=1,
+            bias=False,
+        )
+        initialize_conv_transpose2d_layer(
+            output_layer,
+            activation="identity",
+            weight_init=output_weight_init,
+            bias_init="zeros",
+        )
         layers.append(output_layer)
         self.network = nn.Sequential(*layers)
         self.spatial_output_bias = nn.Parameter(
@@ -283,7 +300,7 @@ class DiscretizedLogisticMixtureDecoder(nn.Module):
                     "Global latents must have shape (batch_size, latent_dim)."
                 )
             features = self.projection_activation(self.projection(z))
-            features = features.reshape(-1, 64, *self.grid_shape)
+            features = features.reshape(-1, self.conv_channels[0], *self.grid_shape)
 
         return self.network(features) + self.spatial_output_bias
 

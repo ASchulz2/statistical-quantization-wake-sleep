@@ -75,6 +75,8 @@ class WakeSleepModel(nn.Module):
         recognition_conv_layers: int = 2,
         decoder_conv_layers: int = 1,
         spatial_grid_size: int | None = None,
+        recognition_conv_channels: tuple[int, ...] | None = None,
+        decoder_conv_channels: tuple[int, ...] | None = None,
     ) -> None:
         super().__init__()
 
@@ -95,6 +97,7 @@ class WakeSleepModel(nn.Module):
             decoder_num_mixtures=decoder_num_mixtures,
             decoder_conv_layers=decoder_conv_layers,
             spatial_grid_size=spatial_grid_size,
+            decoder_conv_channels=decoder_conv_channels,
             learnable_prior=learnable_prior,
             decoder_activation=decoder_activation,
             decoder_weight_init=decoder_weight_init,
@@ -126,6 +129,7 @@ class WakeSleepModel(nn.Module):
             image_shape=image_shape,
             conv_layers=recognition_conv_layers,
             spatial_grid_size=spatial_grid_size,
+            conv_channels=recognition_conv_channels,
         )
 
         self.num_components = num_components

@@ -427,3 +427,46 @@ def test_default_mlp_decoder_preserves_legacy_state_dict_keys():
         "network.2.weight",
         "network.2.bias",
     ]
+
+
+def test_decoder_uses_configurable_convolutional_channel_schedule():
+    decoder = BernoulliDecoder(
+        latent_dim=2,
+        observation_dim=3 * 32 * 32,
+        architecture="conv",
+        codebook_structure="spatial",
+        image_shape=(3, 32, 32),
+        spatial_grid_size=4,
+        conv_layers=2,
+        conv_channels=(48, 24, 12),
+    )
+    assert decoder.spatial_projection.in_channels == 2
+    assert decoder.spatial_projection.out_channels == 48
+    convolutions = [
+        layer for layer in decoder.network
+        if isinstance(layer, (nn.Conv2d, nn.ConvTranspose2d))
+    ]
+    assert [(layer.in_channels, layer.out_channels) for layer in convolutions] == [
+        (48, 24), (24, 12), (12, 3)
+    ]
+    latents = torch.randn(2, 16, 2)
+    logits = decoder(latents)
+    assert logits.shape == (2, 3 * 32 * 32)
+    logits.square().mean().backward()
+    assert all(layer.weight.grad is not None for layer in convolutions)
+
+
+def test_decoder_rejects_invalid_convolutional_channel_schedules():
+    common = {
+        "latent_dim": 2,
+        "observation_dim": 3 * 32 * 32,
+        "architecture": "conv",
+        "codebook_structure": "spatial",
+        "image_shape": (3, 32, 32),
+        "spatial_grid_size": 4,
+        "conv_layers": 1,
+    }
+    with pytest.raises(ValueError, match="projection width"):
+        BernoulliDecoder(**common, conv_channels=(64,))
+    with pytest.raises(ValueError, match="positive integers"):
+        BernoulliDecoder(**common, conv_channels=(64, 0))
