@@ -426,14 +426,18 @@ def test_recognition_rejects_invalid_spatial_pyramid_channel_schedules():
         RecognitionModel(**common, conv_channels=(32, 64, 96, 0))
 
 
-def test_recognition_spatial_encoder_requires_exact_power_of_two_grid():
-    with pytest.raises(ValueError, match="power of two"):
-        RecognitionModel(
-            observation_dim=3 * 32 * 32,
-            num_components=5,
-            latent_dim=2,
-            architecture="conv",
-            codebook_structure="spatial",
-            image_shape=(3, 32, 32),
-            spatial_grid_size=5,
-        )
+def test_recognition_spatial_encoder_uses_arbitrary_latent_grid_as_bottleneck():
+    model = RecognitionModel(
+        observation_dim=3 * 32 * 32,
+        num_components=5,
+        latent_dim=2,
+        architecture="conv",
+        codebook_structure="spatial",
+        image_shape=(3, 32, 32),
+        spatial_grid_size=5,
+    )
+    logits, means, variances = model(torch.rand(2, 3 * 32 * 32))
+    assert model.encoder.scale_shapes[-1] == (5, 5)
+    assert logits.shape == (2, 25, 5)
+    assert means.shape == (2, 25, 5, 2)
+    assert variances.shape == (2, 25, 5, 2)
