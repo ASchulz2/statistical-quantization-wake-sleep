@@ -1735,3 +1735,175 @@ def plot_codebook_gaussians(
     figure.tight_layout()
 
     return _save_figure(figure, output_path)
+
+
+def plot_shared_latent_posterior_maps(
+    model: WakeSleepModel,
+    data_loader: Iterable[object],
+    output_path: str | Path,
+    *,
+    num_images: int = 4,
+    num_channels: int = 4,
+    device: torch.device | str | None = None,
+    image_shape: tuple[int, ...] = (1, 28, 28),
+    checkpoint_label: str = "Model",
+) -> Path:
+    """Plot selected channel maps from q_phi(u | x) for validation images.
+
+    Channels are selected by their between-observation variation in posterior
+    means. Each selected channel is shown as a posterior-mean map and a
+    posterior-standard-deviation map for each example.
+    """
+    import matplotlib
+
+    matplotlib.use("Agg", force=True)
+
+    import matplotlib.pyplot as plt
+
+    _validate_positive_integer(num_images, "num_images")
+    _validate_positive_integer(num_channels, "num_channels")
+    if not model.shared_latent_enabled:
+        raise ValueError(
+            "Shared-latent posterior maps require shared_latent=True."
+        )
+    if num_channels > model.latent_dim:
+        raise ValueError(
+            f"num_channels must not exceed latent_dim ({model.latent_dim})."
+        )
+
+    normalized_shape = _normalize_image_shape(
+        image_shape,
+        model.observation_dim,
+    )
+    target_device = _resolve_device(model, device)
+    was_training = model.training
+
+    try:
+        model.eval()
+        with torch.no_grad():
+            observations = _collect_observations(
+                data_loader,
+                num_images,
+                model.observation_dim,
+                target_device,
+            )
+            context = model.recognition.encode_shared_context(observations)
+            posterior_means = context.mean.detach()
+            posterior_stds = context.variance.sqrt().detach()
+    finally:
+        model.train(was_training)
+
+    # Rank channels by how much their posterior means vary across examples.
+    channel_variation = posterior_means.var(
+        dim=0,
+        unbiased=False,
+    ).mean(dim=(0, 1))
+    selected_channels = torch.argsort(
+        channel_variation,
+        descending=True,
+    )[:num_channels]
+
+    mean_maps = posterior_means[..., selected_channels].cpu()
+    standard_deviation_maps = posterior_stds[..., selected_channels].cpu()
+    observations = observations.cpu()
+    channel_labels = [int(value) for value in selected_channels.cpu().tolist()]
+
+    mean_limits = mean_maps.abs().amax(dim=(0, 1, 2)).clamp_min(1e-8)
+    standard_deviation_limits = (
+        standard_deviation_maps.amax(dim=(0, 1, 2)).clamp_min(1e-8)
+    )
+
+    signed_rgb = model.observation_model == "discretized_logistic"
+    actual_count = observations.shape[0]
+    figure, axes = plt.subplots(
+        2 * actual_count,
+        num_channels + 1,
+        figsize=(2.0 * (num_channels + 1), 1.8 * 2 * actual_count),
+        squeeze=False,
+    )
+
+    mean_artists = []
+    standard_deviation_artists = []
+
+    for image_index in range(actual_count):
+        mean_row = 2 * image_index
+        standard_deviation_row = mean_row + 1
+
+        _draw_image(
+            axes[mean_row, 0],
+            observations[image_index],
+            normalized_shape,
+            signed_rgb=signed_rgb,
+        )
+        _draw_image(
+            axes[standard_deviation_row, 0],
+            observations[image_index],
+            normalized_shape,
+            signed_rgb=signed_rgb,
+        )
+        axes[mean_row, 0].set_ylabel(
+            f"Example {image_index + 1}\nInput"
+        )
+        axes[standard_deviation_row, 0].set_ylabel("Input")
+
+        for channel_index, channel in enumerate(channel_labels):
+            axis_mean = axes[mean_row, channel_index + 1]
+            axis_standard_deviation = axes[
+                standard_deviation_row,
+                channel_index + 1,
+            ]
+
+            mean_image = axis_mean.imshow(
+                mean_maps[image_index, :, :, channel_index].numpy(),
+                cmap="coolwarm",
+                interpolation="nearest",
+                vmin=-float(mean_limits[channel_index]),
+                vmax=float(mean_limits[channel_index]),
+                origin="upper",
+            )
+            standard_deviation_image = axis_standard_deviation.imshow(
+                standard_deviation_maps[
+                    image_index,
+                    :,
+                    :,
+                    channel_index,
+                ].numpy(),
+                cmap="magma",
+                interpolation="nearest",
+                vmin=0.0,
+                vmax=float(standard_deviation_limits[channel_index]),
+                origin="upper",
+            )
+
+            if image_index == 0:
+                axis_mean.set_title(f"u channel {channel}")
+                mean_artists.append(mean_image)
+                standard_deviation_artists.append(
+                    standard_deviation_image
+                )
+            axis_mean.set_xticks([])
+            axis_mean.set_yticks([])
+            axis_standard_deviation.set_xticks([])
+            axis_standard_deviation.set_yticks([])
+
+    for channel_index, channel in enumerate(channel_labels):
+        figure.colorbar(
+            mean_artists[channel_index],
+            ax=axes[0::2, channel_index + 1].tolist(),
+            shrink=0.8,
+            label=f"Mean, channel {channel}",
+        )
+        figure.colorbar(
+            standard_deviation_artists[channel_index],
+            ax=axes[1::2, channel_index + 1].tolist(),
+            shrink=0.8,
+            label=f"Std., channel {channel}",
+        )
+
+    _finalize_sample_figure(
+        figure,
+        f"Shared Gaussian posterior q(u | x) — {checkpoint_label}\n"
+        "Channels ranked by between-observation variation of posterior means",
+    )
+    return _save_figure(figure, output_path)
+
