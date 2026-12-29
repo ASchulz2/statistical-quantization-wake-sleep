@@ -23,15 +23,19 @@ class WakeObjectiveTerms:
     decoder_nll: Tensor
     categorical_prior_nll: Tensor
     codebook_nll: Tensor
+    shared_latent_prior_nll: Tensor | None = None
 
     @property
     def total(self) -> Tensor:
         """Return the unweighted Wake objective."""
-        return (
+        total = (
             self.decoder_nll
             + self.categorical_prior_nll
             + self.codebook_nll
         )
+        if self.shared_latent_prior_nll is not None:
+            total = total + self.shared_latent_prior_nll
+        return total
 
 
 def expected_codebook_log_prob(
@@ -141,6 +145,7 @@ def wake_objective_terms(
     *,
     codebook_estimator: WakeCodebookEstimator = "sampled",
     posterior_parameters: tuple[Tensor, Tensor, Tensor] | None = None,
+    shared_latents: Tensor | None = None,
 ) -> WakeObjectiveTerms:
     """Compute the individual negative log-density terms for a Wake phase.
 
@@ -168,8 +173,32 @@ def wake_objective_terms(
         )
 
     with torch.no_grad():
-        if posterior_parameters is None:
-            posterior_parameters = model.recognition(observations)
+        if model.shared_latent_enabled:
+            if shared_latents is None:
+                context = model.recognition.encode_shared_context(observations)
+                shared_latents = model.recognition.sample_shared_from_context(
+                    context,
+                    generator=generator,
+                )
+                posterior_parameters = (
+                    model.recognition.conditional_parameters_from_context(
+                        context,
+                        shared_latents,
+                    )
+                )
+            elif posterior_parameters is None:
+                posterior_parameters = model.recognition(
+                    observations,
+                    shared_latents=shared_latents,
+                )
+            shared_latents = shared_latents.detach()
+        else:
+            if shared_latents is not None:
+                raise ValueError(
+                    "shared_latents were supplied to a model without shared-latent support."
+                )
+            if posterior_parameters is None:
+                posterior_parameters = model.recognition(observations)
 
         logits, posterior_means, posterior_variances = posterior_parameters
 
@@ -190,10 +219,19 @@ def wake_objective_terms(
 
     codebook = model.generative.codebook
 
-    log_prior = model.generative.log_categorical_prior(component_indices)
+    log_prior = model.generative.log_categorical_prior(
+        component_indices,
+        shared_latents=shared_latents,
+    )
     log_observation = model.generative.decoder.log_prob(
         observations,
         latent_vectors,
+        shared_latents,
+    )
+    shared_latent_prior_nll = (
+        -model.generative.shared_latent_prior.log_prob(shared_latents).mean()
+        if model.shared_latent_enabled
+        else None
     )
 
     if codebook_estimator == "sampled":
@@ -225,6 +263,7 @@ def wake_objective_terms(
         decoder_nll=-log_observation.mean(),
         categorical_prior_nll=-log_prior.mean(),
         codebook_nll=codebook_nll,
+        shared_latent_prior_nll=shared_latent_prior_nll,
     )
 
 

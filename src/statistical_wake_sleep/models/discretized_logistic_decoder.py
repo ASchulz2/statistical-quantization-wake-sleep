@@ -60,6 +60,7 @@ class DiscretizedLogisticMixtureDecoder(nn.Module):
         convs_per_scale: int = 1,
         conv_kernel_size: int = 3,
         upsampling_mode: str = "nearest",
+        shared_latent: bool = False,
     ) -> None:
         super().__init__()
 
@@ -83,6 +84,10 @@ class DiscretizedLogisticMixtureDecoder(nn.Module):
             raise ValueError("conv_layers must be a positive integer.")
         if codebook_structure not in {"global", "spatial"}:
             raise ValueError("codebook_structure must be 'global' or 'spatial'.")
+        if not isinstance(shared_latent, bool):
+            raise TypeError("shared_latent must be a boolean.")
+        if shared_latent and codebook_structure != "spatial":
+            raise ValueError("A shared latent requires a spatial decoder.")
         if codebook_structure != "spatial" and spatial_grid_size is not None:
             raise ValueError(
                 "spatial_grid_size can only be set for a spatial codebook."
@@ -180,11 +185,12 @@ class DiscretizedLogisticMixtureDecoder(nn.Module):
         self.upsampling_mode = upsampling_mode
         self.num_spatial_upsampling_stages = downsampling_stages
         self.codebook_structure = codebook_structure
+        self.shared_latent_enabled = shared_latent
 
         projection_channels = resolved_conv_channels[0]
         if codebook_structure == "spatial":
             self.spatial_pyramid = SpatialPyramidDecoder(
-                latent_dim,
+                latent_dim * (2 if shared_latent else 1),
                 resolved_image_shape,
                 grid_shape,
                 resolved_conv_channels,
@@ -306,7 +312,11 @@ class DiscretizedLogisticMixtureDecoder(nn.Module):
         """Return the trainable RGB mixture-parameter bias."""
         return self.spatial_output_bias
 
-    def forward(self, z: torch.Tensor) -> torch.Tensor:
+    def forward(
+        self,
+        z: torch.Tensor,
+        shared_latents: torch.Tensor | None = None,
+    ) -> torch.Tensor:
         """Return raw mixture parameters with shape (B, 10*K, H, W)."""
         if (
             not isinstance(z, torch.Tensor)
@@ -331,11 +341,36 @@ class DiscretizedLogisticMixtureDecoder(nn.Module):
                     "Spatial latents must have shape "
                     f"(batch_size, {self.num_latent_positions}, {self.latent_dim})."
                 )
-            features = z.reshape(
+            latent_map = z.reshape(
                 z.shape[0],
                 *self.grid_shape,
                 self.latent_dim,
-            ).permute(0, 3, 1, 2)
+            )
+            if self.shared_latent_enabled:
+                expected_shared_shape = (
+                    z.shape[0],
+                    *self.grid_shape,
+                    self.latent_dim,
+                )
+                if (
+                    not isinstance(shared_latents, torch.Tensor)
+                    or tuple(shared_latents.shape) != expected_shared_shape
+                ):
+                    received = (
+                        tuple(shared_latents.shape)
+                        if isinstance(shared_latents, torch.Tensor)
+                        else None
+                    )
+                    raise ValueError(
+                        "shared_latents must have shape "
+                        f"{expected_shared_shape}; received {received}."
+                    )
+                latent_map = torch.cat((latent_map, shared_latents), dim=-1)
+            elif shared_latents is not None:
+                raise ValueError(
+                    "shared_latents were supplied to a decoder without shared-latent support."
+                )
+            features = latent_map.permute(0, 3, 1, 2)
             features = self.spatial_pyramid(features)
         else:
             if z.ndim != 2:
@@ -347,18 +382,27 @@ class DiscretizedLogisticMixtureDecoder(nn.Module):
 
         return self.network(features) + self.spatial_output_bias
 
-    def distribution(self, z: torch.Tensor) -> DiscretizedLogisticMixture:
-        """Construct p_theta(x | z) from the decoder's raw parameter maps."""
+    def distribution(
+        self,
+        z: torch.Tensor,
+        shared_latents: torch.Tensor | None = None,
+    ) -> DiscretizedLogisticMixture:
+        """Construct p_theta(x | z,u) from the decoder's raw parameter maps."""
         return DiscretizedLogisticMixture.from_parameter_tensor(
-            self(z),
+            self(z, shared_latents),
             self.num_mixtures,
         )
 
-    def log_prob(self, x: torch.Tensor, z: torch.Tensor) -> torch.Tensor:
+    def log_prob(
+        self,
+        x: torch.Tensor,
+        z: torch.Tensor,
+        shared_latents: torch.Tensor | None = None,
+    ) -> torch.Tensor:
         """Evaluate the RGB log probability mass, returning shape (B,)."""
         if not isinstance(x, torch.Tensor):
             raise TypeError("Observations must be a tensor.")
-        parameters = self(z)
+        parameters = self(z, shared_latents)
         batch_size = parameters.shape[0]
         if x.ndim == 2:
             expected_shape = (batch_size, self.observation_dim)
@@ -391,11 +435,12 @@ class DiscretizedLogisticMixtureDecoder(nn.Module):
     def sample(
         self,
         z: torch.Tensor,
+        shared_latents: torch.Tensor | None = None,
         *,
         generator: torch.Generator | None = None,
     ) -> torch.Tensor:
         """Draw quantized RGB observations in flattened channel-first layout."""
-        samples = self.distribution(z).sample(generator=generator)
+        samples = self.distribution(z, shared_latents).sample(generator=generator)
         return samples.reshape(samples.shape[0], self.observation_dim)
 
     @torch.no_grad()

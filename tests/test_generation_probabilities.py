@@ -52,10 +52,13 @@ def test_standard_deviation_scale_changes_only_latent_spread() -> None:
             generator=generator,
         )
 
-    indices_zero, latents_zero = samples_by_scale[0.0]
-    indices_one, latents_one = samples_by_scale[1.0]
-    indices_two, latents_two = samples_by_scale[2.0]
+    indices_zero, latents_zero, shared_latents_zero = samples_by_scale[0.0]
+    indices_one, latents_one, shared_latents_one = samples_by_scale[1.0]
+    indices_two, latents_two, shared_latents_two = samples_by_scale[2.0]
 
+    assert shared_latents_zero is None
+    assert shared_latents_one is None
+    assert shared_latents_two is None
     assert torch.equal(indices_zero, indices_one)
     assert torch.equal(indices_one, indices_two)
 

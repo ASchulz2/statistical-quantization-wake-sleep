@@ -61,6 +61,7 @@ class BernoulliDecoder(nn.Module):
         convs_per_scale: int = 1,
         conv_kernel_size: int = 3,
         upsampling_mode: str = "nearest",
+        shared_latent: bool = False,
     ) -> None:
         super().__init__()
 
@@ -78,6 +79,10 @@ class BernoulliDecoder(nn.Module):
             raise ValueError("conv_layers must be a positive integer.")
         if codebook_structure not in {"global", "spatial"}:
             raise ValueError("codebook_structure must be 'global' or 'spatial'.")
+        if not isinstance(shared_latent, bool):
+            raise TypeError("shared_latent must be a boolean.")
+        if shared_latent and codebook_structure != "spatial":
+            raise ValueError("A shared latent requires a spatial decoder.")
         if codebook_structure != "spatial" and spatial_grid_size is not None:
             raise ValueError(
                 "spatial_grid_size can only be set for a spatial codebook."
@@ -173,6 +178,7 @@ class BernoulliDecoder(nn.Module):
         self.upsampling_mode = upsampling_mode
         self.num_spatial_upsampling_stages = downsampling_stages
         self.codebook_structure = codebook_structure
+        self.shared_latent_enabled = shared_latent
         self.image_shape = resolved_image_shape
         self.grid_shape = grid_shape
         self.decoder_grid_shape = (
@@ -232,7 +238,7 @@ class BernoulliDecoder(nn.Module):
             projection_channels = resolved_conv_channels[0]
             if codebook_structure == "spatial":
                 self.spatial_pyramid = SpatialPyramidDecoder(
-                    latent_dim,
+                    latent_dim * (2 if shared_latent else 1),
                     resolved_image_shape,
                     grid_shape,
                     resolved_conv_channels,
@@ -350,7 +356,11 @@ class BernoulliDecoder(nn.Module):
                 )
 
 
-    def forward(self, z: torch.Tensor) -> torch.Tensor:
+    def forward(
+        self,
+        z: torch.Tensor,
+        shared_latents: torch.Tensor | None = None,
+    ) -> torch.Tensor:
         """Return flattened Bernoulli logits for the observation distribution."""
         if z.shape[-1] != self.latent_dim:
             raise ValueError(
@@ -371,9 +381,34 @@ class BernoulliDecoder(nn.Module):
                     "Spatial latents must have shape "
                     f"(batch_size, {expected_positions}, latent_dim)."
                 )
-            features = z.reshape(
+            latent_map = z.reshape(
                 z.shape[0], *self.grid_shape, self.latent_dim
-            ).permute(0, 3, 1, 2)
+            )
+            if self.shared_latent_enabled:
+                expected_shared_shape = (
+                    z.shape[0],
+                    *self.grid_shape,
+                    self.latent_dim,
+                )
+                if (
+                    not isinstance(shared_latents, torch.Tensor)
+                    or tuple(shared_latents.shape) != expected_shared_shape
+                ):
+                    received = (
+                        tuple(shared_latents.shape)
+                        if isinstance(shared_latents, torch.Tensor)
+                        else None
+                    )
+                    raise ValueError(
+                        "shared_latents must have shape "
+                        f"{expected_shared_shape}; received {received}."
+                    )
+                latent_map = torch.cat((latent_map, shared_latents), dim=-1)
+            elif shared_latents is not None:
+                raise ValueError(
+                    "shared_latents were supplied to a decoder without shared-latent support."
+                )
+            features = latent_map.permute(0, 3, 1, 2)
             features = self.spatial_pyramid(features)
             logits = self.network(features) + self.spatial_output_bias
             return logits.reshape(z.shape[0], self.observation_dim)
@@ -387,13 +422,22 @@ class BernoulliDecoder(nn.Module):
 
         return logits.reshape(*leading_shape, self.observation_dim)
 
-    def distribution(self, z: torch.Tensor) -> Bernoulli:
-        """Construct p_theta(x | z)."""
-        return Bernoulli(logits=self.forward(z))
+    def distribution(
+        self,
+        z: torch.Tensor,
+        shared_latents: torch.Tensor | None = None,
+    ) -> Bernoulli:
+        """Construct p_theta(x | z,u)."""
+        return Bernoulli(logits=self.forward(z, shared_latents))
 
-    def log_prob(self, x: torch.Tensor, z: torch.Tensor) -> torch.Tensor:
-        """Evaluate log p_theta(x | z), summing over observation dimensions."""
-        logits = self.forward(z)
+    def log_prob(
+        self,
+        x: torch.Tensor,
+        z: torch.Tensor,
+        shared_latents: torch.Tensor | None = None,
+    ) -> torch.Tensor:
+        """Evaluate log p_theta(x | z,u), summing over observation dimensions."""
+        logits = self.forward(z, shared_latents)
 
         if x.shape != logits.shape:
             raise ValueError(
@@ -406,11 +450,12 @@ class BernoulliDecoder(nn.Module):
     def sample(
         self,
         z: torch.Tensor,
+        shared_latents: torch.Tensor | None = None,
         *,
         generator: torch.Generator | None = None,
     ) -> torch.Tensor:
-        """Generate Bernoulli observations conditioned on z."""
-        probabilities = self.distribution(z).probs
+        """Generate Bernoulli observations conditioned on z and u."""
+        probabilities = self.distribution(z, shared_latents).probs
 
         return torch.bernoulli(
             probabilities,

@@ -51,12 +51,13 @@ class _MaskedConv2d(nn.Conv2d):
 
 
 class PixelCNNCategoricalPrior(nn.Module):
-    """PixelCNN prior p(k) over a configurable row-major component grid.
+    """Autoregressive prior over row-major categorical component maps.
 
-    The output at each site depends only on component assignments at
-    preceding raster positions. The joint log probability is therefore
-    evaluated in parallel with teacher forcing, while ancestral sampling
-    proceeds one site at a time.
+    It represents p(k) when unconditioned and p(k|u) when a shared spatial
+    latent field is supplied. Causality is enforced only on categorical
+    assignments: all positions of u are available to each prediction.
+    Density evaluation uses parallel teacher forcing; sampling proceeds one
+    categorical site at a time.
     """
 
     grid_size = 7
@@ -68,6 +69,9 @@ class PixelCNNCategoricalPrior(nn.Module):
         hidden_channels: int = 32,
         num_layers: int = 5,
         grid_shape: tuple[int, int] = (7, 7),
+        condition_on_shared_latents: bool = False,
+        shared_latent_dim: int | None = None,
+        conditioning_layers: int = 4,
     ) -> None:
         super().__init__()
 
@@ -77,6 +81,27 @@ class PixelCNNCategoricalPrior(nn.Module):
             raise ValueError("hidden_channels must be positive.")
         if num_layers <= 0:
             raise ValueError("num_layers must be positive.")
+        if not isinstance(condition_on_shared_latents, bool):
+            raise TypeError("condition_on_shared_latents must be a boolean.")
+        if (
+            isinstance(conditioning_layers, bool)
+            or not isinstance(conditioning_layers, int)
+            or conditioning_layers <= 0
+        ):
+            raise ValueError("conditioning_layers must be a positive integer.")
+        if condition_on_shared_latents:
+            if (
+                isinstance(shared_latent_dim, bool)
+                or not isinstance(shared_latent_dim, int)
+                or shared_latent_dim <= 0
+            ):
+                raise ValueError(
+                    "shared_latent_dim must be positive when conditioning is enabled."
+                )
+        elif shared_latent_dim is not None:
+            raise ValueError(
+                "shared_latent_dim is only valid when conditioning is enabled."
+            )
         if (
             not isinstance(grid_shape, tuple)
             or len(grid_shape) != 2
@@ -94,6 +119,9 @@ class PixelCNNCategoricalPrior(nn.Module):
         self.num_layers = num_layers
         self.grid_shape = grid_shape
         self.num_positions = grid_shape[0] * grid_shape[1]
+        self.condition_on_shared_latents = condition_on_shared_latents
+        self.shared_latent_dim = shared_latent_dim
+        self.conditioning_layers = conditioning_layers
 
         self.input_conv = _MaskedConv2d(
             num_components,
@@ -113,6 +141,26 @@ class PixelCNNCategoricalPrior(nn.Module):
             num_components,
             kernel_size=1,
         )
+
+        if self.condition_on_shared_latents:
+            conditioning_modules: list[nn.Module] = []
+            in_channels = self.shared_latent_dim
+            for _ in range(self.conditioning_layers):
+                conditioning_modules.extend(
+                    (
+                        nn.Conv2d(
+                            in_channels,
+                            hidden_channels,
+                            kernel_size=3,
+                            padding=1,
+                        ),
+                        nn.SiLU(),
+                    )
+                )
+                in_channels = hidden_channels
+            self.conditioning_network = nn.Sequential(
+                *conditioning_modules
+            )
 
     def _normalize_indices(self, component_indices: Tensor) -> Tensor:
         if component_indices.ndim == 2:
@@ -142,7 +190,11 @@ class PixelCNNCategoricalPrior(nn.Module):
 
         return component_indices
 
-    def forward(self, component_indices: Tensor) -> Tensor:
+    def forward(
+        self,
+        component_indices: Tensor,
+        shared_latents: Tensor | None = None,
+    ) -> Tensor:
         """Return logits with shape (batch, num_positions, num_components)."""
         indices = self._normalize_indices(component_indices)
         one_hot = F.one_hot(
@@ -154,13 +206,52 @@ class PixelCNNCategoricalPrior(nn.Module):
         for layer in self.hidden_convs:
             hidden = hidden + F.silu(layer(hidden))
 
+        if self.condition_on_shared_latents:
+            expected_shape = (
+                indices.shape[0],
+                *self.grid_shape,
+                self.shared_latent_dim,
+            )
+            if (
+                not isinstance(shared_latents, Tensor)
+                or tuple(shared_latents.shape) != expected_shape
+            ):
+                received = (
+                    tuple(shared_latents.shape)
+                    if isinstance(shared_latents, Tensor)
+                    else None
+                )
+                raise ValueError(
+                    "shared_latents must have shape "
+                    f"{expected_shape}; received {received}."
+                )
+            if shared_latents.device != hidden.device:
+                raise ValueError("shared_latents and component maps must share a device.")
+            if shared_latents.dtype != hidden.dtype:
+                raise ValueError("shared_latents and component maps must share a dtype.")
+            conditioning = self.conditioning_network(
+                shared_latents.permute(0, 3, 1, 2)
+            )
+            hidden = hidden + conditioning
+        elif shared_latents is not None:
+            raise ValueError(
+                "shared_latents were supplied to an unconditional PixelCNN prior."
+            )
+
         logits = self.output_conv(hidden)
         return logits.flatten(start_dim=2).transpose(1, 2)
 
-    def log_prob(self, component_indices: Tensor) -> Tensor:
+    def log_prob(
+        self,
+        component_indices: Tensor,
+        shared_latents: Tensor | None = None,
+    ) -> Tensor:
         """Evaluate the joint log probability, one value per component map."""
         indices = self._normalize_indices(component_indices).flatten(start_dim=1)
-        log_probabilities = F.log_softmax(self.forward(indices), dim=-1)
+        log_probabilities = F.log_softmax(
+            self.forward(indices, shared_latents),
+            dim=-1,
+        )
         selected = log_probabilities.gather(
             dim=-1,
             index=indices.unsqueeze(-1),
@@ -171,6 +262,7 @@ class PixelCNNCategoricalPrior(nn.Module):
     def sample(
         self,
         num_samples: int,
+        shared_latents: Tensor | None = None,
         *,
         generator: torch.Generator | None = None,
     ) -> Tensor:
@@ -188,13 +280,37 @@ class PixelCNNCategoricalPrior(nn.Module):
                 device=device,
             )
 
+        if self.condition_on_shared_latents:
+            expected_shape = (
+                num_samples,
+                *self.grid_shape,
+                self.shared_latent_dim,
+            )
+            if (
+                not isinstance(shared_latents, Tensor)
+                or tuple(shared_latents.shape) != expected_shape
+            ):
+                received = (
+                    tuple(shared_latents.shape)
+                    if isinstance(shared_latents, Tensor)
+                    else None
+                )
+                raise ValueError(
+                    "shared_latents must have shape "
+                    f"{expected_shape}; received {received}."
+                )
+        elif shared_latents is not None:
+            raise ValueError(
+                "shared_latents were supplied to an unconditional PixelCNN prior."
+            )
+
         indices = torch.zeros(
             (num_samples, self.num_positions),
             dtype=torch.long,
             device=device,
         )
         for position in range(self.num_positions):
-            logits = self.forward(indices)
+            logits = self.forward(indices, shared_latents)
             probabilities = torch.softmax(logits[:, position, :], dim=-1)
             indices[:, position] = torch.multinomial(
                 probabilities,

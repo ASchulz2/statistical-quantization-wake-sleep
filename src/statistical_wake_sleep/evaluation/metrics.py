@@ -156,6 +156,9 @@ class ValidationMetrics:
         tuple[tuple[float, ...], ...], ...
     ] = ()
 
+    shared_latent_prior_nll: float = 0.0
+    shared_gaussian_posterior_nll: float = 0.0
+
     def __post_init__(self) -> None:
         """Derive information metrics when loading older validation histories."""
         if self.mutual_information_x_k_nats is None:
@@ -344,6 +347,8 @@ def evaluate_model(
     total_wake_loss = 0.0
     total_reconstruction_nll = 0.0
     total_categorical_prior_nll = 0.0
+    total_shared_latent_prior_nll = 0.0
+    total_shared_gaussian_posterior_nll = 0.0
     total_posterior_entropy = 0.0
     total_posterior_entropy_by_position = torch.zeros(
         model.num_latent_positions,
@@ -447,9 +452,41 @@ def evaluate_model(
                 )
                 batch_size = observations.shape[0]
 
-                logits, posterior_means, posterior_variances = (
-                    model.recognition(observations)
-                )
+                shared_context = None
+                shared_latents = None
+                if model.shared_latent_enabled:
+                    shared_context = model.recognition.encode_shared_context(
+                        observations
+                    )
+                    shared_latents = (
+                        model.recognition.sample_shared_from_context(
+                            shared_context,
+                            generator=generator,
+                        )
+                    )
+                    logits, posterior_means, posterior_variances = (
+                        model.recognition.conditional_parameters_from_context(
+                            shared_context,
+                            shared_latents,
+                        )
+                    )
+                    shared_prior_log_prob = (
+                        model.generative.shared_latent_prior.log_prob(
+                            shared_latents
+                        )
+                    )
+                    shared_posterior_log_prob = (
+                        model.recognition.shared_log_prob_from_context(
+                            shared_context,
+                            shared_latents,
+                        )
+                    )
+                else:
+                    logits, posterior_means, posterior_variances = (
+                        model.recognition(observations)
+                    )
+                    shared_prior_log_prob = None
+                    shared_posterior_log_prob = None
 
                 probabilities = torch.softmax(
                     logits,
@@ -607,12 +644,46 @@ def evaluate_model(
                 # -------------------------------------------------
                 # Monte Carlo Wake loss and reconstruction NLL
                 # -------------------------------------------------
-                for _ in range(num_posterior_samples):
+                for posterior_sample_index in range(num_posterior_samples):
+                    if (
+                        model.shared_latent_enabled
+                        and posterior_sample_index > 0
+                    ):
+                        shared_latents = (
+                            model.recognition.sample_shared_from_context(
+                                shared_context,
+                                generator=generator,
+                            )
+                        )
+                        (
+                            sample_logits,
+                            sample_posterior_means,
+                            sample_posterior_variances,
+                        ) = model.recognition.conditional_parameters_from_context(
+                            shared_context,
+                            shared_latents,
+                        )
+                        shared_prior_log_prob = (
+                            model.generative.shared_latent_prior.log_prob(
+                                shared_latents
+                            )
+                        )
+                        shared_posterior_log_prob = (
+                            model.recognition.shared_log_prob_from_context(
+                                shared_context,
+                                shared_latents,
+                            )
+                        )
+                    else:
+                        sample_logits = logits
+                        sample_posterior_means = posterior_means
+                        sample_posterior_variances = posterior_variances
+
                     component_indices, latent_vectors = (
                         model.recognition.sample_from_parameters(
-                            logits,
-                            posterior_means,
-                            posterior_variances,
+                            sample_logits,
+                            sample_posterior_means,
+                            sample_posterior_variances,
                             generator=generator,
                         )
                     )
@@ -620,31 +691,50 @@ def evaluate_model(
                     log_observation = model.generative.decoder.log_prob(
                         observations,
                         latent_vectors,
+                        shared_latents,
                     )
 
                     log_prior = model.generative.log_categorical_prior(
-                        component_indices
+                        component_indices,
+                        shared_latents=shared_latents,
                     )
                     total_categorical_prior_nll += -log_prior.sum().item()
+
+                    if model.shared_latent_enabled:
+                        total_shared_latent_prior_nll += (
+                            -shared_prior_log_prob.sum().item()
+                        )
+                        total_shared_gaussian_posterior_nll += (
+                            -shared_posterior_log_prob.sum().item()
+                        )
 
                     if wake_codebook_estimator == "sampled":
                         wake_log_prob = model.log_joint(
                             observations,
                             latent_vectors,
                             component_indices,
+                            shared_latents=shared_latents,
                         )
                     else:
-                        # Posterior, analytic, and disabled estimators
-                        # retain the categorical prior.
+                        # The posterior estimators replace only the sampled
+                        # codebook term. Both shared-latent and categorical
+                        # prior contributions remain part of the joint.
                         wake_log_prob = log_prior + log_observation
+                        if model.shared_latent_enabled:
+                            wake_log_prob = (
+                                wake_log_prob + shared_prior_log_prob
+                            )
 
                         if wake_codebook_estimator in {"posterior", "analytic"}:
                             expected_log_codebook = (
                                 expected_codebook_log_prob(
                                     codebook,
-                                    torch.softmax(logits, dim=-1),
-                                    posterior_means,
-                                    posterior_variances,
+                                    torch.softmax(
+                                        sample_logits,
+                                        dim=-1,
+                                    ),
+                                    sample_posterior_means,
+                                    sample_posterior_variances,
                                 )
                             )
                             if model.codebook_structure == "spatial":
@@ -796,10 +886,30 @@ def evaluate_model(
         prior_marginal_estimation_samples = 256
         prior_generator = torch.Generator(device=evaluation_device)
         prior_generator.manual_seed(seed + 104729)
-        prior_assignments = model.generative.sample_component_indices(
+        if model.shared_latent_enabled:
+            prior_shared_latents = model.generative.shared_latent_prior.sample(
+                prior_marginal_estimation_samples,
+                device=evaluation_device,
+                dtype=codebook.means.dtype,
+                generator=prior_generator,
+            )
+        else:
+            prior_shared_latents = None
+        if model.shared_latent_enabled:
+            prior_assignments = model.generative.sample_component_indices(
+                prior_marginal_estimation_samples,
+                shared_latents=prior_shared_latents,
+                generator=prior_generator,
+            )
+        else:
+            prior_assignments = model.generative.sample_component_indices(
+                prior_marginal_estimation_samples,
+                generator=prior_generator,
+            )
+        prior_assignments = prior_assignments.reshape(
             prior_marginal_estimation_samples,
-            generator=prior_generator,
-        ).reshape(prior_marginal_estimation_samples, model.num_latent_positions)
+            model.num_latent_positions,
+        )
         prior_counts_by_position = torch.nn.functional.one_hot(
             prior_assignments,
             num_classes=num_components,
@@ -952,6 +1062,16 @@ def evaluate_model(
         prior_probs=tuple(
             float(value)
             for value in prior_probabilities.cpu().tolist()
+        ),
+        shared_latent_prior_nll=(
+            total_shared_latent_prior_nll / total_posterior_samples
+            if model.shared_latent_enabled
+            else 0.0
+        ),
+        shared_gaussian_posterior_nll=(
+            total_shared_gaussian_posterior_nll / total_posterior_samples
+            if model.shared_latent_enabled
+            else 0.0
         ),
         categorical_prior_nll=(
             total_categorical_prior_nll

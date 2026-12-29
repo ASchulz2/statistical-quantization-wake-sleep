@@ -19,12 +19,17 @@ from .image_geometry import (
 )
 from .networks import ActivationName, BiasInitName, WeightInitName
 from .pixelcnn_prior import PixelCNNCategoricalPrior
+from .shared_latent import StandardNormalSpatialPrior
 
 ObservationModel = Literal["bernoulli", "discretized_logistic"]
 
 
 class GenerativeModel(nn.Module):
-    """Generative model p(x, z, k) = p(k) p(z | k) p(x | z)."""
+    """Generative model for p(u,k,z,x).
+
+    Without a shared latent the model is p_pi(k) p_eta(z|k) p_theta(x|z).
+    With one, it is p_omega(u) p_pi(k|u) p_eta(z|k) p_theta(x|z,u).
+    """
 
     def __init__(
         self,
@@ -57,11 +62,28 @@ class GenerativeModel(nn.Module):
         decoder_convs_per_scale: int = 1,
         decoder_conv_kernel_size: int = 3,
         decoder_upsampling_mode: str = "nearest",
+        shared_latent: bool = False,
+        pixelcnn_condition_on_shared_latents: bool = True,
+        shared_conditioning_layers: int = 4,
     ) -> None:
         super().__init__()
 
         if codebook_structure not in {"global", "spatial"}:
             raise ValueError("codebook_structure must be 'global' or 'spatial'.")
+        if not isinstance(shared_latent, bool):
+            raise TypeError("shared_latent must be a boolean.")
+        if not isinstance(pixelcnn_condition_on_shared_latents, bool):
+            raise TypeError(
+                "pixelcnn_condition_on_shared_latents must be a boolean."
+            )
+        if (
+            isinstance(shared_conditioning_layers, bool)
+            or not isinstance(shared_conditioning_layers, int)
+            or shared_conditioning_layers <= 0
+        ):
+            raise ValueError("shared_conditioning_layers must be a positive integer.")
+        if shared_latent and codebook_structure != "spatial":
+            raise ValueError("A shared latent requires a spatial codebook.")
         if observation_model not in {"bernoulli", "discretized_logistic"}:
             raise ValueError(
                 "observation_model must be bernoulli or discretized_logistic."
@@ -105,9 +127,18 @@ class GenerativeModel(nn.Module):
             raise ValueError(
                 "The PixelCNN categorical prior requires spatial codebook structure."
             )
+        if shared_latent and resolved_prior != "pixelcnn":
+            raise ValueError(
+                "The shared spatial latent currently requires the PixelCNN categorical prior."
+            )
 
         self.codebook_structure = codebook_structure
         self.categorical_prior = resolved_prior
+        self.shared_latent_enabled = shared_latent
+        self.pixelcnn_condition_on_shared_latents = (
+            shared_latent and pixelcnn_condition_on_shared_latents
+        )
+        self.shared_conditioning_layers = shared_conditioning_layers
         self.image_shape = resolved_image_shape
         self.spatial_grid_shape = (
             grid_shape if codebook_structure == "spatial" else None
@@ -125,12 +156,22 @@ class GenerativeModel(nn.Module):
             initial_variance=codebook_initial_variance,
             learnable_prior=resolved_prior == "learned",
         )
+        self.shared_latent_prior = (
+            StandardNormalSpatialPrior(grid_shape, latent_dim)
+            if shared_latent
+            else None
+        )
         self.spatial_prior = (
             PixelCNNCategoricalPrior(
                 num_components=num_components,
                 hidden_channels=prior_hidden_channels,
                 num_layers=prior_layers,
                 grid_shape=grid_shape,
+                condition_on_shared_latents=(
+                    self.pixelcnn_condition_on_shared_latents
+                ),
+                shared_latent_dim=latent_dim if self.pixelcnn_condition_on_shared_latents else None,
+                conditioning_layers=shared_conditioning_layers,
             )
             if resolved_prior == "pixelcnn"
             else None
@@ -154,6 +195,7 @@ class GenerativeModel(nn.Module):
             "convs_per_scale": decoder_convs_per_scale,
             "conv_kernel_size": decoder_conv_kernel_size,
             "upsampling_mode": decoder_upsampling_mode,
+            "shared_latent": shared_latent,
         }
         if observation_model == "bernoulli":
             self.decoder = BernoulliDecoder(
@@ -185,16 +227,21 @@ class GenerativeModel(nn.Module):
         self.latent_dim = latent_dim
         self.observation_dim = observation_dim
 
-    def forward(self, z: torch.Tensor) -> torch.Tensor:
-        """Return the decoder output parameters for p_theta(x | z)."""
-        return self.decoder(z)
+    def forward(
+        self,
+        z: torch.Tensor,
+        shared_latents: torch.Tensor | None = None,
+    ) -> torch.Tensor:
+        """Return the decoder output parameters for p_theta(x | z,u)."""
+        return self.decoder(z, shared_latents)
 
     def log_joint_terms(
         self,
         x: torch.Tensor,
         z: torch.Tensor,
         component_indices: torch.Tensor,
-    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        shared_latents: torch.Tensor | None = None,
+    ) -> tuple[torch.Tensor, ...]:
         """Return the three contributions to the joint log density.
 
         Returns:
@@ -202,15 +249,40 @@ class GenerativeModel(nn.Module):
             and log p_theta(x | z), each with shape matching the
             leading sample dimensions.
         """
-        log_prior = self.log_categorical_prior(component_indices)
+        if self.shared_latent_enabled:
+            if shared_latents is None:
+                raise ValueError("shared_latents are required by this generative model.")
+            shared_prior_log_prob = self.shared_latent_prior.log_prob(shared_latents)
+        else:
+            if shared_latents is not None:
+                raise ValueError(
+                    "shared_latents were supplied to a model without shared-latent support."
+                )
+            shared_prior_log_prob = None
+
+        log_prior = self.log_categorical_prior(
+            component_indices,
+            shared_latents=shared_latents,
+        )
         log_codebook = self.codebook.log_prob_given_component(
             z,
             component_indices,
         )
         if self.codebook_structure == "spatial":
             log_codebook = log_codebook.sum(dim=-1)
-        log_observation = self.decoder.log_prob(x, z)
+        log_observation = self.decoder.log_prob(
+            x,
+            z,
+            shared_latents,
+        )
 
+        if shared_prior_log_prob is not None:
+            return (
+                shared_prior_log_prob,
+                log_prior,
+                log_codebook,
+                log_observation,
+            )
         return log_prior, log_codebook, log_observation
 
     def log_joint(
@@ -218,11 +290,43 @@ class GenerativeModel(nn.Module):
         x: torch.Tensor,
         z: torch.Tensor,
         component_indices: torch.Tensor,
+        shared_latents: torch.Tensor | None = None,
     ) -> torch.Tensor:
-        """Evaluate log p(x, z, k)."""
-        terms = self.log_joint_terms(x, z, component_indices)
+        """Evaluate the complete generative joint log density."""
+        terms = self.log_joint_terms(
+            x,
+            z,
+            component_indices,
+            shared_latents,
+        )
 
         return sum(terms)
+
+    def sample_joint_latents(
+        self,
+        num_samples: int,
+        *,
+        generator: torch.Generator | None = None,
+    ) -> tuple[torch.Tensor | None, torch.Tensor, torch.Tensor]:
+        """Sample shared u, categorical assignments k, and codebook latents z."""
+        shared_latents = None
+        if self.shared_latent_prior is not None:
+            shared_latents = self.shared_latent_prior.sample(
+                num_samples,
+                device=self.codebook.means.device,
+                dtype=self.codebook.means.dtype,
+                generator=generator,
+            )
+        component_indices = self.sample_component_indices(
+            num_samples,
+            shared_latents,
+            generator=generator,
+        )
+        latent_vectors = self.codebook.sample_given_components(
+            component_indices,
+            generator=generator,
+        )
+        return shared_latents, component_indices, latent_vectors
 
     def sample_latents(
         self,
@@ -230,13 +334,18 @@ class GenerativeModel(nn.Module):
         *,
         generator: torch.Generator | None = None,
     ) -> tuple[torch.Tensor, torch.Tensor]:
-        """Sample k and z from the categorical prior and codebook."""
-        component_indices = self.sample_component_indices(
+        """Sample categorical assignments and codebook latents.
+
+        Shared-latent models must use sample_joint_latents so u is not
+        silently discarded.
+        """
+        if self.shared_latent_enabled:
+            raise RuntimeError(
+                "sample_latents() cannot discard the shared latent; "
+                "use sample_joint_latents()."
+            )
+        _, component_indices, latent_vectors = self.sample_joint_latents(
             num_samples,
-            generator=generator,
-        )
-        latent_vectors = self.codebook.sample_given_components(
-            component_indices,
             generator=generator,
         )
         return component_indices, latent_vectors
@@ -244,10 +353,19 @@ class GenerativeModel(nn.Module):
     def log_categorical_prior(
         self,
         component_indices: torch.Tensor,
+        shared_latents: torch.Tensor | None = None,
     ) -> torch.Tensor:
         """Evaluate the categorical joint log probability for each sample."""
         if self.spatial_prior is not None:
-            return self.spatial_prior.log_prob(component_indices)
+            conditioning_latents = (
+                shared_latents
+                if self.pixelcnn_condition_on_shared_latents
+                else None
+            )
+            return self.spatial_prior.log_prob(
+                component_indices,
+                conditioning_latents,
+            )
 
         log_prior = self.codebook.log_prior(component_indices)
         if self.codebook_structure == "spatial":
@@ -258,13 +376,25 @@ class GenerativeModel(nn.Module):
     def sample_component_indices(
         self,
         num_samples: int,
+        shared_latents: torch.Tensor | None = None,
         *,
         generator: torch.Generator | None = None,
     ) -> torch.Tensor:
         """Sample global or spatial categorical assignments from the prior."""
         if self.spatial_prior is not None:
+            conditioning_latents = (
+                shared_latents
+                if self.pixelcnn_condition_on_shared_latents
+                else None
+            )
+            if conditioning_latents is None:
+                return self.spatial_prior.sample(
+                    num_samples,
+                    generator=generator,
+                )
             return self.spatial_prior.sample(
                 num_samples,
+                conditioning_latents,
                 generator=generator,
             )
         if self.codebook_structure == "spatial":
@@ -277,21 +407,46 @@ class GenerativeModel(nn.Module):
             generator=generator,
         )
 
+    def sample_observations_with_latents(
+        self,
+        num_samples: int,
+        *,
+        generator: torch.Generator | None = None,
+    ) -> tuple[torch.Tensor | None, torch.Tensor, torch.Tensor, torch.Tensor]:
+        """Generate the complete latent tuple (u, k, z) and observation x."""
+        shared_latents, component_indices, latent_vectors = (
+            self.sample_joint_latents(
+                num_samples,
+                generator=generator,
+            )
+        )
+        observations = self.decoder.sample(
+            latent_vectors,
+            shared_latents,
+            generator=generator,
+        )
+        return shared_latents, component_indices, latent_vectors, observations
+
     def sample_observations(
         self,
         num_samples: int,
         *,
         generator: torch.Generator | None = None,
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-        """Generate samples (k, z, x) from the complete generative model."""
-        component_indices, latent_vectors = self.sample_latents(
-            num_samples,
-            generator=generator,
-        )
+        """Generate (k,z,x) for models without a shared latent.
 
-        observations = self.decoder.sample(
-            latent_vectors,
-            generator=generator,
+        Shared-latent models must use sample_observations_with_latents so the
+        generated shared field is available to subsequent density evaluation.
+        """
+        if self.shared_latent_enabled:
+            raise RuntimeError(
+                "sample_observations() cannot discard the shared latent; "
+                "use sample_observations_with_latents()."
+            )
+        _, component_indices, latent_vectors, observations = (
+            self.sample_observations_with_latents(
+                num_samples,
+                generator=generator,
+            )
         )
-
         return component_indices, latent_vectors, observations

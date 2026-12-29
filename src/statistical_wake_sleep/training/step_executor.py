@@ -252,8 +252,26 @@ class TrainingStepExecutor:
         recognition_regularizers_require_grad = any(
             weight > 0.0 for weight in recognition_regularizer_weights
         )
+        shared_latents = None
         with torch.set_grad_enabled(recognition_regularizers_require_grad):
-            posterior_parameters = self.model.recognition(observations)
+            if self.model.shared_latent_enabled:
+                recognition_context = (
+                    self.model.recognition.encode_shared_context(observations)
+                )
+                shared_latents = (
+                    self.model.recognition.sample_shared_from_context(
+                        recognition_context,
+                        generator=self.generator,
+                    )
+                )
+                posterior_parameters = (
+                    self.model.recognition.conditional_parameters_from_context(
+                        recognition_context,
+                        shared_latents,
+                    )
+                )
+            else:
+                posterior_parameters = self.model.recognition(observations)
 
         if self.codebook_moment_updater is not None:
             self._update_codebook_from_posterior(posterior_parameters)
@@ -266,6 +284,7 @@ class TrainingStepExecutor:
             generator=self.generator,
             codebook_estimator=self.config.wake_codebook_estimator,
             posterior_parameters=posterior_parameters,
+            shared_latents=shared_latents,
         )
 
         wake_loss = (
@@ -280,6 +299,12 @@ class TrainingStepExecutor:
             + self._weighted_term(
                 wake_terms.codebook_nll,
                 wake_weights.codebook_nll,
+            )
+            + self._weighted_term(
+                wake_terms.shared_latent_prior_nll
+                if wake_terms.shared_latent_prior_nll is not None
+                else observations.new_zeros(()),
+                wake_weights.shared_latent_prior_nll,
             )
         )
 
@@ -340,6 +365,12 @@ class TrainingStepExecutor:
             + self._weighted_term(
                 sleep_terms.conditional_gaussian_posterior_nll,
                 sleep_weights.conditional_gaussian_posterior_nll,
+            )
+            + self._weighted_term(
+                sleep_terms.shared_gaussian_posterior_nll
+                if sleep_terms.shared_gaussian_posterior_nll is not None
+                else observations.new_zeros(()),
+                sleep_weights.shared_gaussian_posterior_nll,
             )
             + self._weighted_term(
                 sleep_moment_matching_loss,
@@ -441,11 +472,25 @@ class TrainingStepExecutor:
                 wake_terms.categorical_prior_nll.detach().item()
             ),
             wake_codebook_nll=float(wake_terms.codebook_nll.detach().item()),
+            wake_shared_latent_prior_nll=float(
+                (
+                    wake_terms.shared_latent_prior_nll
+                    if wake_terms.shared_latent_prior_nll is not None
+                    else observations.new_zeros(())
+                ).detach().item()
+            ),
             sleep_categorical_posterior_nll=float(
                 sleep_terms.categorical_posterior_nll.detach().item()
             ),
             sleep_conditional_gaussian_posterior_nll=float(
                 sleep_terms.conditional_gaussian_posterior_nll.detach().item()
+            ),
+            sleep_shared_gaussian_posterior_nll=float(
+                (
+                    sleep_terms.shared_gaussian_posterior_nll
+                    if sleep_terms.shared_gaussian_posterior_nll is not None
+                    else observations.new_zeros(())
+                ).detach().item()
             ),
             recognition_conditional_codebook_kl=float(
                 recognition_conditional_codebook_kl.detach().item()

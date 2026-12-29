@@ -25,9 +25,11 @@ class StepMetrics:
     wake_decoder_nll: float = 0.0
     wake_categorical_prior_nll: float = 0.0
     wake_codebook_nll: float = 0.0
+    wake_shared_latent_prior_nll: float = 0.0
 
     sleep_categorical_posterior_nll: float = 0.0
     sleep_conditional_gaussian_posterior_nll: float = 0.0
+    sleep_shared_gaussian_posterior_nll: float = 0.0
     sleep_moment_matching_loss: float = 0.0
     sleep_moment_matching_mean_mse: float = 0.0
     sleep_moment_matching_variance_mse: float = 0.0
@@ -65,9 +67,11 @@ class EpochMetrics:
     wake_decoder_nll: float = 0.0
     wake_categorical_prior_nll: float = 0.0
     wake_codebook_nll: float = 0.0
+    wake_shared_latent_prior_nll: float = 0.0
 
     sleep_categorical_posterior_nll: float = 0.0
     sleep_conditional_gaussian_posterior_nll: float = 0.0
+    sleep_shared_gaussian_posterior_nll: float = 0.0
     sleep_moment_matching_loss: float = 0.0
     sleep_moment_matching_mean_mse: float = 0.0
     sleep_moment_matching_variance_mse: float = 0.0

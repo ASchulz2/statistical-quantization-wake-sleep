@@ -146,6 +146,9 @@ def _validate_resume_configuration(
         "convolutional_block_type",
         "legacy",
     )
+    saved_config.setdefault("shared_latent", False)
+    saved_config.setdefault("pixelcnn_condition_on_shared_latents", True)
+    saved_config.setdefault("shared_conditioning_layers", 4)
     saved_config.setdefault("wake_codebook_estimator", "sampled")
     saved_config.setdefault("codebook_update", "gradient")
     saved_config.setdefault("online_moments_decay", 0.99)
@@ -213,8 +216,15 @@ def _validate_resume_configuration(
     current_config.setdefault("spatial_downsampling_stages", None)
     current_config.setdefault("spatial_pyramid_shapes", None)
     current_config.setdefault("convolutional_block_type", "legacy")
+    current_config.setdefault("shared_latent", False)
+    current_config.setdefault("pixelcnn_condition_on_shared_latents", True)
+    current_config.setdefault("shared_conditioning_layers", 4)
 
     _set_spatial_geometry_defaults(current_config)
+
+    saved_warmup = saved_config.get("warmup")
+    if isinstance(saved_warmup, dict):
+        saved_warmup.setdefault("shared_latent_kl_weight", 0.05)
 
     if "warmup" not in saved_config and "warmup" in current_config:
         if current_config["warmup"].get("epochs") == 0:
@@ -391,6 +401,16 @@ def _print_experiment_configuration(
         print("  Logistic mixtures:  ", settings.decoder_num_mixtures)
         print("  Input range:        ", "[-1, 1] (256 quantization levels)")
     print("  Latent dimension:   ", settings.latent_dim)
+    print("  Shared latent:      ", settings.shared_latent)
+    if settings.shared_latent:
+        print(
+            "  PixelCNN conditioning:",
+            settings.pixelcnn_condition_on_shared_latents,
+        )
+        print(
+            "  Shared conditioning layers:",
+            settings.shared_conditioning_layers,
+        )
     print("  Learning rate:      ", settings.learning_rate)
     print("  Random seed:        ", settings.seed)
     print("  Mutual information weight:", options.mutual_information_weight)
@@ -409,6 +429,7 @@ def _print_experiment_configuration(
                     options.warmup_conditional_codebook_kl_weight
                 ),
                 "commitment_mse": options.warmup_commitment_mse_weight,
+                "shared_latent_kl": options.warmup_shared_latent_kl_weight,
                 "mutual_information": (
                     options.warmup_mutual_information_weight
                 ),
@@ -484,6 +505,9 @@ def run_experiment(
                 options.warmup_conditional_codebook_kl_weight
             ),
             commitment_mse_weight=options.warmup_commitment_mse_weight,
+            shared_latent_kl_weight=(
+                options.warmup_shared_latent_kl_weight
+            ),
             mutual_information_weight=(
                 options.warmup_mutual_information_weight
             ),

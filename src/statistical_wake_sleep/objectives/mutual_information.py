@@ -18,10 +18,11 @@ def categorical_mutual_information(
 ) -> Tensor:
     """Estimate categorical information from recognition probabilities.
 
-    For a global code, this is I_q(X; K). For a spatial code, it is the sum
-    of the position-wise marginal informations I_q(X; K_l). The latter
-    is a local information reward, not the joint map information when
-    aggregate component assignments are dependent across positions.
+    For a global code, this estimates I_q(X;K). For a spatial code without
+    shared latents, it sums position-wise marginal I_q(X;K_s), not the joint
+    map information. With a shared latent, the supplied conditional logits
+    estimate information in the complete context (X,U) about K; this is not
+    the marginal I_q(X;K), which would require integrating q(u|x).
 
     Gradients flow only through the recognition model. Precomputed posterior
     parameters may be supplied to share one recognition forward pass across

@@ -98,6 +98,9 @@ class ExperimentSettings:
     decoder_convs_per_scale: int = 1
     decoder_conv_kernel_size: int = 3
     decoder_upsampling_mode: Literal["nearest", "bilinear"] = "nearest"
+    shared_latent: bool = False
+    pixelcnn_condition_on_shared_latents: bool = True
+    shared_conditioning_layers: int = 4
 
     def __post_init__(self) -> None:
         if self.dataset not in {"MNIST", "FashionMNIST", "CIFAR10"}:
@@ -142,6 +145,16 @@ class ExperimentSettings:
 
         if self.codebook_structure not in {"global", "spatial"}:
             raise ValueError("codebook_structure must be 'global' or 'spatial'.")
+        if not isinstance(self.shared_latent, bool):
+            raise TypeError("shared_latent must be a boolean.")
+        if not isinstance(self.pixelcnn_condition_on_shared_latents, bool):
+            raise TypeError(
+                "pixelcnn_condition_on_shared_latents must be a boolean."
+            )
+        if self.shared_latent and self.codebook_structure != "spatial":
+            raise ValueError(
+                "shared_latent requires codebook_structure='spatial'."
+            )
         if self.codebook_structure == "spatial":
             grid_size = self.spatial_grid_size
             if grid_size is None:
@@ -162,6 +175,7 @@ class ExperimentSettings:
             "prior_layers",
             "recognition_conv_layers",
             "decoder_conv_layers",
+            "shared_conditioning_layers",
             "recognition_convs_per_scale",
             "decoder_convs_per_scale",
         ):
@@ -480,6 +494,7 @@ class ExperimentOptions:
     warmup_reconstruction_weight: float = 1.0
     warmup_conditional_codebook_kl_weight: float = 0.05
     warmup_commitment_mse_weight: float = 0.05
+    warmup_shared_latent_kl_weight: float = 0.05
     warmup_mutual_information_weight: float | None = None
 
     wake_codebook_estimator: WakeCodebookEstimator = "sampled"
@@ -509,6 +524,7 @@ class ExperimentOptions:
             "warmup_reconstruction_weight",
             "warmup_conditional_codebook_kl_weight",
             "warmup_commitment_mse_weight",
+            "warmup_shared_latent_kl_weight",
         ):
             value = getattr(self, name)
             if (

@@ -113,6 +113,13 @@ class ExperimentPaths:
         if settings.codebook_structure == "spatial" or settings.latent_dim != 2:
             name += f"_d{settings.latent_dim}"
 
+        if settings.shared_latent:
+            name += "_shared_u"
+            if not settings.pixelcnn_condition_on_shared_latents:
+                name += "_pixelcnn_unconditional"
+            if settings.shared_conditioning_layers != 4:
+                name += f"_ucondl{settings.shared_conditioning_layers}"
+
         if options.wake_codebook_estimator == "analytic":
             name += "_wake_analytic"
         elif options.wake_codebook_estimator == "disabled":
@@ -124,8 +131,20 @@ class ExperimentPaths:
                 f"{options.warmup_reconstruction_weight:g}".replace(".", "p"),
                 f"{options.warmup_conditional_codebook_kl_weight:g}".replace(".", "p"),
                 f"{options.warmup_commitment_mse_weight:g}".replace(".", "p"),
-                f"{options.warmup_mutual_information_weight:g}".replace(".", "p"),
             ]
+            if settings.shared_latent:
+                tags.append(
+                    f"{options.warmup_shared_latent_kl_weight:g}".replace(
+                        ".",
+                        "p",
+                    )
+                )
+            tags.append(
+                f"{options.warmup_mutual_information_weight:g}".replace(
+                    ".",
+                    "p",
+                )
+            )
             name += "_warmup" + "_".join(tags)
 
         recognition_objectives = options.objective_config.recognition

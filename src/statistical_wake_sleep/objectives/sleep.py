@@ -33,6 +33,7 @@ class SleepObjectiveTerms:
     moment_matching_mean_mse: Tensor
     moment_matching_variance_mse: Tensor
     diagnostics: SleepBatchDiagnostics
+    shared_gaussian_posterior_nll: Tensor | None = None
 
     @property
     def total(self) -> Tensor:
@@ -41,10 +42,13 @@ class SleepObjectiveTerms:
         Moment-matching terms remain separate so the trainer can apply their
         configured outer and variance weights without changing this API.
         """
-        return (
+        total = (
             self.categorical_posterior_nll
             + self.conditional_gaussian_posterior_nll
         )
+        if self.shared_gaussian_posterior_nll is not None:
+            total = total + self.shared_gaussian_posterior_nll
+        return total
 
 
 def _stratified_component_batch(
@@ -259,11 +263,23 @@ def sleep_objective_terms(
         )
 
     with torch.no_grad():
+        shared_latents = None
         if component_sampling == "standard":
-            component_indices, latent_vectors, observations = model.sample_prior(
-                batch_size,
-                generator=generator,
-            )
+            if model.shared_latent_enabled:
+                (
+                    shared_latents,
+                    component_indices,
+                    latent_vectors,
+                    observations,
+                ) = model.sample_prior_joint(
+                    batch_size,
+                    generator=generator,
+                )
+            else:
+                component_indices, latent_vectors, observations = model.sample_prior(
+                    batch_size,
+                    generator=generator,
+                )
             importance_weights = torch.ones(
                 component_indices.shape,
                 dtype=latent_vectors.dtype,
@@ -286,8 +302,26 @@ def sleep_objective_terms(
         codebook_means = codebook.means.detach().clone()
         codebook_variances = codebook.variances.detach().clone()
 
-    # Share one recognition forward pass between both Sleep terms and diagnostics.
-    posterior_parameters = model.recognition(observations)
+    # Share one recognition context and conditional forward pass between
+    # both Sleep terms and diagnostics.
+    if model.shared_latent_enabled:
+        context = model.recognition.encode_shared_context(observations)
+        posterior_parameters = (
+            model.recognition.conditional_parameters_from_context(
+                context,
+                shared_latents,
+            )
+        )
+        shared_gaussian_posterior_nll = -(
+            model.recognition.shared_log_prob_from_context(
+                context,
+                shared_latents,
+            ).mean()
+        )
+    else:
+        posterior_parameters = model.recognition(observations)
+        shared_gaussian_posterior_nll = None
+
     log_component = model.recognition.log_prob_component(
         observations,
         component_indices,
@@ -381,6 +415,7 @@ def sleep_objective_terms(
         moment_matching_mean_mse=moment_matching_mean_mse,
         moment_matching_variance_mse=moment_matching_variance_mse,
         diagnostics=diagnostics,
+        shared_gaussian_posterior_nll=shared_gaussian_posterior_nll,
     )
 
 

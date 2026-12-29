@@ -365,19 +365,32 @@ def plot_reconstructions(
                 target_device,
             )
 
-            component_indices, latent_vectors = model.sample_posterior(
-                observations,
-                generator=generator,
-            )
+            if model.shared_latent_enabled:
+                shared_latents, component_indices, latent_vectors = (
+                    model.sample_posterior_joint(
+                        observations,
+                        generator=generator,
+                    )
+                )
+            else:
+                component_indices, latent_vectors = model.sample_posterior(
+                    observations,
+                    generator=generator,
+                )
+                shared_latents = None
 
             if signed_rgb:
                 reconstruction_images = model.generative.decoder.sample(
                     latent_vectors,
+                    shared_latents,
                     generator=generator,
                 )
             else:
                 reconstruction_images = (
-                    model.generative.decoder.distribution(latent_vectors).probs
+                    model.generative.decoder.distribution(
+                        latent_vectors,
+                        shared_latents,
+                    ).probs
                 )
 
     finally:
@@ -541,21 +554,52 @@ def _validate_standard_deviation_scale(scale: float) -> None:
         )
 
 
+def _sample_shared_prior_latents(
+    model: WakeSleepModel,
+    num_samples: int,
+    *,
+    generator: torch.Generator,
+) -> Tensor | None:
+    """Sample the shared spatial field when the model includes one."""
+    prior = model.generative.shared_latent_prior
+    if prior is None:
+        return None
+    codebook = model.generative.codebook
+    return prior.sample(
+        num_samples,
+        device=codebook.means.device,
+        dtype=codebook.means.dtype,
+        generator=generator,
+    )
+
+
 def _sample_scaled_prior_latents(
     model: WakeSleepModel,
     num_samples: int,
     standard_deviation_scale: float,
     *,
     generator: torch.Generator,
-) -> tuple[Tensor, Tensor]:
-    """Sample component indices and latents with scaled codebook standard deviations."""
+) -> tuple[Tensor, Tensor, Tensor | None]:
+    """Return sampled component maps, codebook latents, and optional shared fields."""
     _validate_standard_deviation_scale(standard_deviation_scale)
 
     codebook = model.generative.codebook
-    component_indices = model.generative.sample_component_indices(
+    shared_latents = _sample_shared_prior_latents(
+        model,
         num_samples,
         generator=generator,
     )
+    if shared_latents is None:
+        component_indices = model.generative.sample_component_indices(
+            num_samples,
+            generator=generator,
+        )
+    else:
+        component_indices = model.generative.sample_component_indices(
+            num_samples,
+            shared_latents=shared_latents,
+            generator=generator,
+        )
     means = codebook.means[component_indices]
     standard_deviations = torch.sqrt(
         codebook.variances[component_indices]
@@ -569,7 +613,7 @@ def _sample_scaled_prior_latents(
     latent_vectors = (
         means + standard_deviation_scale * standard_deviations * noise
     )
-    return component_indices, latent_vectors
+    return component_indices, latent_vectors, shared_latents
 
 
 def plot_generation_comparison(
@@ -621,21 +665,27 @@ def plot_generation_comparison(
     try:
         model.eval()
         with torch.no_grad():
-            component_indices, latent_vectors = _sample_scaled_prior_latents(
-                model,
-                num_images,
-                standard_deviation_scale,
-                generator=generator,
+            component_indices, latent_vectors, shared_latents = (
+                _sample_scaled_prior_latents(
+                    model,
+                    num_images,
+                    standard_deviation_scale,
+                    generator=generator,
+                )
             )
             if signed_rgb:
                 observations = model.generative.decoder.sample(
                     latent_vectors,
+                    shared_latents,
                     generator=generator,
                 )
                 probabilities = None
             else:
                 probabilities = (
-                    model.generative.decoder.distribution(latent_vectors).probs
+                    model.generative.decoder.distribution(
+                        latent_vectors,
+                        shared_latents,
+                    ).probs
                 )
                 observations = torch.bernoulli(
                     probabilities,
@@ -782,8 +832,14 @@ def plot_component_generations(
                     )
                 )
 
+            shared_latents = _sample_shared_prior_latents(
+                model,
+                latent_vectors.shape[0],
+                generator=generator,
+            )
             observations = model.generative.decoder.sample(
                 latent_vectors,
+                shared_latents,
                 generator=generator,
             )
 
@@ -886,12 +942,17 @@ def plot_prior_generation_comparison(
         model.eval()
 
         with torch.no_grad():
-            component_indices, latent_vectors, observations = model.sample_prior(
-                num_images,
-                generator=generator,
+            shared_latents, component_indices, latent_vectors, observations = (
+                model.sample_prior_joint(
+                    num_images,
+                    generator=generator,
+                )
             )
             probabilities = (
-                model.generative.decoder.distribution(latent_vectors).probs
+                model.generative.decoder.distribution(
+                    latent_vectors,
+                    shared_latents,
+                ).probs
             )
 
     finally:
@@ -1009,14 +1070,23 @@ def plot_component_mean_decodings(
                 )
             else:
                 decoder_latents = means
+            shared_latents = _sample_shared_prior_latents(
+                model,
+                model.generative.num_components,
+                generator=generator,
+            )
             if signed_rgb:
                 image_outputs = model.generative.decoder.sample(
                     decoder_latents,
+                    shared_latents,
                     generator=generator,
                 )
             else:
                 image_outputs = (
-                    model.generative.decoder.distribution(decoder_latents).probs
+                    model.generative.decoder.distribution(
+                        decoder_latents,
+                        shared_latents,
+                    ).probs
                 )
 
     finally:
@@ -1124,8 +1194,14 @@ def plot_spatial_component_mean_decodings(
     try:
         model.eval()
         with torch.no_grad():
+            shared_latents = _sample_shared_prior_latents(
+                model,
+                num_maps,
+                generator=generator,
+            )
             component_maps = model.generative.sample_component_indices(
                 num_maps,
+                shared_latents=shared_latents,
                 generator=generator,
             )
             latent_means = model.generative.codebook.means[component_maps]
@@ -1133,12 +1209,16 @@ def plot_spatial_component_mean_decodings(
             if signed_rgb:
                 image_outputs = model.generative.decoder.sample(
                     latent_means,
+                    shared_latents,
                     generator=generator,
                 )
                 image_label = "RGB sample at component means"
             else:
                 image_outputs = (
-                    model.generative.decoder.distribution(latent_means).probs
+                    model.generative.decoder.distribution(
+                        latent_means,
+                        shared_latents,
+                    ).probs
                 )
                 image_label = "Decoder probabilities at component means"
     finally:
@@ -1247,21 +1327,27 @@ def plot_spatial_prior_map_generations(
     try:
         model.eval()
         with torch.no_grad():
-            component_maps, latent_vectors = _sample_scaled_prior_latents(
-                model,
-                num_images,
-                standard_deviation_scale,
-                generator=generator,
+            component_maps, latent_vectors, shared_latents = (
+                _sample_scaled_prior_latents(
+                    model,
+                    num_images,
+                    standard_deviation_scale,
+                    generator=generator,
+                )
             )
             if signed_rgb:
                 observations = model.generative.decoder.sample(
                     latent_vectors,
+                    shared_latents,
                     generator=generator,
                 )
                 probabilities = None
             else:
                 probabilities = (
-                    model.generative.decoder.distribution(latent_vectors).probs
+                    model.generative.decoder.distribution(
+                        latent_vectors,
+                        shared_latents,
+                    ).probs
                 )
                 observations = torch.bernoulli(
                     probabilities,
@@ -1416,8 +1502,16 @@ def plot_component_probability_generations(
                     component_indices,
                     generator=generator,
                 )
+            shared_latents = _sample_shared_prior_latents(
+                model,
+                latent_vectors.shape[0],
+                generator=generator,
+            )
             probabilities = (
-                model.generative.decoder.distribution(latent_vectors).probs
+                model.generative.decoder.distribution(
+                    latent_vectors,
+                    shared_latents,
+                ).probs
             )
 
     finally:
@@ -1502,8 +1596,14 @@ def plot_codebook_gaussians(
         if model.categorical_prior == "pixelcnn":
             prior_generator = torch.Generator(device=codebook.means.device)
             prior_generator.manual_seed(47)
+            prior_shared_latents = _sample_shared_prior_latents(
+                model,
+                256,
+                generator=prior_generator,
+            )
             prior_indices = model.generative.sample_component_indices(
                 256,
+                shared_latents=prior_shared_latents,
                 generator=prior_generator,
             )
             prior_counts = torch.bincount(

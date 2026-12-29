@@ -271,6 +271,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="Weight of the recognition soft-commitment MSE during warm-up.",
     )
     parser.add_argument(
+        "--warmup-shared-latent-kl-weight",
+        type=nonnegative_float,
+        default=options_defaults.warmup_shared_latent_kl_weight,
+        help="Weight of KL(q(u|x) || N(0,I)) during shared-latent warm-up.",
+    )
+    parser.add_argument(
         "--warmup-mutual-information-weight",
         type=nonnegative_float,
         default=options_defaults.warmup_mutual_information_weight,
@@ -310,6 +316,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="Weight of the Gaussian codebook negative log-likelihood in Wake.",
     )
     parser.add_argument(
+        "--wake-shared-latent-prior-nll-weight",
+        type=nonnegative_float,
+        default=objective_defaults.wake.shared_latent_prior_nll,
+        help="Weight of the shared spatial latent prior NLL in Wake.",
+    )
+    parser.add_argument(
         "--sleep-categorical-posterior-nll-weight",
         type=nonnegative_float,
         default=objective_defaults.sleep.categorical_posterior_nll,
@@ -320,6 +332,12 @@ def build_parser() -> argparse.ArgumentParser:
         type=nonnegative_float,
         default=objective_defaults.sleep.conditional_gaussian_posterior_nll,
         help="Weight of the conditional Gaussian posterior term in Sleep.",
+    )
+    parser.add_argument(
+        "--sleep-shared-gaussian-posterior-nll-weight",
+        type=nonnegative_float,
+        default=objective_defaults.sleep.shared_gaussian_posterior_nll,
+        help="Weight of the shared Gaussian posterior term in Sleep.",
     )
     parser.add_argument(
         "--sleep-moment-matching-weight",
@@ -461,6 +479,33 @@ def build_parser() -> argparse.ArgumentParser:
         type=positive_int,
         default=settings_defaults.prior_hidden_channels,
         help="Hidden channels in the spatial PixelCNN categorical prior.",
+    )
+    parser.add_argument(
+        "--shared-latent",
+        action="store_true",
+        default=settings_defaults.shared_latent,
+        help=(
+            "Enable a shared spatial Gaussian latent field and conditional "
+            "PixelCNN prior. Requires a spatial codebook."
+        ),
+    )
+    parser.add_argument(
+        "--pixelcnn-condition-on-shared-latents",
+        action=argparse.BooleanOptionalAction,
+        default=settings_defaults.pixelcnn_condition_on_shared_latents,
+        help=(
+            "Condition the PixelCNN categorical prior on the complete shared "
+            "latent field (disable for the unconditional-prior ablation)."
+        ),
+    )
+    parser.add_argument(
+        "--shared-conditioning-layers",
+        type=positive_int,
+        default=settings_defaults.shared_conditioning_layers,
+        help=(
+            "Number of unmasked 3x3 convolution layers in the shared-latent "
+            "conditioning pathways."
+        ),
     )
     parser.add_argument(
         "--prior-layers",
@@ -684,16 +729,24 @@ def parse_arguments(
     is_cifar10 = args.dataset == "CIFAR10"
     default_num_components = 64 if is_cifar10 else settings_defaults.num_components
     default_codebook_structure = (
-        "spatial" if is_cifar10 else settings_defaults.codebook_structure
+        "spatial"
+        if is_cifar10 or args.shared_latent
+        else settings_defaults.codebook_structure
     )
     default_recognition_architecture = (
-        "conv" if is_cifar10 else settings_defaults.recognition_architecture
+        "conv"
+        if is_cifar10 or args.shared_latent
+        else settings_defaults.recognition_architecture
     )
     default_decoder_architecture = (
-        "conv" if is_cifar10 else settings_defaults.decoder_architecture
+        "conv"
+        if is_cifar10 or args.shared_latent
+        else settings_defaults.decoder_architecture
     )
     default_categorical_prior = (
-        "pixelcnn" if is_cifar10 else options_defaults.categorical_prior
+        "pixelcnn"
+        if is_cifar10 or args.shared_latent
+        else options_defaults.categorical_prior
     )
 
     try:
@@ -746,6 +799,11 @@ def parse_arguments(
             decoder_convs_per_scale=args.decoder_convs_per_scale,
             decoder_conv_kernel_size=args.decoder_conv_kernel_size,
             decoder_upsampling_mode=args.decoder_upsampling_mode,
+            shared_latent=args.shared_latent,
+            pixelcnn_condition_on_shared_latents=(
+                args.pixelcnn_condition_on_shared_latents
+            ),
+            shared_conditioning_layers=args.shared_conditioning_layers,
             recognition_hidden_dims=tuple(args.recognition_hidden_dims),
             validation_fraction=args.validation_fraction,
             num_posterior_samples=args.num_posterior_samples,
@@ -783,6 +841,9 @@ def parse_arguments(
                     args.wake_categorical_prior_nll_weight
                 ),
                 codebook_nll=args.wake_codebook_nll_weight,
+                shared_latent_prior_nll=(
+                    args.wake_shared_latent_prior_nll_weight
+                ),
             ),
             sleep=SleepLossWeights(
                 categorical_posterior_nll=(
@@ -790,6 +851,9 @@ def parse_arguments(
                 ),
                 conditional_gaussian_posterior_nll=(
                     args.sleep_conditional_gaussian_posterior_nll_weight
+                ),
+                shared_gaussian_posterior_nll=(
+                    args.sleep_shared_gaussian_posterior_nll_weight
                 ),
                 moment_matching=args.sleep_moment_matching_weight,
                 moment_matching_variance_weight=(
@@ -829,6 +893,9 @@ def parse_arguments(
                 args.warmup_conditional_codebook_kl_weight
             ),
             warmup_commitment_mse_weight=args.warmup_commitment_mse_weight,
+            warmup_shared_latent_kl_weight=(
+                args.warmup_shared_latent_kl_weight
+            ),
             warmup_mutual_information_weight=args.warmup_mutual_information_weight,
             wake_codebook_estimator=args.wake_codebook_estimator,
             codebook_update=args.codebook_update,
@@ -854,6 +921,11 @@ def parse_arguments(
         and settings.codebook_structure != "spatial"
     ):
         parser.error("--categorical-prior pixelcnn requires --codebook-structure spatial.")
+
+    if settings.shared_latent and options.categorical_prior != "pixelcnn":
+        parser.error(
+            "--shared-latent currently requires --categorical-prior pixelcnn."
+        )
 
     return ExperimentCLIConfig(
         settings=settings,

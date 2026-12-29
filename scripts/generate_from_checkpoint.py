@@ -95,6 +95,11 @@ def _create_model(
         decoder_convs_per_scale=settings.decoder_convs_per_scale,
         decoder_conv_kernel_size=settings.decoder_conv_kernel_size,
         decoder_upsampling_mode=settings.decoder_upsampling_mode,
+        shared_latent=settings.shared_latent,
+        pixelcnn_condition_on_shared_latents=(
+            settings.pixelcnn_condition_on_shared_latents
+        ),
+        shared_conditioning_layers=settings.shared_conditioning_layers,
         image_shape=settings.image_shape,
         observation_model=settings.observation_model,
         decoder_num_mixtures=settings.decoder_num_mixtures,
@@ -223,8 +228,18 @@ def _report_prior_diagnostics(
         generator = torch.Generator(device=device)
         generator.manual_seed(seed + 104729)
         with torch.no_grad():
+            shared_latents = None
+            if model.shared_latent_enabled:
+                codebook = model.generative.codebook
+                shared_latents = model.generative.shared_latent_prior.sample(
+                    num_prior_maps,
+                    device=device,
+                    dtype=codebook.means.dtype,
+                    generator=generator,
+                )
             assignments = model.generative.sample_component_indices(
                 num_prior_maps,
+                shared_latents=shared_latents,
                 generator=generator,
             )
 
@@ -562,6 +577,16 @@ def main(argv: list[str] | None = None) -> None:
         f"output_bias_init={settings.decoder_output_bias_init}"
     )
     print(f"Categorical prior: {model.categorical_prior}")
+    print(f"Shared spatial latent: {model.shared_latent_enabled}")
+    if model.shared_latent_enabled:
+        print(
+            "PixelCNN conditioned on shared latent: "
+            f"{model.pixelcnn_condition_on_shared_latents}"
+        )
+        print(
+            "Shared-latent conditioning layers: "
+            f"{model.shared_conditioning_layers}"
+        )
     if model.categorical_prior == "pixelcnn":
         print(
             "PixelCNN architecture: "
