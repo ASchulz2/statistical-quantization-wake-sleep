@@ -144,6 +144,35 @@ class WakeSleepModel(nn.Module):
             downsampling_mode=recognition_downsampling_mode,
         )
 
+        if codebook_structure == "spatial":
+            recognition_channels = getattr(
+                self.recognition.encoder,
+                "output_channels",
+                None,
+            )
+            decoder_pyramid = getattr(
+                self.generative.decoder,
+                "spatial_pyramid",
+                None,
+            )
+            decoder_input_channels = (
+                decoder_pyramid.projection.in_channels
+                if decoder_pyramid is not None
+                else None
+            )
+            if recognition_channels != latent_dim:
+                raise ValueError(
+                    "For a spatial codebook, latent_dim must equal the "
+                    "recognition bottleneck output channels: "
+                    f"expected {recognition_channels}, received {latent_dim}."
+                )
+            if decoder_input_channels != latent_dim:
+                raise ValueError(
+                    "For a spatial codebook, latent_dim must equal the "
+                    "generative decoder input channels: "
+                    f"expected {decoder_input_channels}, received {latent_dim}."
+                )
+
         self.num_components = num_components
         self.latent_dim = latent_dim
         self.observation_dim = observation_dim
