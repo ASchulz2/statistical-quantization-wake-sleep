@@ -345,6 +345,12 @@ def check_finite_values(
         "Training codebook KL to standard normal": (
             training_metrics.generative_codebook_standard_normal_kl
         ),
+        "Training shared-latent prior NLL": (
+            training_metrics.wake_shared_latent_prior_nll
+        ),
+        "Training shared Gaussian posterior NLL": (
+            training_metrics.sleep_shared_gaussian_posterior_nll
+        ),
     }
 
     for name, value in metrics.items():
@@ -360,8 +366,12 @@ def check_finite_values(
 
 def print_objective_configuration(
     objective_config: ObjectiveConfig,
+    *,
+    shared_latent_enabled: bool = False,
 ) -> None:
-    """Print every configured objective weight, including disabled terms."""
+    """Print configured objective weights, including disabled terms."""
+    if not isinstance(shared_latent_enabled, bool):
+        raise TypeError("shared_latent_enabled must be a boolean.")
     print("\nOptimization objective configuration")
     print("  Generative objective / Wake:")
     print(
@@ -376,10 +386,11 @@ def print_objective_configuration(
         "    Gaussian codebook NLL:              "
         f"{objective_config.wake.codebook_nll:g}"
     )
-    print(
-        "    Shared-latent prior NLL:            "
-        f"{objective_config.wake.shared_latent_prior_nll:g}"
-    )
+    if shared_latent_enabled:
+        print(
+            "    Shared-latent prior NLL:            "
+            f"{objective_config.wake.shared_latent_prior_nll:g}"
+        )
     print("  Recognition objective / Sleep:")
     print(
         "    Categorical posterior NLL:         "
@@ -389,10 +400,11 @@ def print_objective_configuration(
         "    Conditional Gaussian posterior NLL:"
         f" {objective_config.sleep.conditional_gaussian_posterior_nll:g}"
     )
-    print(
-        "    Shared Gaussian posterior NLL:     "
-        f"{objective_config.sleep.shared_gaussian_posterior_nll:g}"
-    )
+    if shared_latent_enabled:
+        print(
+            "    Shared Gaussian posterior NLL:     "
+            f"{objective_config.sleep.shared_gaussian_posterior_nll:g}"
+        )
     print(
         "    Aggregate moment matching:         "
         f"{objective_config.sleep.moment_matching:g}"
@@ -535,11 +547,12 @@ def print_epoch_metrics(
         training_metrics.wake_codebook_nll,
         objective_config.wake.codebook_nll,
     )
-    _print_objective_contribution(
-        "Wake shared-latent prior NLL",
-        training_metrics.wake_shared_latent_prior_nll,
-        objective_config.wake.shared_latent_prior_nll,
-    )
+    if shared_latent_enabled:
+        _print_objective_contribution(
+            "Wake shared-latent prior NLL",
+            training_metrics.wake_shared_latent_prior_nll,
+            objective_config.wake.shared_latent_prior_nll,
+        )
     _print_objective_contribution(
         "Categorical prior-to-uniform KL",
         training_metrics.generative_categorical_prior_uniform_kl,
@@ -566,11 +579,12 @@ def print_epoch_metrics(
         training_metrics.sleep_conditional_gaussian_posterior_nll,
         objective_config.sleep.conditional_gaussian_posterior_nll,
     )
-    _print_objective_contribution(
-        "Sleep shared Gaussian posterior NLL",
-        training_metrics.sleep_shared_gaussian_posterior_nll,
-        objective_config.sleep.shared_gaussian_posterior_nll,
-    )
+    if shared_latent_enabled:
+        _print_objective_contribution(
+            "Sleep shared Gaussian posterior NLL",
+            training_metrics.sleep_shared_gaussian_posterior_nll,
+            objective_config.sleep.shared_gaussian_posterior_nll,
+        )
     _print_objective_contribution(
         "Sleep moment mean MSE",
         training_metrics.sleep_moment_matching_mean_mse,
