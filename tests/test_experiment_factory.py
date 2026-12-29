@@ -566,6 +566,12 @@ def test_factory_wires_native_cifar10_rgb_pipeline(monkeypatch):
     assert metadata["spatial_grid_size"] == 4
     assert metadata["spatial_grid_shape"] == [4, 4]
     assert metadata["spatial_downsampling_stages"] == 3
+    assert metadata["spatial_pyramid_shapes"] == [
+        [32, 32],
+        [16, 16],
+        [8, 8],
+        [4, 4],
+    ]
     assert metadata["convolutional_block_type"] == "plain_non_residual_multiscale"
     assert metadata["observation_model"] == "discretized_logistic"
     assert metadata["decoder_num_mixtures"] == 7
