@@ -83,6 +83,9 @@ class WakeSleepModel(nn.Module):
         decoder_convs_per_scale: int = 1,
         decoder_conv_kernel_size: int = 3,
         decoder_upsampling_mode: str = "nearest",
+        shared_latent: bool = False,
+        pixelcnn_condition_on_shared_latents: bool = True,
+        shared_conditioning_layers: int = 4,
     ) -> None:
         super().__init__()
 
@@ -107,6 +110,11 @@ class WakeSleepModel(nn.Module):
             decoder_convs_per_scale=decoder_convs_per_scale,
             decoder_conv_kernel_size=decoder_conv_kernel_size,
             decoder_upsampling_mode=decoder_upsampling_mode,
+            shared_latent=shared_latent,
+            pixelcnn_condition_on_shared_latents=(
+                pixelcnn_condition_on_shared_latents
+            ),
+            shared_conditioning_layers=shared_conditioning_layers,
             learnable_prior=learnable_prior,
             decoder_activation=decoder_activation,
             decoder_weight_init=decoder_weight_init,
@@ -142,6 +150,8 @@ class WakeSleepModel(nn.Module):
             convs_per_scale=recognition_convs_per_scale,
             conv_kernel_size=recognition_conv_kernel_size,
             downsampling_mode=recognition_downsampling_mode,
+            shared_latent=shared_latent,
+            shared_conditioning_layers=shared_conditioning_layers,
         )
 
         if codebook_structure == "spatial":
@@ -175,6 +185,11 @@ class WakeSleepModel(nn.Module):
 
         self.num_components = num_components
         self.latent_dim = latent_dim
+        self.shared_latent_enabled = shared_latent
+        self.pixelcnn_condition_on_shared_latents = (
+            shared_latent and pixelcnn_condition_on_shared_latents
+        )
+        self.shared_conditioning_layers = shared_conditioning_layers
         self.observation_dim = observation_dim
         self.image_shape = self.generative.image_shape
         self.spatial_grid_shape = self.generative.spatial_grid_shape
@@ -195,13 +210,38 @@ class WakeSleepModel(nn.Module):
         """Sample component indices and latents from q_phi(k, z | x)."""
         return self.recognition.sample(x, generator=generator)
 
+    def sample_posterior_joint(
+        self,
+        x: torch.Tensor,
+        *,
+        generator: torch.Generator | None = None,
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        """Sample (u, k, z) from the recognition model."""
+        if not self.shared_latent_enabled:
+            raise RuntimeError(
+                "sample_posterior_joint requires shared_latent=True."
+            )
+        return self.recognition.sample_joint(x, generator=generator)
+
+    def sample_prior_joint(
+        self,
+        num_samples: int,
+        *,
+        generator: torch.Generator | None = None,
+    ) -> tuple[torch.Tensor | None, torch.Tensor, torch.Tensor, torch.Tensor]:
+        """Sample (u, k, z, x) from the complete generative model."""
+        return self.generative.sample_observations_with_latents(
+            num_samples,
+            generator=generator,
+        )
+
     def sample_prior(
         self,
         num_samples: int,
         *,
         generator: torch.Generator | None = None,
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-        """Sample (k, z, x) from the generative model."""
+        """Sample (k, z, x), preserving the legacy return interface."""
         return self.generative.sample_observations(
             num_samples,
             generator=generator,
@@ -212,18 +252,30 @@ class WakeSleepModel(nn.Module):
         x: torch.Tensor,
         z: torch.Tensor,
         component_indices: torch.Tensor,
-    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-        """Return log p_pi(k), log p_eta(z | k), and log p_theta(x | z)."""
-        return self.generative.log_joint_terms(x, z, component_indices)
+        shared_latents: torch.Tensor | None = None,
+    ) -> tuple[torch.Tensor, ...]:
+        """Return all generative log-density terms for the supplied latents."""
+        return self.generative.log_joint_terms(
+            x,
+            z,
+            component_indices,
+            shared_latents,
+        )
 
     def log_joint(
         self,
         x: torch.Tensor,
         z: torch.Tensor,
         component_indices: torch.Tensor,
+        shared_latents: torch.Tensor | None = None,
     ) -> torch.Tensor:
-        """Evaluate log p(x, z, k)."""
-        return self.generative.log_joint(x, z, component_indices)
+        """Evaluate the complete generative joint density."""
+        return self.generative.log_joint(
+            x,
+            z,
+            component_indices,
+            shared_latents,
+        )
 
     def log_posterior_terms(
         self,
@@ -252,13 +304,49 @@ class WakeSleepModel(nn.Module):
 
         return log_component, log_latent
 
+    def log_posterior_joint_terms(
+        self,
+        x: torch.Tensor,
+        shared_latents: torch.Tensor,
+        z: torch.Tensor,
+        component_indices: torch.Tensor,
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        """Evaluate log q(u | x), log q(k | x,u), and log q(z | x,u,k)."""
+        if not self.shared_latent_enabled:
+            raise RuntimeError(
+                "log_posterior_joint_terms requires shared_latent=True."
+            )
+        context = self.recognition.encode_shared_context(x)
+        posterior_parameters = (
+            self.recognition.conditional_parameters_from_context(
+                context,
+                shared_latents,
+            )
+        )
+        log_shared = self.recognition.shared_log_prob_from_context(
+            context,
+            shared_latents,
+        )
+        log_component = self.recognition.log_prob_component(
+            x,
+            component_indices,
+            posterior_parameters=posterior_parameters,
+        )
+        log_latent = self.recognition.log_prob_given_component(
+            x,
+            z,
+            component_indices,
+            posterior_parameters=posterior_parameters,
+        )
+        return log_shared, log_component, log_latent
+
     def log_posterior(
         self,
         x: torch.Tensor,
         z: torch.Tensor,
         component_indices: torch.Tensor,
     ) -> torch.Tensor:
-        """Evaluate log q_phi(k, z | x)."""
+        """Evaluate log q_phi(k,z | x), conditional on the shared mean."""
         terms = self.log_posterior_terms(x, z, component_indices)
         log_posterior = sum(terms)
         if self.codebook_structure == "spatial":
