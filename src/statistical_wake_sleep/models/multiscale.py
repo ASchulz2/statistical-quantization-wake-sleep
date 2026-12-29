@@ -1,8 +1,6 @@
 """Non-residual multiscale convolutional blocks for spatial Wake-Sleep models."""
 
 from __future__ import annotations
-
-import math
 from collections.abc import Sequence
 
 import torch
