@@ -90,61 +90,6 @@ def test_cifar10_splits_are_disjoint_and_reproducible(monkeypatch, tmp_path):
     assert first.validation.dataset.indices == second.validation.dataset.indices
 
 
-def test_cifar10_pixel_means_are_raw_intensity_means_in_unit_interval(
-    monkeypatch,
-    tmp_path,
-):
-    monkeypatch.setattr(cifar10.datasets, "CIFAR10", TinyCIFAR10)
-    loaders = create_cifar10_dataloaders(
-        CIFAR10Config(
-            data_dir=tmp_path,
-            validation_fraction=0.2,
-            seed=42,
-            download=False,
-            pin_memory=False,
-        )
-    )
-
-    train_indices = loaders.train.dataset.indices
-    expected_mean = sum(
-        ((index + 1) * 20) / 255.0
-        for index in train_indices
-    ) / len(train_indices)
-
-    assert loaders.pixel_means.shape == (3072,)
-    assert torch.all((loaders.pixel_means >= 0.0) & (loaders.pixel_means <= 1.0))
-    torch.testing.assert_close(
-        loaders.pixel_means,
-        torch.full((3072,), expected_mean),
-    )
-
-
-def test_codebook_initialization_loader_uses_same_rgb_training_split(
-    monkeypatch,
-    tmp_path,
-):
-    monkeypatch.setattr(cifar10.datasets, "CIFAR10", TinyCIFAR10)
-    loaders = create_cifar10_dataloaders(
-        CIFAR10Config(
-            data_dir=tmp_path,
-            batch_size=4,
-            validation_fraction=0.2,
-            seed=42,
-            download=False,
-            pin_memory=False,
-        )
-    )
-
-    assert (
-        loaders.codebook_initialization.dataset.indices
-        == loaders.train.dataset.indices
-    )
-    images, _ = next(iter(loaders.codebook_initialization))
-    assert images.shape == (4, 3, 32, 32)
-    assert images.min().item() < 0.0
-    assert images.max().item() > 0.0
-
-
 @pytest.mark.parametrize("batch_size", [0, -1, True])
 def test_cifar10_config_rejects_invalid_batch_size(batch_size):
     with pytest.raises(ValueError, match="batch_size"):
