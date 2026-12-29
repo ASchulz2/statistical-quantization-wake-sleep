@@ -54,6 +54,9 @@ class GenerativeModel(nn.Module):
         decoder_conv_layers: int = 1,
         spatial_grid_size: int | None = None,
         decoder_conv_channels: tuple[int, ...] | None = None,
+        decoder_convs_per_scale: int = 1,
+        decoder_conv_kernel_size: int = 3,
+        decoder_upsampling_mode: str = "nearest",
     ) -> None:
         super().__init__()
 
@@ -148,6 +151,9 @@ class GenerativeModel(nn.Module):
             "conv_layers": decoder_conv_layers,
             "spatial_grid_size": spatial_grid_size,
             "conv_channels": decoder_conv_channels,
+            "convs_per_scale": decoder_convs_per_scale,
+            "conv_kernel_size": decoder_conv_kernel_size,
+            "upsampling_mode": decoder_upsampling_mode,
         }
         if observation_model == "bernoulli":
             self.decoder = BernoulliDecoder(
