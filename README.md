@@ -163,7 +163,7 @@ q_\phi(k\mid x)\,q_\phi(z\mid x,k).
 
 The categorical head predicts component probabilities. Component-conditioned Gaussian heads predict a mean vector and diagonal variances for each component. The recognition distributions and the generative codebook are parameterized independently; their Gaussian parameters are not tied.
 
-The default recognition encoder is an MLP with hidden dimensions $(512,256)$. An optional convolutional image encoder can be selected with `--recognition-architecture conv`. It reshapes the flattened observation to a single-channel $28\times28$ image, applies two stride-two convolutional layers (channels $1\to32\to64$), and flattens the resulting $64\times7\times7$ feature map before the configurable dense feature head. The existing categorical and component-conditioned Gaussian heads are shared by both encoder architectures, so the posterior interface is unchanged. The convolutional encoder requires $D=784$.
+The default recognition encoder is an MLP with hidden dimensions $(512,256)$. An optional convolutional image encoder can be selected with `--recognition-architecture conv`. It reshapes the flattened observation to a single-channel $28\times28$ image, applies two stride-two convolutional layers (channels $1\to32\to64$), and flattens the resulting $64\times7\times7$ feature map before the configurable dense feature head. The existing categorical and component-conditioned Gaussian heads are shared by both encoder architectures, so the posterior interface is unchanged. The convolutional encoder requires flattened observation dimension of 784.
 
 The recognition encoder and generative decoder architectures are configured independently. Either network can remain an MLP while the other is convolutional, or both can use their convolutional implementation.
 
@@ -475,7 +475,7 @@ The default MNIST model has the following architecture:
 | Shared spatial posterior (optional) | Predicts $q_\phi(u\mid x)$ with mean and diagonal variance shaped `[B,H,W,D]`; conditions the categorical and codebook-Gaussian posterior heads |
 | Combined model | WakeSleepModel, with separate generative and recognition parameter groups |
 
-For both supported datasets, $D=784$ and images are flattened before being passed to the networks.
+For both supported datasets, flattened observation dimension of 784 and images are flattened before being passed to the networks.
 
 ### Codebook update strategy
 
@@ -939,7 +939,7 @@ $64\times7\times7$ feature map, upsamples it with transposed convolutions to a
 single-channel $28\times28$ image, and returns flattened 784-dimensional
 Bernoulli logits. It preserves the flattened likelihood interface and supports
 the existing empirical pixel-frequency output-bias initialization. The
-convolutional decoder requires $D=784$; the statistical codebook and
+convolutional decoder requires flattened observation dimension of 784; the statistical codebook and
 Wake–Sleep objectives are unchanged.
 
 ### Combined convolutional encoder and decoder
@@ -1012,7 +1012,7 @@ starts at that same spatial grid and upsamples through the corresponding
 scales to reconstruct the image.
 
 ```powershell
-ws-train --recognition-architecture conv --decoder-architecture conv --codebook-structure spatial --num-components 49 --latent-dim 2 --epochs 50 --checkpoint-root .\runs\spatial_cnn_cnn_49
+ws-train --recognition-architecture conv --decoder-architecture conv --codebook-structure spatial --num-components 49 --latent-dim 128 --epochs 50 --checkpoint-root .\runs\spatial_cnn_cnn_49
 ```
 
 By default, the spatial generative prior factorizes over positions,
@@ -1020,10 +1020,15 @@ using the same learned or uniform categorical prior at each position.
 Wake and Sleep prior/codebook/posterior terms are summed over the 49 sites.
 The mutual-information reward is calculated as the sum of marginal
 per-position informations. Online codebook moments and diagnostics aggregate
-over all image-position assignments. The current spatial mode uses a $7\times7$ latent grid for 28×28 grayscale images and therefore requires
-`--num-components 49`, convolutional recognition and decoder networks, and
-$D=784$. Both MNIST and Fashion-MNIST satisfy the image-shape requirement. Existing checkpoints without `codebook_structure` metadata continue
-to load as `global`.
+over all image-position assignments. The current spatial mode uses a $7\times7$ latent grid for 28×28 grayscale
+images and therefore requires `--num-components 49`, convolutional
+recognition and decoder networks, and a flattened observation dimension of
+784. The continuous latent dimension is independent of that observation
+dimension: it defaults to the final recognition bottleneck channel width
+(128 with the default spatial channel schedule), and an explicit
+`--latent-dim` must match that width. Both MNIST and Fashion-MNIST satisfy the
+image-shape requirement. Existing checkpoints without `codebook_structure`
+metadata continue to load as `global`.
 
 The default `learned` and `uniform` categorical priors retain this
 factorized formulation. The optional `pixelcnn` prior instead models the
@@ -1047,14 +1052,13 @@ which is the geometric mean of per-position marginal perplexities. The
 categorical-prior NLL is the exact teacher-forced joint negative log
 probability averaged per map.
 
-The existing spatial mutual-information reward remains the sum of the
+Without a shared latent, the spatial mutual-information reward remains the sum of the
 position-wise marginal informations
 ```math
 \sum_{\ell=1}^{49}
 \left[H(\bar q_\ell(K))-\mathbb E_x H(q_\ell(K\mid x))\right].
 ```
-It is a local information reward and must not be interpreted as the joint map
-mutual information when aggregate assignments are dependent across positions.
+With shared latents, the logits are conditional on a sampled $u\sim q_\phi(u\mid x)$, so the reward measures position-wise information in the complete context $(X,U)$ about $K$, not the marginal $I_q(X;K)$ (which would require integrating over $q_\phi(u\mid x)$). In either case, the sum is a local information reward, not the joint map mutual information when assignments are dependent across positions.
 Likewise, the reported posterior-prior divergence is the sum of position-wise
 marginal KL diagnostics, not the joint divergence between the recognition-map
 distribution and the PixelCNN prior.
