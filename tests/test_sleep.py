@@ -172,7 +172,7 @@ def test_spatial_sleep_objective_reconstructs_latent_grid_and_diagnostics():
     )
     assert terms.diagnostics.component_indices.shape == (3 * 49,)
     assert terms.diagnostics.posterior_means.shape == (3 * 49, 128)
-    assert terms.diagnostics.posterior_variances.shape == (3 * 49, 2)
+    assert terms.diagnostics.posterior_variances.shape == (3 * 49, 128)
 
 
 def test_spatial_stratified_sleep_uses_all_codewords_and_finite_weights():
