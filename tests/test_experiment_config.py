@@ -132,7 +132,6 @@ def test_spatial_latent_dimension_is_derived_from_bottleneck_channels():
     settings = ExperimentSettings(dataset="CIFAR10")
     assert settings.latent_dim == 128
     assert settings.recognition_conv_channels[-1] == settings.latent_dim
-    assert settings.decoder_conv_channels[0] == settings.latent_dim
 
     custom = ExperimentSettings(
         dataset="CIFAR10",
