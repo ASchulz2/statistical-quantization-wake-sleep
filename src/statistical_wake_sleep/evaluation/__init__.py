@@ -18,6 +18,7 @@ from statistical_wake_sleep.evaluation.samples import (
     plot_reconstructions,
     plot_spatial_component_mean_decodings,
     plot_spatial_prior_map_generations,
+    plot_shared_latent_posterior_maps,
 )
 from statistical_wake_sleep.evaluation.visualization import (
     plot_experiment_history,
@@ -39,6 +40,7 @@ __all__ = [
     "plot_reconstructions",
     "plot_spatial_component_mean_decodings",
     "plot_spatial_prior_map_generations",
+    "plot_shared_latent_posterior_maps",
     "ComponentDigitAssociations",
     "evaluate_component_digit_associations",
 ]
