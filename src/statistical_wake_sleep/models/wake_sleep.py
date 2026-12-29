@@ -298,9 +298,13 @@ class WakeSleepModel(nn.Module):
             raise ValueError(
                 "shared_latents are required to evaluate the conditional posterior."
             )
-        posterior_parameters = self.recognition(
-            x,
-            shared_latents=shared_latents,
+        posterior_parameters = (
+            self.recognition(
+                x,
+                shared_latents=shared_latents,
+            )
+            if self.shared_latent_enabled
+            else self.recognition(x)
         )
 
         log_component = self.recognition.log_prob_component(
