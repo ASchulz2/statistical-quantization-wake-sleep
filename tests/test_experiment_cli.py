@@ -84,7 +84,7 @@ def test_parse_arguments_accepts_warmup_and_latent_dimension_settings() -> None:
             "64",
             "96",
             "--decoder-conv-channels",
-            "96",
+            "64",
             "64",
             "32",
             "--warmup-epochs",
