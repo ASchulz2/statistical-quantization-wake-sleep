@@ -24,7 +24,7 @@ class WarmupEpochMetrics:
     epoch: int
     num_samples: int
     reconstruction_nll: float
-    statistical_wake_sleep.objectives.conditional_codebook_kl: float
+    conditional_codebook_kl: float
     commitment_mse: float
     mutual_information: float
     total_objective: float
@@ -198,7 +198,7 @@ class ReconstructionWarmup:
 
         totals = {
             "reconstruction_nll": 0.0,
-            "statistical_wake_sleep.objectives.conditional_codebook_kl": 0.0,
+            "conditional_codebook_kl": 0.0,
             "commitment_mse": 0.0,
             "mutual_information": 0.0,
             "total_objective": 0.0,
@@ -247,7 +247,7 @@ class ReconstructionWarmup:
 
                 values = {
                     "reconstruction_nll": reconstruction_nll,
-                    "statistical_wake_sleep.objectives.conditional_codebook_kl": codebook_kl,
+                    "conditional_codebook_kl": codebook_kl,
                     "commitment_mse": commitment,
                     "mutual_information": mutual_information,
                     "total_objective": objective,
