@@ -504,3 +504,86 @@ def test_cli_accepts_non_power_of_two_spatial_grid():
     assert config.settings.spatial_grid_size == 5
     assert config.settings.recognition_conv_channels == (32, 64, 128, 128)
     assert config.settings.decoder_conv_channels == (128, 128, 64, 32)
+
+
+
+def test_parse_arguments_loads_json_configuration(tmp_path, monkeypatch) -> None:
+    import json
+
+    monkeypatch.chdir(tmp_path)
+    config_path = tmp_path / "config.json"
+    payload = {
+        "schema_version": 1,
+        "name": "shared-fashion-test",
+        "settings": {
+            "dataset": "FashionMNIST",
+            "shared_latent": True,
+            "num_components": 5,
+            "recognition_conv_channels": [8, 16, 24],
+            "decoder_conv_channels": [24, 16, 8],
+        },
+        "options": {
+            "epochs": 7,
+            "warmup_epochs": 2,
+            "mutual_information_weight": 0.3,
+        },
+        "checkpoint_root": "runs/shared-fashion",
+    }
+    config_path.write_text(json.dumps(payload), encoding="utf-8")
+
+    config = cli.parse_arguments(["--config", str(config_path)])
+
+    assert config.settings.dataset == "FashionMNIST"
+    assert config.settings.shared_latent is True
+    assert config.settings.codebook_structure == "spatial"
+    assert config.settings.recognition_architecture == "conv"
+    assert config.settings.latent_dim == 24
+    assert config.options.categorical_prior == "pixelcnn"
+    assert config.options.epochs == 7
+    assert config.options.warmup_epochs == 2
+    assert config.options.mutual_information_weight == 0.3
+    assert config.checkpoint_root == tmp_path / "runs" / "shared-fashion"
+
+
+def test_parse_arguments_allows_resume_with_json_configuration(tmp_path, monkeypatch) -> None:
+    import json
+
+    monkeypatch.chdir(tmp_path)
+    config_path = tmp_path / "config.json"
+    config_path.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "settings": {"dataset": "MNIST"},
+                "options": {"epochs": 12},
+                "checkpoint_root": "checkpoints/example",
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    config = cli.parse_arguments(["--config", str(config_path), "--resume"])
+
+    assert config.options.resume is True
+    assert config.options.restart is False
+    assert config.options.epochs == 12
+
+
+def test_parse_arguments_rejects_mixing_json_and_individual_options(tmp_path) -> None:
+    import json
+    import pytest
+
+    config_path = tmp_path / "config.json"
+    config_path.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "settings": {"dataset": "MNIST"},
+                "options": {"epochs": 12},
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(SystemExit):
+        cli.parse_arguments(["--config", str(config_path), "--epochs", "5"])

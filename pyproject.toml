@@ -17,11 +17,15 @@ dependencies = [
 
 [project.scripts]
 ws-train = "statistical_wake_sleep.experiment.cli:main"
+ws-gui = "statistical_wake_sleep.gui.app:main"
 
 [project.optional-dependencies]
 dev = [
     "pytest",
     "ruff",
+]
+gui = [
+    "nicegui>=3.0,<4.0",
 ]
 
 [tool.setuptools.packages.find]

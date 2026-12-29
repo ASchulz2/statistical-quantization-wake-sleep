@@ -741,6 +741,53 @@ ws-train --restart --epochs 10
 
 Resume and restart are mutually exclusive. Use restart deliberately because it replaces the existing files for that experiment configuration.
 
+### JSON experiment configurations
+
+The CLI accepts a versioned JSON configuration as its native configuration
+source. Relative paths in the file are resolved from the directory in which
+the command is launched (normally the repository root):
+
+```powershell
+python -m statistical_wake_sleep.experiment --config .\\configs\\fashion_mnist_shared_u_pixelcnn_100ep.json
+```
+
+The configuration contains `schema_version`, optional display metadata,
+`settings`, `options`, and `checkpoint_root`. Architecture and objective
+fields are validated against the same dataclasses used by the CLI. When
+`--config` is supplied, individual experiment options cannot be combined
+with it; `--resume` and `--restart` remain available as lifecycle flags:
+
+```powershell
+python -m statistical_wake_sleep.experiment --config .\\configs\\fashion_mnist_shared_u_pixelcnn_100ep.json --resume
+```
+
+A resolved run directory is still derived from the validated settings and
+training options. Configuration files are intended to be reusable templates;
+the checkpoint metadata and history record the resolved experiment settings.
+
+### Local NiceGUI experiment manager
+
+Install the optional GUI dependencies and launch the dashboard from the
+repository root:
+
+```powershell
+python -m pip install -e ".[gui]"
+ws-gui
+```
+
+The dashboard binds to `127.0.0.1:8080` by default. It provides JSON
+configuration editing and validation, separate start/resume controls, worker
+status and logs, experiment history and plot browsing, CSV diagnostics, and
+checkpoint-based generation. The GUI starts training and generation in
+separate worker processes, persists job state and logs under `.ws_gui/`, and
+allows one active worker at a time to avoid competing GPU workloads.
+
+Set `WS_GUI_HOST` and `WS_GUI_PORT` to change the bind address or port.
+Set `WS_PROJECT_ROOT` when launching the GUI from outside the repository
+root. The GUI is intended for trusted local use and does not include
+authentication or remote-user isolation. The standard training install does
+not require NiceGUI; the CLI remains usable without the GUI extra.
+
 ## Command-line options
 
 Run the following command to see the complete, current list of options:
@@ -753,6 +800,7 @@ The main options are:
 
 | Option | Default | Description |
 |---|---|---|
+| --config | — | Load a versioned JSON experiment configuration |
 | --epochs | 10 | Total target number of epochs |
 | --resume | Off | Resume from the latest completed epoch |
 | --restart | Off | Start a fresh run and replace existing checkpoints |
