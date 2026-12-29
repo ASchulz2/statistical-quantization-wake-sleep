@@ -23,7 +23,7 @@ from statistical_wake_sleep.objectives import (
 WARMUP_CHECKPOINT_VERSION = 1
 
 
-@dataclasses.dataclasses.dataclass(frozen=True, slots=True)
+@dataclasses.dataclass(frozen=True, slots=True)
 class WarmupEpochMetrics:
     """Sample-weighted metrics from one reconstruction warm-up epoch."""
 
