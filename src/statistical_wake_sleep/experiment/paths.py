@@ -118,13 +118,6 @@ class ExperimentPaths:
         elif options.wake_codebook_estimator == "disabled":
             name += "_wake_disabled"
 
-        warmup = (
-            options.warmup_epochs,
-            options.warmup_reconstruction_weight,
-            options.warmup_conditional_codebook_kl_weight,
-            options.warmup_commitment_mse_weight,
-            options.warmup_mutual_information_weight,
-        )
         if options.warmup_epochs > 0:
             tags = [
                 str(options.warmup_epochs),
