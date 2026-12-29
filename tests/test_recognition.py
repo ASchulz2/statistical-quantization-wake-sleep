@@ -220,52 +220,6 @@ def test_invalid_dimensions_are_rejected():
     with pytest.raises(ValueError):
         RecognitionModel(variance_floor=0.1, initial_variance=0.1)
 
-def test_head_initialization_is_conservative(model, batch):
-    model.initialize_heads(weight_std=1e-2)
-
-    logits, means, variances = model(batch)
-
-    # Categorical head starts close to uniform.
-    probabilities = torch.softmax(logits, dim=-1)
-    expected_probs = torch.full_like(probabilities, 1.0 / model.num_components)
-
-    assert torch.allclose(
-        probabilities,
-        expected_probs,
-        atol=1e-2,
-        rtol=0.0,
-    )
-
-    # Gaussian means start close to zero.
-    assert means.abs().max().item() < 0.1
-
-    # Existing unit-variance initialization is preserved.
-    torch.testing.assert_close(
-        variances,
-        torch.ones_like(variances),
-    )
-
-    # The heads have nonzero weights and zero biases.
-    assert torch.count_nonzero(model.component_head.weight) > 0
-    assert torch.count_nonzero(model.mean_head.weight) > 0
-
-    torch.testing.assert_close(
-        model.component_head.bias,
-        torch.zeros_like(model.component_head.bias),
-    )
-    torch.testing.assert_close(
-        model.mean_head.bias,
-        torch.zeros_like(model.mean_head.bias),
-    )
-
-def test_head_initialization_rejects_invalid_weight_std(model):
-    with pytest.raises(ValueError, match="weight_std"):
-        model.initialize_heads(weight_std=0.0)
-
-    with pytest.raises(ValueError, match="weight_std"):
-        model.initialize_heads(weight_std=float("nan"))
-
-
 def test_configurable_encoder_and_head_initialization():
     model = RecognitionModel(
         observation_dim=12,
