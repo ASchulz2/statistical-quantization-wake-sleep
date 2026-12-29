@@ -558,7 +558,7 @@ def run_experiment(
             "checkpoint": str(paths.warmup_latest),
             "history": str(paths.warmup_history),
         }
-        print("\\nReconstruction warm-up completed.")
+        print("\nReconstruction warm-up completed.")
 
     if has_main_checkpoint:
         print(f"\nLoading checkpoint: {paths.latest}")
