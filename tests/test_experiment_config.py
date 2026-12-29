@@ -426,6 +426,7 @@ def test_experiment_settings_resolve_and_validate_convolutional_channels():
     with pytest.raises(ValueError, match="positive integers"):
         ExperimentSettings(
             dataset="CIFAR10",
+            spatial_grid_size=4,
             recognition_conv_channels=(32, 64, 128, 0),
         )
 
