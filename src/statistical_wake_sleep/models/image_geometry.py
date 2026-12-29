@@ -75,3 +75,51 @@ def resolve_spatial_grid_shape(
     ):
         raise ValueError("spatial_grid_size must be a positive integer.")
     return grid_size, grid_size
+
+
+
+def spatial_downsampling_stages(
+    image_shape: ImageShape,
+    grid_shape: tuple[int, int],
+) -> int:
+    """Return the number of factor-two stages needed to reach a latent grid.
+
+    A mirrored pyramid uses isotropic, factor-two transitions. Therefore the
+    image-to-grid ratios must be equal powers of two in both dimensions.
+    This makes the latent grid the actual encoder bottleneck and decoder
+    starting resolution; no adaptive resize is needed between them.
+    """
+    if (
+        not isinstance(grid_shape, tuple)
+        or len(grid_shape) != 2
+        or any(
+            isinstance(dimension, bool)
+            or not isinstance(dimension, int)
+            or dimension <= 0
+            for dimension in grid_shape
+        )
+    ):
+        raise ValueError("grid_shape must contain two positive integers.")
+
+    height, width = image_shape[1:]
+    grid_height, grid_width = grid_shape
+    if height % grid_height != 0 or width % grid_width != 0:
+        raise ValueError(
+            f"Image shape {image_shape[1:]} must be divisible by grid shape "
+            f"{grid_shape} for a mirrored factor-two pyramid."
+        )
+
+    height_ratio = height // grid_height
+    width_ratio = width // grid_width
+    if height_ratio != width_ratio:
+        raise ValueError(
+            "Image-to-grid scale factors must be equal in both dimensions; "
+            f"received {height_ratio} and {width_ratio}."
+        )
+    if height_ratio < 1 or height_ratio & (height_ratio - 1):
+        raise ValueError(
+            "The image-to-grid scale factor must be a nonnegative power of two; "
+            f"received {height_ratio}."
+        )
+
+    return height_ratio.bit_length() - 1
