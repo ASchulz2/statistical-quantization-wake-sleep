@@ -55,7 +55,7 @@ $commonArgs = @(
     "--prior-layers", "5",
     "--mutual-information-weight", "0.5",
     "--wake-codebook-estimator", "sampled",
-    "    "--recognition-architecture", "conv",
+    "--recognition-architecture", "conv",
     "--recognition-activation", "tanh",
     "--decoder-architecture", "conv",
     "--decoder-activation", "tanh",
