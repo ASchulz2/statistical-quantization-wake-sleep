@@ -10,6 +10,8 @@ from statistical_wake_sleep.models.decoder import (
     DECODER_ARCHITECTURES,
     DecoderArchitecture,
 )
+from statistical_wake_sleep.models.multiscale import default_multiscale_channels
+from statistical_wake_sleep.models.image_geometry import spatial_downsampling_stages
 from statistical_wake_sleep.models.networks import (
     ACTIVATION_NAMES,
     ARCHITECTURE_NAMES,
@@ -99,6 +101,12 @@ class ExperimentSettings:
     random_crop_padding: int = 0
     recognition_conv_channels: tuple[int, ...] | None = None
     decoder_conv_channels: tuple[int, ...] | None = None
+    recognition_convs_per_scale: int = 1
+    recognition_conv_kernel_size: int = 3
+    recognition_downsampling_mode: Literal["strided_conv", "max_pool"] = "strided_conv"
+    decoder_convs_per_scale: int = 1
+    decoder_conv_kernel_size: int = 3
+    decoder_upsampling_mode: Literal["nearest", "bilinear"] = "nearest"
 
     def __post_init__(self) -> None:
         if self.dataset not in {"MNIST", "FashionMNIST", "CIFAR10"}:
@@ -163,31 +171,86 @@ class ExperimentSettings:
             "prior_layers",
             "recognition_conv_layers",
             "decoder_conv_layers",
+            "recognition_convs_per_scale",
+            "decoder_convs_per_scale",
         ):
             value = getattr(self, name)
             if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
                 raise ValueError(f"{name} must be a positive integer.")
-        if self.recognition_architecture == "conv" and self.recognition_conv_layers < 2:
+
+        for name in (
+            "recognition_conv_kernel_size",
+            "decoder_conv_kernel_size",
+        ):
+            value = getattr(self, name)
+            if (
+                isinstance(value, bool)
+                or not isinstance(value, int)
+                or value <= 0
+                or value % 2 == 0
+            ):
+                raise ValueError(f"{name} must be a positive odd integer.")
+
+        if self.recognition_downsampling_mode not in {
+            "strided_conv",
+            "max_pool",
+        }:
             raise ValueError(
-                "recognition_conv_layers must be at least 2 for a convolutional encoder."
+                "recognition_downsampling_mode must be 'strided_conv' or 'max_pool'."
             )
-        recognition_default_channels = (
-            (32, 64) + (64,) * (self.recognition_conv_layers - 2)
-            if self.recognition_conv_layers >= 2
-            else (32,) * self.recognition_conv_layers
-        )
+        if self.decoder_upsampling_mode not in {"nearest", "bilinear"}:
+            raise ValueError(
+                "decoder_upsampling_mode must be 'nearest' or 'bilinear'."
+            )
+
+        if self.codebook_structure == "spatial":
+            spatial_shape = (self.spatial_grid_size, self.spatial_grid_size)
+            num_downsampling_stages = spatial_downsampling_stages(
+                self.image_shape,
+                spatial_shape,
+            )
+            num_spatial_scales = num_downsampling_stages + 1
+            recognition_default_channels = default_multiscale_channels(
+                num_spatial_scales
+            )
+            decoder_default_channels = tuple(
+                reversed(recognition_default_channels)
+            )
+            recognition_expected_channels = num_spatial_scales
+            decoder_expected_channels = num_spatial_scales
+        else:
+            num_downsampling_stages = None
+            if (
+                self.recognition_architecture == "conv"
+                and self.recognition_conv_layers < 2
+            ):
+                raise ValueError(
+                    "A global convolutional recognition encoder requires "
+                    "at least two convolutional layers."
+                )
+            recognition_default_channels = (
+                (32, 64) + (64,) * (self.recognition_conv_layers - 2)
+                if self.recognition_conv_layers >= 2
+                else (32,) * self.recognition_conv_layers
+            )
+            decoder_default_channels = (
+                (64,) + (32,) * self.decoder_conv_layers
+            )
+            recognition_expected_channels = self.recognition_conv_layers
+            decoder_expected_channels = self.decoder_conv_layers + 1
+
         channel_schedules = (
             (
                 "recognition_conv_channels",
                 self.recognition_conv_channels,
-                self.recognition_conv_layers,
+                recognition_expected_channels,
                 recognition_default_channels,
             ),
             (
                 "decoder_conv_channels",
                 self.decoder_conv_channels,
-                self.decoder_conv_layers + 1,
-                (64,) + (32,) * self.decoder_conv_layers,
+                decoder_expected_channels,
+                decoder_default_channels,
             ),
         )
         for name, value, expected_length, default in channel_schedules:
@@ -197,7 +260,8 @@ class ExperimentSettings:
             schedule = tuple(schedule)
             if len(schedule) != expected_length:
                 raise ValueError(
-                    f"{name} must contain exactly {expected_length} channel widths."
+                    f"{name} must contain exactly {expected_length} channel widths "
+                    "for the selected convolutional architecture."
                 )
             if any(
                 isinstance(width, bool)
