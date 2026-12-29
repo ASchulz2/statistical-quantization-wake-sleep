@@ -34,11 +34,21 @@ from .shared_latent import (
 
 
 class RecognitionModel(nn.Module):
-    """Approximate posterior q_phi(k, z | x).
+    """Recognition distributions for discrete and continuous latent variables.
 
-    The model factorizes as
+    Without a shared latent, the model factorizes as
 
         q_phi(k, z | x) = q_phi(k | x) q_phi(z | x, k).
+
+    With a shared spatial latent, the joint factorization is
+
+        q_phi(u, k, z | x)
+            = q_phi(u | x) product_s q_phi(k_s | x, u)
+              q_phi(z_s | x, u, k_s).
+
+    The shared field is sampled explicitly. Conditional posterior methods
+    require that sampled field; its posterior mean is not a substitute for
+    marginalizing the shared latent.
 
     The global mode predicts one categorical variable and one conditional
     Gaussian per observation. The spatial mode retains the convolutional
@@ -606,13 +616,16 @@ class RecognitionModel(nn.Module):
                     "Shared spatial recognition expects observations with "
                     "shape (batch, observation_dim)."
                 )
+            if shared_latents is None:
+                raise ValueError(
+                    "shared_latents are required for q(k,z | x,u); "
+                    "use encode_shared_context and sample_shared_from_context "
+                    "to obtain the shared posterior sample."
+                )
             context = self.encode_shared_context(x)
-            conditioning_latents = (
-                context.mean if shared_latents is None else shared_latents
-            )
             return self.conditional_parameters_from_context(
                 context,
-                conditioning_latents,
+                shared_latents,
             )
         if shared_latents is not None:
             raise ValueError(
@@ -668,9 +681,18 @@ class RecognitionModel(nn.Module):
 
         return logits, means, variances
 
-    def component_probs(self, x: torch.Tensor) -> torch.Tensor:
-        """Return q_phi(k | x), with shape (..., M)."""
-        logits, _, _ = self.forward(x)
+    def component_probs(
+        self,
+        x: torch.Tensor,
+        *,
+        shared_latents: torch.Tensor | None = None,
+    ) -> torch.Tensor:
+        """Return categorical probabilities, conditional on u when enabled.
+
+        A shared-latent model cannot compute q(k | x) by merely evaluating at
+        the mean of q(u | x); marginalization over u would be required.
+        """
+        logits, _, _ = self.forward(x, shared_latents=shared_latents)
         return F.softmax(logits, dim=-1)
 
     def log_prob_component(
@@ -681,10 +703,11 @@ class RecognitionModel(nn.Module):
         posterior_parameters: tuple[
             torch.Tensor, torch.Tensor, torch.Tensor
         ] | None = None,
+        shared_latents: torch.Tensor | None = None,
     ) -> torch.Tensor:
-        """Evaluate log q_phi(k | x) for selected components."""
+        """Evaluate log q_phi(k | x,u) for supplied shared-latent context."""
         logits, _, _ = (
-            self.forward(x)
+            self.forward(x, shared_latents=shared_latents)
             if posterior_parameters is None
             else posterior_parameters
         )
@@ -752,10 +775,14 @@ class RecognitionModel(nn.Module):
         self,
         x: torch.Tensor,
         *,
+        shared_latents: torch.Tensor | None = None,
         generator: torch.Generator | None = None,
     ) -> torch.Tensor:
-        """Sample component indices from q_phi(k | x)."""
-        probabilities = self.component_probs(x)
+        """Sample component indices, conditional on u when enabled."""
+        probabilities = self.component_probs(
+            x,
+            shared_latents=shared_latents,
+        )
         leading_shape = probabilities.shape[:-1]
 
         flat_probabilities = probabilities.reshape(-1, self.num_components)
@@ -774,10 +801,14 @@ class RecognitionModel(nn.Module):
         x: torch.Tensor,
         component_indices: torch.Tensor,
         *,
+        shared_latents: torch.Tensor | None = None,
         generator: torch.Generator | None = None,
     ) -> torch.Tensor:
-        """Draw reparameterized samples from q_phi(z | x, k)."""
-        _, means, variances = self.forward(x)
+        """Draw z from q_phi(z | x,k), conditional on u when enabled."""
+        _, means, variances = self.forward(
+            x,
+            shared_latents=shared_latents,
+        )
 
         selected_means = self._select_components(
             means,
@@ -903,11 +934,9 @@ class RecognitionModel(nn.Module):
         whenever the sampled shared field is also required by the decoder.
         """
         if self.shared_latent_enabled:
-            _, component_indices, latent_vectors = self.sample_joint(
-                x,
-                generator=generator,
+            raise RuntimeError(
+                "sample() cannot discard the shared latent; use sample_joint()."
             )
-            return component_indices, latent_vectors
 
         logits, means, variances = self.forward(x)
         return self.sample_from_parameters(
@@ -936,7 +965,7 @@ class RecognitionModel(nn.Module):
             Log densities with shape (..., M).
         """
         _, means, variances = (
-            self.forward(x)
+            self.forward(x, shared_latents=shared_latents)
             if posterior_parameters is None
             else posterior_parameters
         )
@@ -968,7 +997,7 @@ class RecognitionModel(nn.Module):
             torch.Tensor, torch.Tensor, torch.Tensor
         ] | None = None,
     ) -> torch.Tensor:
-        """Evaluate log q_phi(z | x, k) for selected components."""
+        """Evaluate log q_phi(z | x,u,k) for supplied shared-latent context."""
         all_log_probs = self.component_log_probs(
             x,
             z,
