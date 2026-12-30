@@ -71,6 +71,7 @@ class RecognitionObjectiveWeights:
     conditional_codebook_kl: float = 0.0
     commitment_mse: float = 0.0
     standard_normal_kl: float = 0.0
+    shared_latent_kl: float = 0.0
 
     def __post_init__(self) -> None:
         _validate_nonnegative_weights(self)
