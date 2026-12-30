@@ -185,6 +185,12 @@ def _validate_resume_configuration(
                 "moment_matching_variance_weight",
                 1.0,
             )
+        saved_recognition_weights = saved_objectives.setdefault(
+            "recognition",
+            {},
+        )
+        if isinstance(saved_recognition_weights, dict):
+            saved_recognition_weights.setdefault("shared_latent_kl", 0.0)
 
     # Lightweight test factories and older callers may omit fields that were
     # introduced with the spatial codebook. Interpret them as the legacy
@@ -557,6 +563,10 @@ def run_experiment(
             print(
                 "  Sum position-wise MI:      "
                 f"{warmup_metrics.mutual_information:.6f} nats"
+            )
+            print(
+                "  Shared latent KL:           "
+                f"{warmup_metrics.shared_latent_kl:.6f} nats"
             )
             print(
                 "  Total warm-up objective:   "
