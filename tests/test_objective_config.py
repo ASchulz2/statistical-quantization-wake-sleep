@@ -83,6 +83,7 @@ def test_objective_terms_can_be_configured_independently():
         (
             RecognitionObjectiveWeights,
             {"conditional_codebook_kl": True},
+        ),
         (
             RecognitionObjectiveWeights,
             {"shared_latent_kl": -0.1},
