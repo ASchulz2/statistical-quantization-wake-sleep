@@ -145,6 +145,14 @@ def parse_experiment_config(
             "shared_latent requires options.categorical_prior='pixelcnn'."
         )
     if (
+        options.objective_config.recognition.shared_latent_kl > 0.0
+        and not settings.shared_latent
+    ):
+        raise ValueError(
+            "options.objective_config.recognition.shared_latent_kl "
+            "requires settings.shared_latent=true."
+        )
+    if (
         options.categorical_prior == "pixelcnn"
         and settings.codebook_structure != "spatial"
     ):

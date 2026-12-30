@@ -433,6 +433,15 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument(
+        "--shared-latent-kl-weight",
+        type=nonnegative_float,
+        default=objective_defaults.recognition.shared_latent_kl,
+        help=(
+            "Weight of KL(q(u|x) || N(0,I)) in the recognition objective; "
+            "requires --shared-latent."
+        ),
+    )
+    parser.add_argument(
         "--categorical-prior-uniform-kl-weight",
         type=nonnegative_float,
         default=objective_defaults.generative_regularizers.categorical_prior_uniform_kl,
@@ -910,6 +919,7 @@ def parse_arguments(
                     args.conditional_codebook_kl_weight
                 ),
                 commitment_mse=args.commitment_mse_weight,
+                shared_latent_kl=args.shared_latent_kl_weight,
             ),
             generative_regularizers=GenerativeRegularizerWeights(
                 categorical_prior_uniform_kl=(
@@ -956,6 +966,11 @@ def parse_arguments(
                 args.sleep_diagnostics_min_effective_mass
             ),
         )
+        if (
+            options.objective_config.recognition.shared_latent_kl > 0.0
+            and not settings.shared_latent
+        ):
+            parser.error("--shared-latent-kl-weight requires --shared-latent.")
 
     except (TypeError, ValueError) as error:
         parser.error(str(error))

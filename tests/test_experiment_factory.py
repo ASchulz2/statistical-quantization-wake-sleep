@@ -174,6 +174,7 @@ def test_factory_wires_objective_config(monkeypatch):
             "conditional_codebook_kl": 0.0,
             "commitment_mse": 0.0,
             "standard_normal_kl": 0.0,
+            "shared_latent_kl": 0.0,
         },
         "generative_regularizers": {
             "categorical_prior_uniform_kl": 0.0,

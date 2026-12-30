@@ -233,12 +233,13 @@ class ReconstructionWarmup:
                             shared_latents,
                         )
                     )
-                    shared_latent_kl = 0.5 * (
-                        recognition_context.mean.square()
-                        + recognition_context.variance
-                        - recognition_context.variance.log()
-                        - 1.0
-                    ).sum(dim=(-3, -2, -1)).mean()
+                    shared_latent_kl = (
+                        statistical_wake_sleep.objectives.shared_latent_kl(
+                            self.model,
+                            observations,
+                            shared_context=recognition_context,
+                        )
+                    )
                 else:
                     posterior_parameters = self.model.recognition(observations)
                     shared_latent_kl = observations.new_zeros(())

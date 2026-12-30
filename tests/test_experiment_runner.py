@@ -502,6 +502,7 @@ def test_resume_normalizes_legacy_nested_sleep_objective_weights():
     legacy_objective = asdict(ObjectiveConfig())
     del legacy_objective["sleep"]["moment_matching"]
     del legacy_objective["sleep"]["moment_matching_variance_weight"]
+    del legacy_objective["recognition"]["shared_latent_kl"]
 
     shared_config = {
         "dataset": "MNIST",

@@ -4,6 +4,7 @@ import torch
 from torch import Tensor
 
 from statistical_wake_sleep.models import WakeSleepModel
+from statistical_wake_sleep.models.shared_latent import SharedLatentContext
 
 PosteriorParameters = tuple[Tensor, Tensor, Tensor]
 
@@ -222,3 +223,48 @@ def standard_normal_kl(
     if model.codebook_structure == "spatial":
         expected_kl = expected_kl.sum(dim=-1)
     return expected_kl.mean()
+
+
+def shared_latent_kl(
+    model: WakeSleepModel,
+    observations: Tensor,
+    *,
+    shared_context: SharedLatentContext | None = None,
+) -> Tensor:
+    """Compute E_x[KL(q_phi(u | x) || p_omega(u))] in nats.
+
+    The shared prior p_omega(u) is an iid standard normal over the complete
+    spatial field. The KL is summed over all spatial positions and channels,
+    then averaged over observations, matching the shared-latent warm-up
+    objective. Gradients flow only through the recognition model.
+
+    Supplying a precomputed shared_context avoids a second encoder pass.
+    """
+    if observations.ndim != 2:
+        raise ValueError(
+            "observations must have shape (batch_size, observation_dim)."
+        )
+    if observations.shape[0] == 0:
+        raise ValueError("observations must not be empty.")
+    if not model.shared_latent_enabled:
+        raise ValueError("shared_latent_kl requires shared_latent=True.")
+
+    if shared_context is None:
+        shared_context = model.recognition.encode_shared_context(observations)
+    elif not isinstance(shared_context, SharedLatentContext):
+        raise TypeError("shared_context must be a SharedLatentContext instance.")
+
+    if shared_context.mean.shape != shared_context.variance.shape:
+        raise ValueError("Shared posterior mean and variance shapes must match.")
+    if shared_context.mean.shape[0] != observations.shape[0]:
+        raise ValueError("Shared posterior batch size must match observations.")
+    if torch.any(shared_context.variance <= 0):
+        raise ValueError("Shared posterior variances must be strictly positive.")
+
+    kl_per_observation = 0.5 * (
+        shared_context.mean.square()
+        + shared_context.variance
+        - shared_context.variance.log()
+        - 1.0
+    ).sum(dim=(-3, -2, -1))
+    return kl_per_observation.mean()

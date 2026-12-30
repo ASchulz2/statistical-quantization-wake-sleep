@@ -814,6 +814,9 @@ The main options are:
 | --download / --no-download | Enabled | Allow or prevent downloading the selected dataset |
 | --categorical-prior | learned (MNIST/Fashion-MNIST); pixelcnn (CIFAR10) | learned or uniform factorized prior, or pixelcnn for spatial maps |
 | --mutual-information-weight | 0.0 | Weight beta of the mutual-information term |
+| --conditional-codebook-kl-weight | 0.0 | Weight of the recognition conditional Gaussian codebook KL |
+| --commitment-mse-weight | 0.0 | Weight of the recognition soft commitment MSE |
+| --shared-latent-kl-weight | 0.0 | Weight of KL(q(u|x) || N(0,I)); requires --shared-latent |
 | --warmup-epochs | 5 | Real-data reconstruction warm-up epochs before Wake--Sleep; zero disables it |
 | --warmup-reconstruction-weight | 1.0 | Reconstruction weight during warm-up |
 | --warmup-conditional-codebook-kl-weight | 0.05 | Conditional Gaussian KL weight during warm-up |
@@ -1014,6 +1017,19 @@ ws-train --dataset CIFAR10 --batch-size 32 --warmup-epochs 5 --warmup-conditiona
 For spatial convolutional models, `--latent-dim` defaults to the final recognition bottleneck channel width. That is also the input channel count of the generative decoder's latent projection; the projection's output width is independently configured by the first decoder feature width. For example, recognition channels `32 64 128`, decoder feature channels `64 64 32`, and `--latent-dim 128` define a 128-dimensional codebook representation.
 
 The configuration validates incompatible combinations before training starts.
+
+### Shared latent posterior regularization
+
+For a shared spatial field, `--shared-latent-kl-weight` adds
+\[
+\lambda_u\,\mathbb E_{q_\phi(u\mid x)}
+\left[\log q_\phi(u\mid x)-\log p_\omega(u)\right]
+\]
+to the recognition objective. The KL is summed over all spatial positions
+and latent channels for each observation, then averaged over the batch, using
+the same scaling as the reconstruction warm-up. It requires
+`--shared-latent`; the default weight is zero. It is separate from the
+conditional codebook KL and commitment MSE coefficients.
 
 ## Native RGB CIFAR-10 (experimental)
 
