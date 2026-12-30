@@ -461,7 +461,8 @@ def plot_generations(
 
     Grayscale Bernoulli observations are displayed directly. Discretized-
     logistic RGB samples are converted from the model's [-1, 1] range to the
-    [0, 1] image display range.
+    [0, 1] image display range. Shared-latent models use joint prior sampling
+    so the complete (u, k, z, x) draw remains available to the visualization.
     """
     import matplotlib
 
