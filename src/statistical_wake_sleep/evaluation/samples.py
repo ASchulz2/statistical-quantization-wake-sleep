@@ -420,11 +420,14 @@ def plot_reconstructions(
         )
 
         axes[0, index].set_title(f"Input {index + 1}", fontsize=7.5, pad=3)
-        assignment_label = (
-            "spatial map"
-            if model.codebook_structure == "spatial"
-            else f"k={component_indices[index].item()}"
-        )
+        if model.codebook_structure == "spatial":
+            assignment_label = (
+                "spatial map + shared u"
+                if shared_latents is not None
+                else "spatial map"
+            )
+        else:
+            assignment_label = f"k={component_indices[index].item()}"
         axes[1, index].set_title(
             f"Reconstruction\n{assignment_label}",
             fontsize=7.5,
@@ -489,10 +492,22 @@ def plot_generations(
         model.eval()
 
         with torch.no_grad():
-            component_indices, _, observations = model.sample_prior(
-                num_images,
-                generator=generator,
-            )
+            if model.shared_latent_enabled:
+                (
+                    shared_latents,
+                    component_indices,
+                    _,
+                    observations,
+                ) = model.sample_prior_joint(
+                    num_images,
+                    generator=generator,
+                )
+            else:
+                shared_latents = None
+                component_indices, _, observations = model.sample_prior(
+                    num_images,
+                    generator=generator,
+                )
 
     finally:
         model.train(was_training)
