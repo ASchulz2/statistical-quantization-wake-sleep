@@ -18,6 +18,7 @@ from statistical_wake_sleep.objectives.recognition import (
     conditional_codebook_kl,
     soft_commitment_mse,
     standard_normal_kl,
+    shared_latent_kl,
 )
 from statistical_wake_sleep.objectives.sleep import (
     SleepBatchDiagnostics,
@@ -59,4 +60,5 @@ __all__ = [
     "soft_commitment_mse",
     "categorical_prior_kl",
     "standard_normal_kl",
+    "shared_latent_kl",
 ]
