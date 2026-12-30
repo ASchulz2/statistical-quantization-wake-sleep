@@ -31,3 +31,12 @@ def test_shared_latent_rejects_non_pixelcnn_categorical_prior() -> None:
         cli.parse_arguments(
             ["--shared-latent", "--categorical-prior", "learned"]
         )
+
+
+def test_shared_latent_cli_accepts_shared_latent_kl_weight() -> None:
+    config = cli.parse_arguments(
+        ["--shared-latent", "--shared-latent-kl-weight", "0.05"]
+    )
+
+    assert config.options.objective_config.recognition.shared_latent_kl == 0.05
+
