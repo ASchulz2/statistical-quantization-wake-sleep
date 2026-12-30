@@ -339,6 +339,9 @@ def check_finite_values(
         "Training soft commitment MSE per dimension": (
             training_metrics.recognition_soft_commitment_mse_per_dimension
         ),
+        "Training shared latent KL": (
+            training_metrics.recognition_shared_latent_kl
+        ),
         "Training categorical prior KL to uniform": (
             training_metrics.generative_categorical_prior_uniform_kl
         ),
@@ -413,6 +416,10 @@ def print_objective_configuration(
     print(
         "    Standard-normal KL:                 "
         f"{objective_config.recognition.standard_normal_kl:g}"
+    )
+    print(
+        "    Shared latent KL:                   "
+        f"{objective_config.recognition.shared_latent_kl:g}"
     )
     print("  Additional generative regularizers:")
     print(
@@ -579,6 +586,11 @@ def print_epoch_metrics(
         "Standard-normal posterior KL",
         training_metrics.recognition_standard_normal_kl,
         objective_config.recognition.standard_normal_kl,
+    )
+    _print_objective_contribution(
+        "Shared latent posterior KL",
+        training_metrics.recognition_shared_latent_kl,
+        objective_config.recognition.shared_latent_kl,
     )
 
     print("\nValidation")
