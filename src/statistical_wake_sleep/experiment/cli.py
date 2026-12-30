@@ -966,6 +966,11 @@ def parse_arguments(
                 args.sleep_diagnostics_min_effective_mass
             ),
         )
+        if (
+            options.objective_config.recognition.shared_latent_kl > 0.0
+            and not settings.shared_latent
+        ):
+            parser.error("--shared-latent-kl-weight requires --shared-latent.")
 
     except (TypeError, ValueError) as error:
         parser.error(str(error))
