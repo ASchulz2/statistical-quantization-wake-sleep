@@ -14,10 +14,10 @@ from statistical_wake_sleep.objectives import (
     categorical_prior_uniform_kl,
     codebook_standard_normal_kl,
     conditional_codebook_kl,
+    shared_latent_kl,
     sleep_objective_terms,
     soft_commitment_mse,
     standard_normal_kl,
-    shared_latent_kl,
     wake_objective_terms,
 )
 from statistical_wake_sleep.training.codebook_moments import (
