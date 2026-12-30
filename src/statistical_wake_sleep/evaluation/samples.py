@@ -532,11 +532,14 @@ def plot_generations(
             signed_rgb=signed_rgb,
         )
 
-        assignment_label = (
-            "spatial map"
-            if model.codebook_structure == "spatial"
-            else f"k={component_indices[index].item()}"
-        )
+        if model.codebook_structure == "spatial":
+            assignment_label = (
+                "spatial map + shared u"
+                if shared_latents is not None
+                else "spatial map"
+            )
+        else:
+            assignment_label = f"k={component_indices[index].item()}"
         axes[row, column].set_title(
             f"Sample {index + 1}\n{assignment_label}",
             fontsize=7.5,
