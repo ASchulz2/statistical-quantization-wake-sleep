@@ -61,6 +61,7 @@ class EpochMetrics:
     recognition_soft_commitment_mse_per_dimension: float = 0.0
     recognition_categorical_prior_kl: float = 0.0
     recognition_standard_normal_kl: float = 0.0
+    recognition_shared_latent_kl: float = 0.0
 
     generative_categorical_prior_uniform_kl: float = 0.0
     generative_codebook_standard_normal_kl: float = 0.0
