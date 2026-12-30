@@ -1018,6 +1018,19 @@ For spatial convolutional models, `--latent-dim` defaults to the final recogniti
 
 The configuration validates incompatible combinations before training starts.
 
+### Shared latent posterior regularization
+
+For a shared spatial field, `--shared-latent-kl-weight` adds
+\[
+\lambda_u\,\mathbb E_{q_\phi(u\mid x)}
+\left[\log q_\phi(u\mid x)-\log p_\omega(u)\right]
+\]
+to the recognition objective. The KL is summed over all spatial positions
+and latent channels for each observation, then averaged over the batch, using
+the same scaling as the reconstruction warm-up. It requires
+`--shared-latent`; the default weight is zero. It is separate from the
+conditional codebook KL and commitment MSE coefficients.
+
 ## Native RGB CIFAR-10 (experimental)
 
 The CIFAR-10 pipeline retains the official 32×32 RGB images and their original 8-bit channel values. The default experiment configuration is resolved automatically when selecting `--dataset CIFAR10`:
