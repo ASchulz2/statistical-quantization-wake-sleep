@@ -25,6 +25,7 @@ def test_default_objective_config_preserves_existing_loss_weights():
     assert config.recognition.conditional_codebook_kl == 0.0
     assert config.recognition.commitment_mse == 0.0
     assert config.recognition.standard_normal_kl == 0.0
+    assert config.recognition.shared_latent_kl == 0.0
 
 
 def test_objective_terms_can_be_configured_independently():
@@ -46,6 +47,7 @@ def test_objective_terms_can_be_configured_independently():
             conditional_codebook_kl=0.2,
             commitment_mse=0.01,
             standard_normal_kl=0.001,
+            shared_latent_kl=0.05,
         ),
     )
 
@@ -63,6 +65,7 @@ def test_objective_terms_can_be_configured_independently():
     assert config.recognition.conditional_codebook_kl == 0.2
     assert config.recognition.commitment_mse == 0.01
     assert config.recognition.standard_normal_kl == 0.001
+    assert config.recognition.shared_latent_kl == 0.05
 
 
 @pytest.mark.parametrize(
@@ -80,6 +83,9 @@ def test_objective_terms_can_be_configured_independently():
         (
             RecognitionObjectiveWeights,
             {"conditional_codebook_kl": True},
+        (
+            RecognitionObjectiveWeights,
+            {"shared_latent_kl": -0.1},
         ),
     ],
 )
