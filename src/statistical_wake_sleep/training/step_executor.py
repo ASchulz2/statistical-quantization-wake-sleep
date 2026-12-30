@@ -17,6 +17,7 @@ from statistical_wake_sleep.objectives import (
     sleep_objective_terms,
     soft_commitment_mse,
     standard_normal_kl,
+    shared_latent_kl,
     wake_objective_terms,
 )
 from statistical_wake_sleep.training.codebook_moments import (
@@ -38,6 +39,14 @@ class TrainingStepExecutor:
         self.model = model
         self.config = config
         self.device = device
+
+        if (
+            config.objective_config.recognition.shared_latent_kl > 0.0
+            and not model.shared_latent_enabled
+        ):
+            raise ValueError(
+                "recognition.shared_latent_kl requires shared_latent=True."
+            )
 
         if model.categorical_prior == "pixelcnn":
             if config.sleep_component_sampling != "standard":
@@ -248,11 +257,13 @@ class TrainingStepExecutor:
             recognition_weights.conditional_codebook_kl,
             recognition_weights.commitment_mse,
             recognition_weights.standard_normal_kl,
+            recognition_weights.shared_latent_kl,
         )
         recognition_regularizers_require_grad = any(
             weight > 0.0 for weight in recognition_regularizer_weights
         )
         shared_latents = None
+        recognition_context = None
         with torch.set_grad_enabled(recognition_regularizers_require_grad):
             if self.model.shared_latent_enabled:
                 recognition_context = (
@@ -435,6 +446,21 @@ class TrainingStepExecutor:
             ),
             recognition_weights.standard_normal_kl,
         )
+        if self.model.shared_latent_enabled:
+            (
+                recognition_shared_latent_kl,
+                shared_latent_kl_contribution,
+            ) = self._evaluate_weighted_term(
+                lambda: shared_latent_kl(
+                    self.model,
+                    observations,
+                    shared_context=recognition_context,
+                ),
+                recognition_weights.shared_latent_kl,
+            )
+        else:
+            recognition_shared_latent_kl = observations.new_zeros(())
+            shared_latent_kl_contribution = observations.new_zeros(())
 
         recognition_loss = (
             sleep_loss
@@ -443,6 +469,7 @@ class TrainingStepExecutor:
             + conditional_codebook_kl_contribution
             + commitment_mse_contribution
             + standard_normal_kl_contribution
+            + shared_latent_kl_contribution
         )
 
         if recognition_loss.requires_grad:
@@ -503,6 +530,9 @@ class TrainingStepExecutor:
             ),
             recognition_standard_normal_kl=float(
                 recognition_standard_normal_kl.detach().item()
+            ),
+            recognition_shared_latent_kl=float(
+                recognition_shared_latent_kl.detach().item()
             ),
             generative_categorical_prior_uniform_kl=float(
                 generative_categorical_prior_uniform_kl.detach().item()
