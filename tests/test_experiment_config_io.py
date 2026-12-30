@@ -191,3 +191,36 @@ def test_default_data_dir_is_resolved_from_base_directory(tmp_path: Path) -> Non
     )
 
     assert document.settings.data_dir == tmp_path / "data"
+
+
+def test_parse_experiment_config_accepts_shared_latent_kl_regularizer() -> None:
+    payload = _shared_config()
+    payload["options"]["objective_config"] = {
+        "recognition": {
+            "conditional_codebook_kl": 0.05,
+            "commitment_mse": 0.05,
+            "shared_latent_kl": 0.05,
+        }
+    }
+
+    document = parse_experiment_config(payload)
+
+    weights = document.options.objective_config.recognition
+    assert weights.conditional_codebook_kl == 0.05
+    assert weights.commitment_mse == 0.05
+    assert weights.shared_latent_kl == 0.05
+
+
+def test_parse_experiment_config_rejects_shared_latent_kl_without_shared_latent() -> None:
+    payload = {
+        "settings": {"dataset": "MNIST"},
+        "options": {
+            "objective_config": {
+                "recognition": {"shared_latent_kl": 0.05}
+            }
+        },
+    }
+
+    with pytest.raises(ValueError, match="requires settings.shared_latent=true"):
+        parse_experiment_config(payload)
+
