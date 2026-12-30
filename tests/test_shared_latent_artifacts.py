@@ -4,6 +4,7 @@ import torch
 
 from statistical_wake_sleep.evaluation import (
     evaluate_component_digit_associations,
+    plot_generations,
     plot_shared_latent_posterior_maps,
 )
 from statistical_wake_sleep.models import WakeSleepModel
@@ -133,5 +134,55 @@ def test_component_associations_preserve_non_shared_model_path() -> None:
 
     assert result.num_samples == observations.shape[0]
     assert int(result.counts.sum()) == observations.shape[0]
+    assert model.training
+
+def test_shared_latent_generation_plot_uses_joint_prior_sampler(
+    tmp_path,
+    monkeypatch,
+) -> None:
+    torch.manual_seed(1405)
+    model = make_shared_model()
+    output_path = tmp_path / "shared_latent_generations.png"
+    sampled_observations = torch.rand(2, 784)
+    calls = []
+
+    def sample_prior_joint(num_samples, *, generator=None):
+        calls.append((num_samples, generator is not None))
+        shared_latents = torch.zeros(num_samples, 7, 7, model.latent_dim)
+        component_indices = torch.zeros(
+            num_samples,
+            model.num_latent_positions,
+            dtype=torch.long,
+        )
+        latent_vectors = torch.zeros_like(shared_latents)
+        return (
+            shared_latents,
+            component_indices,
+            latent_vectors,
+            sampled_observations,
+        )
+
+    def sample_prior_must_not_be_used(*args, **kwargs):
+        raise AssertionError(
+            "Shared-latent plots must call sample_prior_joint()."
+        )
+
+    monkeypatch.setattr(model, "sample_prior_joint", sample_prior_joint)
+    monkeypatch.setattr(model, "sample_prior", sample_prior_must_not_be_used)
+
+    model.train()
+    result = plot_generations(
+        model,
+        output_path,
+        num_images=2,
+        columns=2,
+        seed=1406,
+        device="cpu",
+    )
+
+    assert result == output_path
+    assert output_path.is_file()
+    assert output_path.stat().st_size > 0
+    assert calls == [(2, True)]
     assert model.training
 
