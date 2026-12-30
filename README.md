@@ -814,6 +814,9 @@ The main options are:
 | --download / --no-download | Enabled | Allow or prevent downloading the selected dataset |
 | --categorical-prior | learned (MNIST/Fashion-MNIST); pixelcnn (CIFAR10) | learned or uniform factorized prior, or pixelcnn for spatial maps |
 | --mutual-information-weight | 0.0 | Weight beta of the mutual-information term |
+| --conditional-codebook-kl-weight | 0.0 | Weight of the recognition conditional Gaussian codebook KL |
+| --commitment-mse-weight | 0.0 | Weight of the recognition soft commitment MSE |
+| --shared-latent-kl-weight | 0.0 | Weight of KL(q(u|x) || N(0,I)); requires --shared-latent |
 | --warmup-epochs | 5 | Real-data reconstruction warm-up epochs before Wake--Sleep; zero disables it |
 | --warmup-reconstruction-weight | 1.0 | Reconstruction weight during warm-up |
 | --warmup-conditional-codebook-kl-weight | 0.05 | Conditional Gaussian KL weight during warm-up |
