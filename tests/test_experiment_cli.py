@@ -20,6 +20,7 @@ def test_parse_arguments_uses_experiment_defaults() -> None:
     assert config.settings.latent_dim == 2
     assert config.checkpoint_root.name == "checkpoints"
     assert config.options.objective_config.recognition.commitment_mse == 0.0
+    assert config.options.objective_config.recognition.shared_latent_kl == 0.0
     assert config.options.objective_config.sleep.moment_matching == 0.0
     assert (
         config.options.objective_config.sleep.moment_matching_variance_weight
@@ -588,3 +589,19 @@ def test_parse_arguments_rejects_mixing_json_and_individual_options(tmp_path) ->
 
     with pytest.raises(SystemExit):
         cli.parse_arguments(["--config", str(config_path), "--epochs", "5"])
+
+
+def test_parse_arguments_accepts_shared_latent_kl_weight() -> None:
+    config = cli.parse_arguments(
+        ["--shared-latent", "--shared-latent-kl-weight", "0.05"]
+    )
+
+    assert config.options.objective_config.recognition.shared_latent_kl == 0.05
+
+
+def test_parse_arguments_rejects_shared_latent_kl_without_shared_latent() -> None:
+    import pytest
+
+    with pytest.raises(SystemExit):
+        cli.parse_arguments(["--shared-latent-kl-weight", "0.05"])
+
